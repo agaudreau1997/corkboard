@@ -9,6 +9,7 @@ import { discussCards, discussMode, tackleCards } from '../tackle'
 import { normalizeKey } from '@shared/project'
 import { isDivider } from '@shared/cardfile'
 import { findCycle } from '@shared/tackleorder'
+import { applyFormat, continueList, editOf, FORMATS, formatForKey, indentItems, type TextState } from '@shared/mdformat'
 import { actions, api, commitsFor, listColor, localTime, projectIdOf, useStore } from '../state'
 import { openContextMenu } from './ContextMenu'
 
@@ -276,6 +277,23 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
               {editing ? 'Preview' : 'Edit'}
             </button>
           </div>
+          {editing && (
+            <div className="format-bar" role="toolbar" aria-label="Formatting">
+              {FORMATS.map(f => (
+                <button
+                  key={f.format}
+                  className={`format-${f.format}`}
+                  aria-label={f.name}
+                  title={`${f.name} (${MOD}+${f.keys})`}
+                  // Keeps the focus, and the selection, in the box.
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => bodyInput.current && typeEdit(bodyInput.current, applyFormat(textState(bodyInput.current), f.format))}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
           {editing ? (
             <textarea
               ref={bodyInput}
@@ -286,6 +304,19 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
               rows={Math.min(24, Math.max(6, body.split('\n').length + 1))}
               onChange={e => setBody(e.target.value)}
               onBlur={() => body !== card.body && save({ body })}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return
+                const el = e.currentTarget
+                const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+                const format = formatForKey({ code: e.code, mod, shift: e.shiftKey, alt: e.altKey })
+                let next: TextState | null = null
+                if (format) next = applyFormat(textState(el), format)
+                else if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey) next = continueList(textState(el))
+                else if (e.key === 'Tab' && !mod && !e.altKey) next = indentItems(textState(el), e.shiftKey)
+                if (!next) return
+                e.preventDefault()
+                typeEdit(el, next)
+              }}
               onPaste={e => {
                 const files = imageFiles(e.clipboardData)
                 if (!files.length) return
@@ -458,6 +489,30 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
       </div>
     </aside>
   )
+}
+
+const MAC = navigator.userAgent.includes('Macintosh')
+const MOD = MAC ? 'Cmd' : 'Ctrl'
+
+const textState = (el: HTMLTextAreaElement): TextState => ({ text: el.value, start: el.selectionStart, end: el.selectionEnd })
+
+/**
+ * Puts a formatting change into the description box as if it were typed: one replacement through
+ * the browser's own editing, so it is a single step of the box's undo, and React hears it as input.
+ */
+function typeEdit(el: HTMLTextAreaElement, next: TextState) {
+  const edit = editOf(el.value, next)
+  el.focus()
+  if (edit.from !== edit.to || edit.insert) {
+    el.setSelectionRange(edit.from, edit.to)
+    const typed = edit.insert ? document.execCommand('insertText', false, edit.insert) : document.execCommand('delete')
+    // Without editing commands, the text still changes; only the undo step is lost.
+    if (!typed) {
+      el.setRangeText(edit.insert, edit.from, edit.to)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  }
+  el.setSelectionRange(edit.start, edit.end)
 }
 
 /**

@@ -1794,6 +1794,48 @@ button.copy-id:hover {
   font-size: 12px;
 }
 
+.format-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 4px;
+}
+
+.format-bar button {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.format-bar button:hover {
+  background: var(--bg-3);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.format-bar .format-bold {
+  font-weight: 700;
+}
+
+.format-bar .format-italic {
+  font-style: italic;
+}
+
+.format-bar .format-strike {
+  text-decoration: line-through;
+}
+
+.format-bar .format-code,
+.format-bar .format-codeblock {
+  font-family: var(--mono);
+}
+
 .markdown {
   background: var(--bg);
   border: 1px solid var(--line);
