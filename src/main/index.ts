@@ -29,7 +29,7 @@ import type {
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { desktopAvailable, openUrl } from './desktop'
-import { codeCommits, CodeRepoWatch, commitFiles, pullRepo, pushRepo } from './git'
+import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo } from './git'
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
 import { modDir } from './mod'
@@ -597,6 +597,29 @@ function registerIpc(): void {
       cwd = repo && existsSync(repo) ? repo : project.root
     }
     return ptys.create({ title: opts.title, cwd: cwd ?? os.homedir(), kind: 'shell', boardKey: opts.boardPath })
+  })
+  // A board's run: one terminal per board, in its code repo's main checkout, ending with the command.
+  const runOf = (key: string) => ptys.list().find(t => t.kind === 'run' && t.boardKey === key)
+  ipcMain.handle('run:start', async (_e, key: string) => {
+    const running = runOf(key)
+    if (running) return running
+    const { project, rel } = projectOf(key)
+    const board = project.store.board(rel)
+    const repo = board.codeRepo
+    if (!board.run?.command.trim()) throw new Error('This board names no command to run.')
+    if (!repo || !existsSync(repo)) throw new Error('This board has no code repo here.')
+    return ptys.create({
+      title: `Run: ${board.meta.title}`,
+      cwd: await mainCheckout(repo),
+      line: board.run.command,
+      kind: 'run',
+      boardKey: key,
+      ...(board.run.close ? { closeOnExit: true } : {}),
+    })
+  })
+  ipcMain.handle('run:stop', async (_e, key: string) => {
+    const running = runOf(key)
+    if (running) await ptys.stop(running.id)
   })
   ipcMain.on('pty:write', (_e, id: string, data: string) => ptys.write(id, data))
   ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => ptys.resize(id, cols, rows))

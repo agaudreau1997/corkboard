@@ -128,7 +128,7 @@ export function BoardPane({ path }: { path: string }) {
       {view === 'board' && <KanbanView board={board} matches={matches} />}
       {view === 'map' && <MapView board={board} matches={matches} />}
       {view === 'table' && <TableView board={board} matches={matches} />}
-      <RepoPanel path={path} codeRepo={board.codeRepo} />
+      <RepoPanel path={path} codeRepo={board.codeRepo} run={board.run} />
     </section>
   )
 }

@@ -122,6 +122,8 @@ type State = UiPrefs & {
   themePreview: { projectId: string; theme: ProjectTheme | null } | null
   /** The code repo panel's: the active tab's board, where its code repo stands, a push or pull under way. */
   repo: { path: string; status: RepoStatus | null; busy?: 'push' | 'pull' } | null
+  /** Boards whose run is being stopped (or restarted), so their Run button waits. */
+  runStopping: string[]
 }
 
 export const useStore = create<State>(() => ({
@@ -140,6 +142,7 @@ export const useStore = create<State>(() => ({
   attention: [],
   activeTerminal: null,
   terminalOpen: false,
+  runStopping: [],
   modal: null,
   toast: null,
   lastCommit: null,
@@ -290,6 +293,8 @@ export const actions = {
     })
     api.on.ptyExit((id, code) => {
       set(s => ({ exited: { ...s.exited, [id]: code }, attention: s.attention.filter(t => t !== id) }))
+      // A board's run that was set to close when it ends.
+      if (get().terminals.find(t => t.id === id)?.closeOnExit) actions.closeTerminal(id)
       // `claude update` finished: show the version it left.
       if (get().terminals.find(t => t.id === id)?.title === 'claude update') void actions.refreshClaude()
     })
@@ -609,6 +614,31 @@ export const actions = {
       mark({ busy: undefined })
       actions.toast(errorText(error), 'error')
     }
+  },
+
+  /**
+   * Runs the board's run command, in place of the tab its last run left: there is one run per
+   * board, and a run that ended keeps its tab only until the next one.
+   */
+  async runProject(path: string) {
+    const s = get()
+    for (const t of s.terminals) if (t.kind === 'run' && t.boardKey === path && s.exited[t.id] !== undefined) actions.closeTerminal(t.id)
+    try {
+      await api.run.start(path)
+    } catch (error) {
+      actions.toast(errorText(error), 'error')
+    }
+  },
+
+  /** Stops the board's run; with `again`, starts it once it has ended. */
+  async stopProject(path: string, again = false) {
+    set(s => ({ runStopping: [...s.runStopping, path] }))
+    try {
+      await api.run.stop(path)
+    } finally {
+      set(s => ({ runStopping: s.runStopping.filter(p => p !== path) }))
+    }
+    if (again) await actions.runProject(path)
   },
 
   dismissRenumbered(projectId: string) {

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { legacyArg, shellLaunch, shellRun } from '../src/main/shell'
+import { legacyArg, shellLaunch, shellLine, shellRun } from '../src/main/shell'
 
 describe('legacyArg', () => {
   it('leaves an argument with no quote alone, but doubles a trailing backslash it will quote', () => {
@@ -112,4 +112,36 @@ describe('shellRun', () => {
       expect(out).toContain('"accent":"#f5a623"')
     })
   }
+})
+
+// A board's run command: a line the shell reads as written (its quoting is the shell's), whose end
+// is the terminal's, exit code included.
+describe('shellLine', () => {
+  let dir: string
+  let echo: string
+  const got = () => path.join(dir, 'line-argv.json')
+
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'corkboard-line-'))
+    echo = path.join(dir, 'echo.mjs')
+    writeFileSync(
+      echo,
+      `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(got())}, JSON.stringify(process.argv.slice(2)))\nprocess.exit(3)\n`,
+    )
+  })
+
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('runs the line through the shell and ends with its exit code', () => {
+    const call = process.platform === 'win32' ? '& ' : ''
+    const launch = shellLine(`${call}"${process.execPath}" "${echo}" 'a b' "c"`)
+    let status: number | null = 0
+    try {
+      execFileSync(launch.file, launch.args, { env: launch.env, stdio: 'pipe' })
+    } catch (error) {
+      status = (error as { status: number | null }).status
+    }
+    expect(JSON.parse(readFileSync(got(), 'utf8'))).toEqual(['a b', 'c'])
+    expect(status).toBe(3)
+  })
 })

@@ -33,6 +33,16 @@ describe('board.json', () => {
     expect(parseMetaText('{ "key": "A" }')?.lists).toEqual([])
   })
 
+  it('round-trips the run command, and drops it when emptied', () => {
+    const text = '{\n  "key": "CORK",\n  "title": "Cork",\n  "lists": [],\n  "run": {\n    "command": "npm run dev",\n    "close": true,\n    "mood": "kept"\n  },\n  "promptNotes": "x"\n}\n'
+    const read = parseMetaText(text)!
+    expect(read.run).toEqual({ command: 'npm run dev', close: true, mood: 'kept' })
+    expect(metaText(read)).toBe(text)
+    expect(metaText(patchMeta(read, { promptNotes: 'y' }))).toBe(text.replace('"x"', '"y"'))
+    expect(patchMeta(read, { run: undefined }).run).toBeUndefined()
+    expect(Object.keys(patchMeta(read, { run: { command: 'npm start' } }))).toEqual(['key', 'title', 'lists', 'run', 'promptNotes'])
+  })
+
   it('says what changed, for the commit', () => {
     const say = (now: Partial<BoardMeta>) => describeBoardChange('cork', meta, { ...meta, ...now })
     const lists = (...edit: ((l: BoardMeta['lists']) => BoardMeta['lists'])[]) => edit.reduce((l, f) => f(l), meta.lists)
@@ -46,6 +56,11 @@ describe('board.json', () => {
     expect(say({ lists: [meta.lists[1], meta.lists[0], meta.lists[2]] })).toContain('Reorder the lists on cork')
     expect(say({ flow: { doing: 'todo', done: 'done' } })).toEqual(['Tackling moves cards to To do on cork'])
     expect(say({ flow: { doing: 'doing' } })).toEqual(['Finished cards stay where they are on cork'])
+    expect(say({ run: { command: 'npm run dev' } })).toEqual(['Run npm run dev on cork'])
+    expect(describeBoardChange('cork', { ...meta, run: { command: 'npm run dev' } }, meta)).toEqual(['Remove the run command on cork'])
+    expect(describeBoardChange('cork', { ...meta, run: { command: 'x' } }, { ...meta, run: { command: 'x', close: true } })).toEqual([
+      "Close the run's tab when it ends on cork",
+    ])
     expect(say({ promptNotes: 'x' })).toEqual(['Edit board cork'])
     expect(describeBoardChange('cork', undefined, meta)).toEqual(['Edit board cork'])
   })

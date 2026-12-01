@@ -186,6 +186,12 @@ export class BoardStore {
         board.codeRepo = this.projectRepo
         board.codeRepoFrom = 'project'
       }
+      // The run command comes from the nearest board that names one, wherever its repo is.
+      board.run = undefined
+      for (let at: string | undefined = board.path; at !== undefined && !board.run; at = parentPath(at)) {
+        const run = this.boards.get(at)?.meta.run
+        if (run?.command?.trim()) board.run = run
+      }
     }
   }
 

@@ -168,6 +168,7 @@ function Settings({ path }: { path: string }) {
   const board = useStore(s => s.boards[path])
   const [meta, setMeta] = useState<BoardMeta | undefined>(board?.meta)
   const [repoInherited] = useState(board?.codeRepo && !board.meta.codeRepo ? board.codeRepo : undefined)
+  const [runInherited] = useState(board?.run && !board.meta.run ? board.run.command : undefined)
   const savedLocal = useStore(s => s.config?.codeRepos?.[path] ?? '')
   const [localRepo, setLocalRepo] = useState(savedLocal)
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
@@ -209,6 +210,8 @@ function Settings({ path }: { path: string }) {
         codeRepo: meta.codeRepo || undefined,
         flow: meta.flow?.doing || meta.flow?.done ? meta.flow : undefined,
         promptNotes: meta.promptNotes || undefined,
+        // Without a command there is no run, whatever its flag says.
+        run: meta.run?.command.trim() ? { ...meta.run, command: meta.run.command.trim(), close: meta.run.close || undefined } : undefined,
       })
       await actions.loadBoard(path)
       await actions.refreshTree()
@@ -306,6 +309,33 @@ function Settings({ path }: { path: string }) {
             ? " (this board's shared path isn't on this machine)."
             : '.'}
         </p>
+      </section>
+      <section className="field-group" aria-labelledby="run-heading">
+        <h3 id="run-heading">Run</h3>
+        <p className="muted small">
+          What the code repo panel's Run button starts, in a terminal tab, in the code repo's main checkout: the
+          project, or a preview of it. Child boards inherit it.
+        </p>
+        <label className="field">
+          <span>Command</span>
+          <input
+            value={meta.run?.command ?? ''}
+            placeholder={runInherited ? `${runInherited} (inherited)` : 'npm run dev'}
+            onChange={e => setMeta({ ...meta, run: { ...meta.run, command: e.target.value } })}
+          />
+          <small className="muted">A command line for the shell of the machine it runs on.</small>
+        </label>
+        <div className="field">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!meta.run?.close}
+              onChange={e => setMeta({ ...meta, run: { command: meta.run?.command ?? '', close: e.target.checked } })}
+            />
+            Close the tab when it ends
+          </label>
+          <small className="muted">Unset, the tab stays once the command ends, so its output can be read.</small>
+        </div>
       </section>
       <div className="field-grid">
         <label className="field">

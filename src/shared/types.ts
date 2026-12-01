@@ -30,8 +30,18 @@ export type BoardMeta = {
   flow?: { doing?: string; done?: string }
   /** Extra instructions appended to every prompt a tackle button sends. */
   promptNotes?: string
+  /** What the code repo panel's Run button starts; inherited by child boards. */
+  run?: BoardRun
   created?: string
   trello?: { url: string; id?: string }
+}
+
+/** The command that starts a board's project, or a preview of it (`npm run dev`, a Godot run). */
+export type BoardRun = {
+  /** A command line, run by the shell of the machine it runs on, in the code repo's main checkout. */
+  command: string
+  /** Close its terminal tab when it ends; unset, the tab stays so its output can be read. */
+  close?: boolean
 }
 
 export type SessionRef = {
@@ -138,6 +148,8 @@ export type LoadedBoard = {
   codeRepoLocal?: boolean
   /** Where codeRepo came from, for the board settings to say why it is the one in use. */
   codeRepoFrom?: CodeRepoFrom
+  /** Its run command, or the nearest parent board's. */
+  run?: BoardRun
   cards: Card[]
   map: BoardMap
 }
@@ -206,9 +218,10 @@ export type TackleRequest = {
 
 /**
  * What runs in a terminal tab: a plain shell (or a command, like `claude update`), or a Claude
- * session started from cards, in the code repo (`local`), in a worktree of it, or in the cloud.
+ * session started from cards, in the code repo (`local`), in a worktree of it, or in the cloud; or
+ * the run of a board's project (`run`), started from the code repo panel.
  */
-export type PtyKind = 'shell' | 'local' | 'local-worktree' | 'cloud'
+export type PtyKind = 'shell' | 'local' | 'local-worktree' | 'cloud' | 'run'
 
 export type PtyInfo = {
   id: string
@@ -223,6 +236,8 @@ export type PtyInfo = {
   worktree?: string
   /** The board (`<project id>:<path>`) it was opened for: its project's colours paint it. */
   boardKey?: string
+  /** A run of the board's project that closes its tab when it ends. */
+  closeOnExit?: boolean
 }
 
 /**
