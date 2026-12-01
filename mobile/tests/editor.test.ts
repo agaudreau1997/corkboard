@@ -146,6 +146,20 @@ describe('changing a card', () => {
     expect(applyChange(read, { due: '2026-11-05' }, { cards: [], lists: [] }, NOW).due).toBe(due)
   })
 
+  it('ticks a card moved into a complete list and unticks it moved out', () => {
+    const lists = [{ id: 'todo', title: 'To do' }, { id: 'doing', title: 'Doing' }, { id: 'done', title: 'Done' }]
+    const board = { cards: [], lists, flow: { done: 'done' } }
+    const read = parseCard(card({ id: 'CORK-1', title: 'Jot', list: 'todo', pos: 1024 }))
+    const done = applyChange(read, { list: 'done' }, board, NOW)
+    expect(done.complete).toBe(true)
+    expect(applyChange(done, { list: 'doing' }, board, NOW).complete).toBeUndefined()
+    expect(applyChange({ ...read, complete: true }, { list: 'doing' }, board, NOW).complete).toBe(true)
+    expect(applyChange(read, { list: 'done', complete: false }, board, NOW).complete).toBeUndefined()
+    const flagged = { ...board, lists: lists.map(l => (l.id === 'doing' ? { ...l, complete: true } : l)) }
+    expect(applyChange(read, { list: 'done' }, flagged, NOW).complete).toBeUndefined()
+    expect(applyChange(read, { list: 'doing' }, flagged, NOW).complete).toBe(true)
+  })
+
   it('asks before overwriting a due date changed elsewhere', async () => {
     const gh = github(files())
     const { cache, read, sha } = await opened(gh)

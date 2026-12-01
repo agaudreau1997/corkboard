@@ -8,7 +8,19 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, promises as fs, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
 import { metaText, patchMeta, uniqueListId } from '@shared/boardmeta'
-import { between, cardNumber, newCard, nextCardId, parseCard, serializeCard, slugify, sortCards, tryParseCard } from '@shared/cardfile'
+import {
+  between,
+  cardNumber,
+  completeAfterMove,
+  newCard,
+  nextCardId,
+  parseCard,
+  serializeCard,
+  slugify,
+  sortCards,
+  tryParseCard,
+  withMoveComplete,
+} from '@shared/cardfile'
 import { MAX_IMAGE_BYTES, sniffImage } from '@shared/images'
 import { parseProjectSettings, PROJECT_FILE, projectSettingsText } from '@shared/project'
 import { isEmptyTheme, parseTheme, THEME_FILE, themeText } from '@shared/theme'
@@ -423,7 +435,7 @@ export class BoardStore {
     const board = this.board(boardPath)
     const current = board.cards.find(c => c.id === id)
     if (!current) throw new Error(`No card ${id} on ${boardPath}`)
-    const card: Card = { ...current, ...patch, updated: new Date().toISOString() }
+    const card: Card = { ...current, ...withMoveComplete(board.meta, current, patch), updated: new Date().toISOString() }
     await this.writeCard(boardPath, card)
     return card
   }
@@ -450,6 +462,7 @@ export class BoardStore {
       ...current,
       list,
       pos: pos ?? between(inList.at(-1)?.pos, undefined),
+      complete: completeAfterMove(current, list, from.meta, to.meta),
       updated: new Date().toISOString(),
     }
     await this.moveImages(this.imagesDir(fromPath, id), this.imagesDir(toPath, id))

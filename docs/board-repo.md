@@ -22,7 +22,7 @@ moon-base/                  the board repo
         └── cards/
 ```
 
-- **`board.json`**: `key` (the card id prefix, unique in the repo), `title`, `lists` (in order, each `{ id, title }` with an optional `color`, `sort` and `archived`), `codeRepo` (the code repo its cards' commits live in, inherited by child boards), `flow.doing` / `flow.done` (the lists a tackle moves a card to, and the one a session moves it to once it's verified), `promptNotes` (added to every prompt the board sends).
+- **`board.json`**: `key` (the card id prefix, unique in the repo), `title`, `lists` (in order, each `{ id, title }` with an optional `color`, `sort`, `archived` and `complete`: `true` when a card moved in by the app is ticked complete and one moved out unticked; while no list has the key, `flow.done` acts as if it had it, and `complete: false` on it turns that off), `codeRepo` (the code repo its cards' commits live in, inherited by child boards), `flow.doing` / `flow.done` (the lists a tackle moves a card to, and the one a session moves it to once it's verified), `promptNotes` (added to every prompt the board sends).
 - **`cards/<ID>.md`**: one card per file, YAML front matter, then the description in Markdown:
 
   ```markdown

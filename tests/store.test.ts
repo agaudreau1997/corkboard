@@ -157,6 +157,40 @@ describe('BoardStore', () => {
     expect(store.board(a).cards).toEqual([])
   })
 
+  it('ticks a card moved into a complete list and unticks it moved out', async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const a = await store.createBoard('', 'Alpha', 'A')
+    const card = await store.createCard(a, { title: 'One', list: 'todo' })
+    const file = () => readFileSync(store.cardFile(a, card.id), 'utf8')
+
+    // No list has the flag: the board's done list counts as complete.
+    expect((await store.moveCard(a, card.id, a, 'done')).complete).toBe(true)
+    expect(file()).toContain('complete: true')
+    expect((await store.updateCard(a, card.id, { list: 'doing' })).complete).toBeUndefined()
+    expect(file()).not.toContain('complete')
+
+    // A tick by hand stays through a move between ordinary lists; a move that says otherwise wins.
+    await store.updateCard(a, card.id, { complete: true })
+    expect((await store.updateCard(a, card.id, { list: 'todo' })).complete).toBe(true)
+    expect((await store.updateCard(a, card.id, { list: 'done', complete: undefined })).complete).toBeUndefined()
+
+    // Once a list has the flag, only flagged lists complete: done is ordinary now.
+    await store.updateMeta(a, { lists: store.board(a).meta.lists.map(l => (l.id === 'doing' ? { ...l, complete: true } : l)) })
+    expect((await store.updateCard(a, card.id, { list: 'doing' })).complete).toBe(true)
+    expect((await store.updateCard(a, card.id, { list: 'done' })).complete).toBeUndefined()
+    // Moving within the list (a new pos only) changes nothing.
+    await store.updateCard(a, card.id, { complete: true })
+    expect((await store.updateCard(a, card.id, { list: 'done', pos: 5 })).complete).toBe(true)
+
+    // Across boards, by the target board's lists.
+    const b = await store.createBoard('', 'Beta', 'B')
+    expect((await store.moveCard(a, card.id, b, 'todo')).complete).toBe(true)
+    await store.updateCard(b, card.id, { complete: undefined })
+    expect((await store.moveCard(b, card.id, a, 'doing')).complete).toBe(true)
+    expect((await store.moveCard(a, card.id, b, 'todo')).complete).toBeUndefined()
+  })
+
   it('deletes a board with cards and children when forced', async () => {
     const store = new BoardStore(root)
     await store.init()

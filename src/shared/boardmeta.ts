@@ -6,7 +6,7 @@
 // the commit, in the words of `describeCardChange`: the desktop's auto-commit and the companion's
 // writes use it, so a board change reads the same in the log whichever made it.
 
-import { LIST_SORTS, listColorAt, listSort, slugify } from './cardfile'
+import { LIST_SORTS, listColorAt, listCompletes, listSort, slugify } from './cardfile'
 import type { BoardMeta, ListDef } from './types'
 
 /** `base`, or `base-2`, `base-3`, ... : the first not already a list of the board. */
@@ -65,6 +65,11 @@ export function describeBoardChange(dir: string, before: BoardMeta | undefined, 
     const sort = listSort(now, list)
     if ((old.list.sort ?? 'unset') !== (list.sort ?? 'unset')) lines.push(`Sort ${list.title} by ${LIST_SORTS.find(s => s.id === sort)?.label ?? sort}${on}`)
     if (old.color.toLowerCase() !== color.toLowerCase()) lines.push(`Recolour list ${list.title}${on}`)
+    // A flag set or cleared, not a new done list taking the default over: the flow says that.
+    const completed = listCompletes(before, id)
+    if (old.list.complete !== list.complete && completed !== listCompletes(now, id)) {
+      lines.push(`${completed ? 'Stop completing' : 'Complete'} the cards of ${list.title}${on}`)
+    }
   }
   for (const [id, { list }] of was) if (!is.has(id)) lines.push(`Remove list ${list.title}${on}`)
   const order = (lists: ListDef[]) => lists.filter(l => was.has(l.id) && is.has(l.id)).map(l => l.id).join()
@@ -81,11 +86,29 @@ export function describeBoardChange(dir: string, before: BoardMeta | undefined, 
 }
 
 /**
- * The lists a board's settings dialog saves, from the ones it holds. Only the title, the order and
- * the archive flag are the dialog's to change: every other key a list has — its colour, its sort,
- * one a newer build or a hand edit wrote — is the list's own and comes back out untouched. A list
- * the dialog added (one `saved` has no id for) is named here, from its title as saved; an existing
- * id never changes, since its cards name it.
+ * The board's lists with one of them made to complete its cards, or not. The lists that do are
+ * written out as flags once any is, so marking a second list keeps the done list that counted by
+ * default; and when none would, the done list gets `complete: false`, or the default comes back.
+ */
+export function setListComplete(meta: Pick<BoardMeta, 'lists' | 'flow'>, id: string, on: boolean): ListDef[] {
+  const completes = new Set(meta.lists.filter(l => listCompletes(meta, l.id)).map(l => l.id))
+  if (on) completes.add(id)
+  else completes.delete(id)
+  const done = meta.flow?.done
+  return meta.lists.map(list => {
+    const { complete: _, ...rest } = list
+    if (completes.has(list.id)) return { ...rest, complete: true }
+    if (!completes.size && list.id === done) return { ...rest, complete: false }
+    return rest
+  })
+}
+
+/**
+ * The lists a board's settings dialog saves, from the ones it holds. Only the title, the order, the
+ * archive flag and the complete flag are the dialog's to change: every other key a list has — its
+ * colour, its sort, one a newer build or a hand edit wrote — is the list's own and comes back out
+ * untouched. A list the dialog added (one `saved` has no id for) is named here, from its title as
+ * saved; an existing id never changes, since its cards name it.
  */
 export function savedLists(edited: ListDef[], saved: Pick<ListDef, 'id'>[]): ListDef[] {
   const known = new Set(saved.map(l => l.id))
