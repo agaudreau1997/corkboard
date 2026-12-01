@@ -638,6 +638,21 @@ try {
   await page.mouse.click(pane.x + pane.width / 2, pane.y + 20)
   await sleep(300)
   check(cardFiles(path.join(root, IDEAS.path, 'cards')).length === cardsBefore, 'an empty new card left by clicking away adds nothing')
+  // A click on the map's background clears a selection; a pan across it doesn't.
+  const mapCards = page.locator('.map-node')
+  await mapCards.nth(0).click({ modifiers: ['ControlOrMeta'] })
+  await mapCards.nth(1).click({ modifiers: ['ControlOrMeta'] })
+  await page.locator('.selection-bar').waitFor()
+  const panFrom = await findEmpty()
+  await page.mouse.move(panFrom.x, panFrom.y)
+  await page.mouse.down()
+  await page.mouse.move(panFrom.x + 30, panFrom.y + 20, { steps: 6 })
+  await page.mouse.up()
+  await sleep(150)
+  check((await page.locator('.selection-bar').count()) === 1, 'a pan on the map keeps the selection')
+  const clickAt = await findEmpty()
+  await page.mouse.click(clickAt.x, clickAt.y)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the map's background clears the selection")
   await page.mouse.dblclick(emptyAt.x, emptyAt.y)
   await page.keyboard.type('Typed on the map')
   await page.keyboard.press('Enter')
@@ -775,6 +790,38 @@ try {
   )
   await page.locator('.column[data-list="done"] .card', { hasText: 'Group two' }).click({ modifiers: ['ControlOrMeta'] })
   check((await page.locator('.selection-bar').count()) === 0, 'and the last one toggles off with Ctrl-click')
+
+  // A click on the board's empty space clears a selection, and so does Escape; a pan doesn't.
+  const selectPair = async () => {
+    const cards = page.locator('.kanban .card[data-card]:visible')
+    await cards.nth(0).click({ modifiers: ['ControlOrMeta'] })
+    await cards.nth(1).click({ modifiers: ['ControlOrMeta'] })
+    await page.locator('.selection-bar').waitFor()
+  }
+  // A spot below a list where the pointer meets the board itself.
+  const belowCards = await page.evaluate(() => {
+    const board = document.querySelector('.kanban')
+    for (const column of board.querySelectorAll('.column')) {
+      const r = column.getBoundingClientRect()
+      const x = r.left + r.width / 2
+      const y = r.bottom + 30
+      if (document.elementFromPoint(x, y) === board) return { x, y }
+    }
+    return null
+  })
+  check(!!belowCards, 'a list has room below it')
+  await selectPair()
+  await page.mouse.move(belowCards.x, belowCards.y)
+  await page.mouse.down()
+  await page.mouse.move(belowCards.x - 60, belowCards.y, { steps: 6 })
+  await page.mouse.up()
+  await sleep(150)
+  check((await page.locator('.selection-bar').count()) === 1, 'a pan across the board keeps the selection')
+  await page.mouse.click(belowCards.x, belowCards.y)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), 'a click on the board below a list clears the selection')
+  await selectPair()
+  await page.keyboard.press('Escape')
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), 'Escape clears the selection')
 
   // ---- lists from the board: add one, rename it, collapse it ----
   await page.getByRole('button', { name: '+ Add a list' }).click()
@@ -2269,7 +2316,12 @@ try {
     `Shift-click in the table selects the rows from the anchor (${tableRangeGot.join(',')})`,
   )
   check(await page.evaluate(() => getSelection().toString() === ''), 'and selects no text across them')
-  await page.locator('.selection-bar').getByRole('button', { name: 'Clear' }).click()
+  // A click below the rows clears it: filtered down to one row, the table has room below it.
+  await page.locator('.board-head .filter').fill(tableRangeIds[0])
+  const lastRow = await tableRows.last().boundingBox()
+  await page.mouse.click(lastRow.x + 40, lastRow.y + lastRow.height + 40)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the table's empty rows clears the selection")
+  await page.locator('.board-head .filter').fill('')
 
   // A change made just before quitting: the quit commits and pushes it (the same work an update's
   // install waits for).
