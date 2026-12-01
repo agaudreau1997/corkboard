@@ -26,6 +26,7 @@ export type PtyEvents = {
   data: (id: string, data: string) => void
   exit: (id: string, code: number, info: PtyInfo, status: TerminalStatus) => void
   status: (id: string, status: TerminalStatus, previous: TerminalStatus, info: PtyInfo) => void
+  updated: (info: PtyInfo) => void
 }
 
 export class PtyManager {
@@ -52,7 +53,7 @@ export class PtyManager {
     })
     proc.onExit(({ exitCode }) => {
       this.ptys.delete(info.id)
-      this.events.exit(info.id, exitCode, info, entry.status)
+      this.events.exit(info.id, exitCode, entry.info, entry.status)
     })
     this.events.created(info)
     return info
@@ -75,6 +76,19 @@ export class PtyManager {
     if (!entry) return false
     this.setStatus(entry, afterReport(report))
     return true
+  }
+
+  /** The tab that runs a session, by the id it was started or resumed with. */
+  tab(sessionId: string): PtyInfo | undefined {
+    return [...this.ptys.values()].find(e => e.info.sessionId === sessionId)?.info
+  }
+
+  /** A session took or let go of a card: its tab names the cards it holds now. */
+  retitle(sessionId: string, cardIds: string[], title: string): void {
+    const entry = [...this.ptys.values()].find(e => e.info.sessionId === sessionId)
+    if (!entry) return
+    entry.info = { ...entry.info, cardIds, title }
+    this.events.updated(entry.info)
   }
 
   private setStatus(entry: Entry, next: TabStatus): void {

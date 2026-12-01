@@ -16,7 +16,7 @@ import { commitArgv, commitsNaming, parseCommits } from '../src/commits'
 import type { On } from '../src/engine'
 import { guard, guardFiles, isInside } from '../src/guard'
 import { paneRows } from '../src/pane'
-import { describeSession, envCommands, parseEnv, type SessionCards, sessionFromEnv } from '../src/session'
+import { describeSession, envCommands, parseEnv, SESSION_TOOL, type SessionCards, sessionFromEnv, withCards } from '../src/session'
 import { asksPerson, type Reported, REPORT_TOOL, reportArgs, turnStatus } from '../src/status'
 
 /** How often the cards are read again: the app may have moved or changed one meanwhile. */
@@ -57,9 +57,20 @@ export function register(on: On): void {
       // Read the cards and keep reading them. The board tools answer while the app runs; with it
       // closed the card files still do, and the pane says which it is showing.
       const refresh = async () => {
+        // The session may have taken or let go of a card since it started (adopt_card,
+        // release_card): the app says which it holds now, and with the app closed the
+        // environment's list stands.
+        if (sessionId) {
+          const listed = toolJson(await $.mcp.call(BOARD_SERVER, SESSION_TOOL, { session: sessionId }).catch(() => undefined))
+          const now = withCards(held ?? session, listed)
+          if (now !== held) {
+            held = now
+            await $.ui.status(`▣ ${now.cards.join(' ') || 'no cards'}`)
+          }
+        }
         const repo = await $.session.cwd().catch(() => '')
         const cards: PaneCard[] = []
-        for (const id of session.cards) {
+        for (const id of held?.cards ?? session.cards) {
           const answered = await $.mcp.call(BOARD_SERVER, 'get_card', { id, board: session.board || undefined }).catch(() => undefined)
           const json = toolJson(answered)
           let card: PaneCard | undefined
@@ -113,12 +124,21 @@ export function register(on: On): void {
     return next(e)
   })
 
+  // A turn's end is also when the session may have adopted or let go of a card: the guard and
+  // `/card` follow the app's list from here, and the pane once the timer has read the cards.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     try {
       asking.clear()
       const report = reportArgs(sessionId, turnStatus('complete', e), told)
       if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
+      if (sessionId && held && e.agentId === undefined) {
+        const now = withCards(held, toolJson(await $.mcp.call(BOARD_SERVER, SESSION_TOOL, { session: sessionId }).catch(() => undefined)))
+        if (now !== held) {
+          held = now
+          await $.ui.status(`▣ ${now.cards.join(' ') || 'no cards'}`)
+        }
+      }
     } catch {
       // The tab goes on as it was.
     }

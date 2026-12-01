@@ -1292,6 +1292,8 @@ try {
   const noList = await mcpTool(mcpUrl, mcpToken, 'move_card', { id: tackleId, list: 'no-such-list' })
   check(noList.error?.includes('has no list no-such-list') ?? false, `a list that is not there is refused (${noList.error})`)
 
+  const cardFileOf = id => path.join(root, MAIN.path, 'cards', `${id}.md`)
+
   // ---- the session's status, as the mod reports it: the tab follows the reports ----
   // The sequence keeps every desktop notification out (a later check counts them): none of these
   // changes ends a turn that was working.
@@ -1310,6 +1312,23 @@ try {
   const stranger = await mcpTool(mcpUrl, mcpToken, 'report_status', { session: 'no-such-session', status: 'working' })
   check(stranger.error?.includes('no-such-session') ?? false, `a session no tab runs is refused (${stranger.error})`)
 
+  // ---- a session takes a card, then lets go of it: the card file and the tab follow ----
+  // The board's flow has no doing list, so the adopted card stays where it is.
+  const tackleTitle = () => page.locator('.terminal-tab').first().locator('.term-title').textContent()
+  const titleBefore = await tackleTitle()
+  const joined = (await mcpTool(mcpUrl, mcpToken, 'search_cards', { board: mcpBoardKey, list: 'done' })).cards.find(c => c.id !== tackleId)?.id
+  const adopted = await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: sessionId, id: joined })
+  check(adopted.cards?.join() === `${tackleId},${joined}`, `adopt_card takes ${joined} into the session (${JSON.stringify(adopted)})`)
+  check(readFileSync(cardFileOf(joined), 'utf8').includes(`id: ${sessionId}`), 'its card file records the session')
+  check(!!(await until(async () => (await tackleTitle()) === `${tackleId} ${joined}`)), `and the tab is titled after both (${await tackleTitle()})`)
+  check((await mcpTool(mcpUrl, mcpToken, 'session_cards', { session: sessionId })).cards?.length === 2, 'session_cards names both')
+  const released = await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id: joined })
+  check(released.cards?.join() === tackleId, `release_card lets go of it (${JSON.stringify(released)})`)
+  check(await until(() => !readFileSync(cardFileOf(joined), 'utf8').includes('sessions:')), 'its card file no longer records the session')
+  check(!!(await until(async () => (await tackleTitle()) === titleBefore)), `and the tab has its own title back (${await tackleTitle()})`)
+  const unknown = await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: 'no-such-session', id: joined })
+  check(unknown.error?.includes('knows no session') ?? false, `adopt_card refuses a session it does not know (${unknown.error})`)
+
   // Forget it again from the drawer.
   await page.locator('.drawer .sessions li').first().waitFor()
   await page.locator('.drawer').getByRole('button', { name: 'Forget this session' }).first().click()
@@ -1318,7 +1337,6 @@ try {
   check((await page.locator('.drawer .sessions li').count()) === 0, 'and off the drawer')
 
   // ---- Claude desktop: a claude://code/new link, then the session found in its index ----
-  const cardFileOf = id => path.join(root, MAIN.path, 'cards', `${id}.md`)
   await page.locator('.drawer').getByRole('button', { name: 'Claude desktop' }).click()
   const newLink = await until(() => openedUrls().find(u => u.startsWith('claude://code/new?')))
   check(!!newLink, 'Claude desktop opened a claude://code/new link')

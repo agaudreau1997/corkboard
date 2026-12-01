@@ -73,6 +73,20 @@ export function sessionFromEnv(env: Record<string, string>): SessionCards {
   }
 }
 
+/** The app's tool that answers which cards a session holds now. */
+export const SESSION_TOOL = 'session_cards'
+
+/**
+ * The session with the cards the app says it holds now (`session_cards`), or the very same
+ * session when the app did not answer, answered something else, or named the same cards.
+ */
+export function withCards(session: SessionCards, answer: Record<string, unknown> | undefined): SessionCards {
+  const cards = answer?.cards
+  if (!Array.isArray(cards) || !cards.every(id => typeof id === 'string')) return session
+  if (cards.length === session.cards.length && cards.every((id, i) => id === session.cards[i])) return session
+  return { ...session, cards }
+}
+
 /** One line for the log and the status row: which cards this session holds. */
 export function describeSession(session: SessionCards): string {
   if (!session.cards.length) return 'no cards: Corkboard did not start this session'

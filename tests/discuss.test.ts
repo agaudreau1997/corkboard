@@ -185,6 +185,8 @@ describe('starting a discussion', () => {
       const argv = runs.at(-1)!
       expect(argv[argv.indexOf('--mcp-config') + 1]).toBe('/profile/mcp.json')
       expect(argv.at(-1)).toContain('corkboard tools')
+      // The prompt names the id the session is started with, for adopt_card and release_card.
+      expect(argv.at(-1)).toContain(`This session's id is \`${argv[argv.indexOf('--session-id') + 1]}\``)
     }
     await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', purpose: 'discuss' }, store, ptys, open, undefined, '/profile/mcp.json')
     expect(runs.at(-1)).toContain('--mcp-config')

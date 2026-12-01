@@ -33,6 +33,7 @@ import {
   parseEnv,
   SESSION_VARS,
   sessionFromEnv,
+  withCards,
 } from '../mod/src/session'
 
 const scratch: string[] = []
@@ -209,6 +210,25 @@ describe('the environment the mod reads', () => {
     const printed = SESSION_VARS.map(name => `%${name}%`).join('\r\n')
     expect(sessionFromEnv(parseEnv(printed)).cards).toEqual([])
     expect(sessionFromEnv(parseEnv(printed)).board).toBe('')
+  })
+})
+
+describe('the cards a session holds, read again from the app', () => {
+  const started = { cards: ['CORK-104', 'CORK-155'], board: 'cork-board:cork', boardDir: '/boards/cork', prefix: 'CORK', work: false, session: 'abc' }
+  // What session_cards answers, as toolJson reads it.
+  const answer = (cards: unknown) => toolJson({ content: [{ type: 'text', text: JSON.stringify({ session: 'abc', board: 'cork-board:cork', cards }) }] })
+
+  it('takes the cards the app names now: one adopted, one let go of', () => {
+    expect(withCards(started, answer(['CORK-104', 'CORK-155', 'CORK-160'])).cards).toEqual(['CORK-104', 'CORK-155', 'CORK-160'])
+    expect(withCards(started, answer(['CORK-155']))).toEqual({ ...started, cards: ['CORK-155'] })
+    expect(withCards(started, answer([])).cards).toEqual([])
+  })
+
+  it('keeps the session as it is for the same cards, a refusal, or the app closed', () => {
+    expect(withCards(started, answer(['CORK-104', 'CORK-155']))).toBe(started)
+    expect(withCards(started, toolJson({ isError: true, content: [{ type: 'text', text: 'Corkboard knows no session abc' }] }))).toBe(started)
+    expect(withCards(started, toolJson(undefined))).toBe(started)
+    expect(withCards(started, answer([1, 2]))).toBe(started)
   })
 })
 

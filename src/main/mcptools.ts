@@ -6,10 +6,17 @@
 //
 // Nothing here deletes a card (cards are archived), commits or syncs (the app does), or touches a
 // code repo: a work project's sessions get the same tools, and they never reach its shared repo.
+//
+// A few tools are about the calling session itself: its status for its tab, and the cards it
+// holds. The server is stateless and cannot tell who calls, so these take the session's id, and
+// the app knows a session by the cards whose `sessions:` record it and by the tab that runs it.
+// A session's cards live in those records (`cards:` on each entry), which is what a session that
+// adopts or lets go of a card changes; its tab's card ids and title follow.
 
 import { between, isDivider, sortCards } from '@shared/cardfile'
+import { sessionName } from '@shared/prompts'
 import { findCycle } from '@shared/tackleorder'
-import type { BoardMeta, Card, CardPatch, LoadedBoard } from '@shared/types'
+import type { BoardMeta, Card, CardPatch, LoadedBoard, PtyInfo, SessionRef } from '@shared/types'
 import { boardKey, splitKey } from './projects'
 import type { BoardStore } from './store'
 import type { ReportedStatus } from './termstatus'
@@ -34,6 +41,24 @@ export type ShowCard = (board: string, id: string) => void
 export type ToolSessions = {
   /** Puts a status the session reported on the tab that runs it; false when no tab does. */
   report(sessionId: string, status: ReportedStatus): boolean
+  /** The tab that runs a session, when one does. */
+  tab(sessionId: string): PtyInfo | undefined
+  /** The session's cards changed: its tab's card ids and title follow. */
+  retitle(sessionId: string, cardIds: string[], title: string): void
+}
+
+/** The cards a session holds, as the session tools answer them. */
+export type SessionCards = { session: string; board: string; cards: string[] }
+
+/** A session as the app knows it: its board, its cards, and an entry to record it on a card with. */
+type SessionAt = {
+  id: string
+  board: { project: ToolProject; rel: string; board: LoadedBoard }
+  cards: string[]
+  /** The cards whose `sessions:` record it. */
+  recorded: Found[]
+  /** What a new entry copies: an existing one, or one made from the tab. */
+  ref: SessionRef
 }
 
 /** A request the tools refuse: its message goes back to the session as the tool's error. */
@@ -113,6 +138,54 @@ export class BoardTools {
   async reportStatus(session: string, status: ReportedStatus): Promise<{ session: string; status: ReportedStatus }> {
     if (!this.sessions?.report(session, status)) throw new ToolError(`No terminal of Corkboard's runs the session ${session}.`)
     return { session, status }
+  }
+
+  /** The cards a session holds now, and the board they are on: the companion mod reads them after each turn. */
+  async sessionCards(session: string): Promise<SessionCards> {
+    return answer(await this.session(session))
+  }
+
+  /**
+   * A card joins a session: an entry of the session's on the card, and its id in the `cards:` of
+   * the session's entries on its other cards. A tackle's session takes it to the doing list, as the
+   * tackle did its first cards. Only a card of the session's own board: its environment names one.
+   */
+  async adoptCard(opts: { session: string; id: string; board?: string }): Promise<SessionCards> {
+    const at = await this.session(opts.session)
+    const found = await this.find(opts.id, opts.board ?? key(at.board))
+    if (key(found) !== key(at.board)) {
+      throw new ToolError(`${found.card.id} is on ${key(found)}, and the session's cards are on ${key(at.board)}: a session holds cards of one board.`)
+    }
+    if (isDivider(found.card) || found.card.archived) throw new ToolError(`${found.card.id} is a divider or archived: there is no work on it to take.`)
+    if (at.cards.includes(found.card.id)) return answer(at)
+    const cards = [...at.cards, found.card.id]
+    await this.recordCards(at, cards)
+    const patch: CardPatch = { sessions: [...found.card.sessions.filter(s => s.id !== at.id), { ...at.ref, cards }] }
+    const doing = at.ref.purpose ? undefined : found.board.meta.flow?.doing
+    if (doing && found.card.list !== doing && found.board.meta.lists.some(l => l.id === doing)) {
+      const inList = sortCards(found.board.cards.filter(c => c.list === doing && !c.archived))
+      patch.list = doing
+      patch.pos = between(inList.at(-1)?.pos, undefined)
+    }
+    await this.patch(found, patch)
+    return this.retitle({ ...at, cards })
+  }
+
+  /**
+   * A card leaves a session, the reverse of an adopt: the session's entry comes off the card, and
+   * its id out of the `cards:` of the entries on the others. The card stays in its list.
+   */
+  async releaseCard(opts: { session: string; id: string; board?: string }): Promise<SessionCards> {
+    const at = await this.session(opts.session)
+    const found = await this.find(opts.id, opts.board ?? key(at.board))
+    if (key(found) !== key(at.board) || !at.cards.includes(found.card.id)) {
+      throw new ToolError(`The session ${at.id} does not hold ${found.card.id}: it holds ${at.cards.join(', ') || 'no cards'}.`)
+    }
+    const cards = at.cards.filter(id => id !== found.card.id)
+    const fresh = latest(found)
+    await this.patch({ ...found, card: fresh }, { sessions: fresh.sessions.filter(s => s.id !== at.id) })
+    await this.recordCards({ ...at, recorded: at.recorded.filter(f => f.card.id !== found.card.id) }, cards)
+    return this.retitle({ ...at, cards })
   }
 
   /** Cards whose id or title has the query in it, on one board or all, optionally in one list. */
@@ -242,6 +315,54 @@ export class BoardTools {
 
   // ---- finding -------------------------------------------------------------------------------
 
+  /**
+   * A session the app knows: recorded on cards (any project's), or run by one of its tabs. Its
+   * board is its records' (or its tab's), its cards the `cards:` its records name.
+   */
+  private async session(id: string): Promise<SessionAt> {
+    const wanted = id.trim()
+    const recorded: Found[] = []
+    for (const b of await this.allBoards()) {
+      for (const card of b.board.cards) if (card.sessions.some(s => s.id === wanted)) recorded.push({ ...b, card })
+    }
+    const tab = wanted ? this.sessions?.tab(wanted) : undefined
+    if (!wanted || (!recorded.length && !tab?.boardKey)) {
+      throw new ToolError(`Corkboard knows no session ${wanted}: give the id it started this session with (CORKBOARD_SESSION).`)
+    }
+    if (recorded.length) {
+      const ref = recorded[0].card.sessions.find(s => s.id === wanted)!
+      const cards = ref.cards ?? recorded.map(f => f.card.id)
+      return { id: wanted, board: recorded[0], cards, recorded, ref }
+    }
+    // Every card let go of: the tab is what is left of it.
+    const ref: SessionRef = {
+      id: wanted,
+      kind: tab!.kind === 'local-worktree' ? 'local-worktree' : 'local',
+      started: new Date().toISOString(),
+      cwd: tab!.worktree ?? tab!.cwd,
+      name: tab!.title,
+    }
+    return { id: wanted, board: await this.board(tab!.boardKey!), cards: tab!.cardIds ?? [], recorded, ref }
+  }
+
+  /** Writes a session's cards into its entries on the cards that record it. */
+  private async recordCards(at: SessionAt, cards: string[]): Promise<void> {
+    for (const found of at.recorded) {
+      const card = latest(found)
+      const sessions = card.sessions.map(s => (s.id === at.id ? { ...s, cards } : s))
+      await this.patch({ ...found, card }, { sessions })
+    }
+  }
+
+  /** The tab follows a session's new cards: their ids, and a title made from them as a tackle's is. */
+  private retitle(at: SessionAt): SessionCards {
+    const board = at.board.project.store.board(at.board.rel)
+    const cards = at.cards.map(id => board.cards.find(c => c.id === id)).filter((c): c is Card => !!c)
+    if (cards.length) this.sessions?.retitle(at.id, at.cards, sessionName(cards, undefined, at.ref.purpose))
+    else this.sessions?.retitle(at.id, [], at.ref.name ?? 'session')
+    return answer(at)
+  }
+
   private async allBoards(): Promise<{ project: ToolProject; rel: string; board: LoadedBoard }[]> {
     return (await this.projects()).flatMap(project => project.store.allBoards().map(board => ({ project, rel: board.path, board })))
   }
@@ -307,6 +428,15 @@ export class BoardTools {
     const card = await found.project.store.updateCard(found.rel, found.card.id, patch)
     return view({ ...found, board: found.project.store.board(found.rel), card })
   }
+}
+
+/** A card as its board holds it now: an earlier write of the same call may have changed it. */
+function latest(found: Found): Card {
+  return found.project.store.board(found.rel).cards.find(c => c.id === found.card.id) ?? found.card
+}
+
+function answer(at: SessionAt): SessionCards {
+  return { session: at.id, board: key(at.board), cards: at.cards }
 }
 
 function key(found: { project: ToolProject; rel: string }): string {

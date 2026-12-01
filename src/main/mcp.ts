@@ -161,6 +161,7 @@ export class McpHost {
 }
 
 const id = z.string().describe('The card id, e.g. CORK-12.')
+const session = z.string().describe('The session id: the one its prompt names, or CORKBOARD_SESSION in its environment.')
 const board = z.string().describe('The board key (<project>:<path>, from list_boards); only needed when an id is on more than one board.')
 const flow = z.enum(['doing', 'done']).describe("The board's flow list instead of a list id: doing or done.")
 const labels = z.array(z.string()).describe('The labels, replacing the ones the card has.')
@@ -286,12 +287,39 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
       description:
         "For Corkboard's companion mod, which calls it on its own: what its session is doing, for the session's terminal tab. Not for a session to call.",
       inputSchema: {
-        session: z.string().describe('The session id the tab runs (CORKBOARD_SESSION).'),
+        session,
         status: z.enum(REPORTED).describe('working, waiting (for you), permission (a tool call waits to be allowed), error (the turn died), or ended.'),
       },
       annotations: { openWorldHint: false },
     },
     a => run(() => tools.reportStatus(a.session, a.status)),
+  )
+  mcp.registerTool(
+    'session_cards',
+    {
+      description: 'The cards a session holds now, and the board they are on.',
+      inputSchema: { session },
+      annotations: { readOnlyHint: true },
+    },
+    a => run(() => tools.sessionCards(a.session)),
+  )
+  mcp.registerTool(
+    'adopt_card',
+    {
+      description:
+        "Takes a card of the session's board into the session, once the work turns out to belong to it too: the card records the session (and a tackle's goes to the doing list), and the session's other cards name it. Answers the session's cards.",
+      inputSchema: { session, id, board: board.optional() },
+    },
+    a => run(() => tools.adoptCard(a)),
+  )
+  mcp.registerTool(
+    'release_card',
+    {
+      description:
+        "Lets go of a card the session holds and won't work on any further (or finished apart from the others): the card no longer records the session, and the others stop naming it. The card stays in its list. Answers the session's cards.",
+      inputSchema: { session, id, board: board.optional() },
+    },
+    a => run(() => tools.releaseCard(a)),
   )
 }
 

@@ -41,6 +41,8 @@ export type PromptContext = {
   workDir?: string
   /** The session has the app's MCP server, whose tools change the cards instead of the files. */
   mcp?: boolean
+  /** The id the session is started with, which the tools about its own cards take. */
+  sessionId?: string
   /** A card by id anywhere in the repo: an untangle names the card now under a renumbered card's old id. */
   findCard?: (id: string) => Card | undefined
   /** The board's code repo on this machine, when it has one: where an untangle looks for trailers. */
@@ -240,6 +242,7 @@ export function tacklePrompt(cards: Card[], ctx: PromptContext): string {
   }
   if (ctx.mcp) {
     rules.push(`Change the cards with the corkboard tools (get_card, move_card, update_card, link_cards), never by editing their files. ${MCP_NOTE}`)
+    if (ctx.sessionId) rules.push(sessionRule(ctx))
   }
   if (!ctx.cloud && doneList && ctx.mcp) {
     rules.push(
@@ -287,6 +290,17 @@ function workRule(cards: Card[], ctx: PromptContext): string {
       : `This card has no Jira key yet: ask me for it before your first commit${keep}, then name it in every commit message, in the branch name and in the PR title.`
     : `Name each card's Jira key in every commit message for it, in the branch name and in the PR title. A card with no Jira key yet: ask me for it before its first commit${keep}.`
   return `${name} Never write a card id of the task board (this card's or any other's) in anything that goes into the code repo or its remote: not in a commit message, a branch name, a PR title or description, code, a comment or a file. The code repo is shared with people who never see the board, and Jira tracks this work. This overrides the board repo's CLAUDE.md, which asks for \`Card:\` trailers: put none.`
+}
+
+/**
+ * The tools that change which cards a session holds. A work project's session names an adopted
+ * card's Jira key in the code repo as it does its own cards'; the tools take the card id, which
+ * stays on the board side.
+ */
+function sessionRule(ctx: PromptContext): string {
+  const rule = `This session's id is \`${ctx.sessionId}\`. If the work turns out to belong to another card of the board too, take that card into the session with adopt_card; let go of a card this session won't work on any further with release_card. Both take the session id, and the board and this terminal's tab then show the change.`
+  if (!ctx.work) return `${rule} Commits for an adopted card carry its own \`Card:\` trailer.`
+  return `${rule} An adopted card's Jira key is what you name for its work, as for these cards (ask me for it if it has none); never its card id.`
 }
 
 // Recorded on the cards, an order agreed in a discussion is what a later tackle of the whole list

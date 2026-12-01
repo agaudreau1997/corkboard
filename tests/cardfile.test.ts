@@ -321,6 +321,16 @@ describe('tackle prompts', () => {
     expect(tacklePrompt([base], ctx)).not.toContain('corkboard tools')
   })
 
+  it("names the session's id for adopt_card and release_card, when it has one", () => {
+    const prompt = tacklePrompt([base], { ...ctx, mcp: true, sessionId: 'abc-123' })
+    expect(prompt).toContain("This session's id is `abc-123`")
+    expect(prompt).toContain('adopt_card')
+    expect(prompt).toContain('release_card')
+    expect(prompt).toContain("Commits for an adopted card carry its own `Card:` trailer")
+    expect(tacklePrompt([base], { ...ctx, mcp: true })).not.toContain('adopt_card')
+    expect(tacklePrompt([base], { ...ctx, sessionId: 'abc-123' })).not.toContain('adopt_card')
+  })
+
   it('appends the board prompt notes', () => {
     const prompt = tacklePrompt([base], { ...ctx, meta: { ...meta, promptNotes: 'Use opus-xhigh.' } })
     expect(prompt.endsWith('Use opus-xhigh.')).toBe(true)
@@ -447,6 +457,14 @@ describe('work-mode tackle prompts', () => {
     expect(ids(unkeyed.replace('/b/portal/cards/RS-886.md', ''))).toEqual([])
     const several = tacklePrompt([card, { ...base, id: 'RS-13', title: 'Traps' }], { ...ctx, mcp: true, listTitle: 'Sprint 4' })
     expect(several).toContain('ask me for it before its first commit and set it on that card with update_card (`jira`)')
+  })
+
+  it('names an adopted card by its Jira key, never its card id, and no trailer', () => {
+    const prompt = tacklePrompt([card], { ...ctx, mcp: true, sessionId: 'abc-123' })
+    expect(prompt).toContain('adopt_card')
+    expect(prompt).toContain("An adopted card's Jira key is what you name for its work")
+    expect(prompt).not.toContain('Commits for an adopted card')
+    expect(ids(prompt.replace('/b/portal/cards/RS-886.md', '').replace(/^- RS-\d+.*$/gm, ''))).toEqual([])
   })
 
   it('a personal project is as before', () => {

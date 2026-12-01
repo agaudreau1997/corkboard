@@ -74,14 +74,15 @@ export async function tackle(
     const here = req.mode === 'local' || req.mode === 'local-worktree'
     const mcp = here ? mcpConfig : undefined
     const mod = here ? pluginDir : undefined
-    const prompt = buildPrompt(store, req, group, !!mcp)
+    // Minted before the prompt, which names it for the tools about the session's own cards.
+    const sessionId = here ? randomUUID() : undefined
+    const prompt = buildPrompt(store, req, group, !!mcp, sessionId)
     const name = sessionName(group, groupTitle, purpose)
     const recorded = purpose === 'tackle' ? {} : { purpose }
     const started = new Date().toISOString()
     let ref: SessionRef
     let command: string[]
     let worktreeDir: string | undefined
-    let sessionId: string | undefined
 
     if (req.mode === 'desktop') {
       // A new session in the Claude desktop app, in the code repo. One folder only: given the board
@@ -99,8 +100,7 @@ export async function tackle(
       ref = { kind: 'cloud', started, cwd, cards: ids, name }
       command = [CLAUDE, '--cloud', prompt]
     } else {
-      const id = randomUUID()
-      sessionId = id
+      const id = sessionId ?? randomUUID()
       const worktree = req.mode === 'local-worktree' ? worktreeName(group, groupTitle && req.listTitle, !!store.settings.work) : undefined
       command = localCommand({ claude: CLAUDE, boardRoot: store.root, name, sessionId: id, worktree, mcpConfig: mcp, pluginDir: mod, prompt })
       worktreeDir = worktree ? path.join(cwd, '.claude', 'worktrees', worktree) : undefined
@@ -140,7 +140,7 @@ export function promptFor(req: TackleRequest, store: BoardStore): string {
   return buildPrompt(store, req, req.purpose === 'discuss' || req.purpose === 'untangle' ? cards : tackleGroups(cards)[0])
 }
 
-function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp = false): string {
+function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp = false, sessionId?: string): string {
   const build = req.purpose === 'discuss' ? discussPrompt : req.purpose === 'untangle' ? untanglePrompt : tacklePrompt
   const codeRepo = store.board(req.boardPath).codeRepo
   return build(cards, {
@@ -156,6 +156,7 @@ function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp =
     boardTitle: req.boardTitle,
     workDir: req.mode === 'desktop' ? sessionDir(store, req.boardPath) : undefined,
     mcp,
+    sessionId,
     findCard: id => store.findCard(id)?.card,
     codeRepo: codeRepo && existsSync(codeRepo) ? codeRepo : undefined,
   })

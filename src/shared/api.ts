@@ -179,6 +179,8 @@ export type CorkboardApi = {
     ptyExit(cb: (id: string, code: number) => void): () => void
     /** A terminal's status changed (Claude started or stopped working, or left). */
     ptyStatus(cb: (id: string, status: TerminalStatus) => void): () => void
+    /** A terminal's session took or let go of a card: its card ids and title changed. */
+    ptyUpdated(cb: (info: PtyInfo) => void): () => void
     /** A desktop notification about a terminal was clicked: show that tab. */
     ptyShow(cb: (id: string) => void): () => void
     /** A session asked for a card (the `show_card` tool): open its board and its drawer. */

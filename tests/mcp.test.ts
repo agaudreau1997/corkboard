@@ -178,12 +178,84 @@ describe('the board tools', () => {
         reports.push([session, status])
         return true
       },
+      tab: () => undefined,
+      retitle: () => {},
     }
     const tools = new BoardTools(() => projects, undefined, sessions)
     expect(await tools.reportStatus('abc', 'permission')).toEqual({ session: 'abc', status: 'permission' })
     expect(reports).toEqual([['abc', 'permission']])
     await expect(tools.reportStatus('xyz', 'working')).rejects.toThrow('runs the session xyz')
     await expect(new BoardTools(() => projects).reportStatus('abc', 'working')).rejects.toThrow('runs the session abc')
+  })
+
+  describe("a session's cards", () => {
+    /** G-1 and G-2 held by session s1 (its tab titled after them), G-3 a card of the board it does not hold. */
+    async function held() {
+      const all = await setup()
+      const { store, game } = all
+      await store.createCard(game, { title: 'Doors', list: 'todo' })
+      const ref = { id: 's1', kind: 'local' as const, started: '2026-12-01T10:00:00.000Z', cwd: '/code', cards: ['G-1', 'G-2'], name: 'Game (2 cards)' }
+      for (const id of ['G-1', 'G-2']) await store.updateCard(game, id, { sessions: [ref], list: 'doing' })
+      const tabs: Record<string, { cardIds: string[]; title: string }> = {}
+      const sessions = {
+        report: () => true,
+        tab: () => undefined,
+        retitle: (session: string, cardIds: string[], title: string) => {
+          tabs[session] = { cardIds, title }
+        },
+      }
+      return { ...all, tabs, tools: new BoardTools(() => all.projects, undefined, sessions) }
+    }
+    const entry = (store: BoardStore, board: string, id: string) => fileOf(store, board, id).sessions.find(s => s.id === 's1')
+
+    it('names the cards a session holds and their board', async () => {
+      const { tools } = await held()
+      expect(await tools.sessionCards('s1')).toEqual({ session: 's1', board: 'game:game', cards: ['G-1', 'G-2'] })
+    })
+
+    it('adopts a card: an entry on it, its id on the others, the doing list, stamped, and the tab told', async () => {
+      const { tools, store, game, tabs } = await held()
+      const before = Date.now()
+      expect(await tools.adoptCard({ session: 's1', id: 'G-3' })).toEqual({ session: 's1', board: 'game:game', cards: ['G-1', 'G-2', 'G-3'] })
+      const adopted = fileOf(store, game, 'G-3')
+      expect(adopted.list).toBe('doing')
+      expect(Date.parse(adopted.updated!)).toBeGreaterThanOrEqual(before - 1000)
+      expect(entry(store, game, 'G-3')).toMatchObject({ kind: 'local', cwd: '/code', name: 'Game (2 cards)', cards: ['G-1', 'G-2', 'G-3'] })
+      for (const id of ['G-1', 'G-2']) expect(entry(store, game, id)?.cards).toEqual(['G-1', 'G-2', 'G-3'])
+      expect(tabs.s1).toEqual({ cardIds: ['G-1', 'G-2', 'G-3'], title: 'G-1 G-2 G-3' })
+      // Adopting it again changes nothing.
+      expect((await tools.adoptCard({ session: 's1', id: 'G-3' })).cards).toEqual(['G-1', 'G-2', 'G-3'])
+      expect(fileOf(store, game, 'G-3').sessions).toHaveLength(1)
+    })
+
+    it('releases a card: its entry comes off, the others stop naming it, and it stays in its list', async () => {
+      const { tools, store, game, tabs } = await held()
+      expect((await tools.releaseCard({ session: 's1', id: 'G-2' })).cards).toEqual(['G-1'])
+      expect(fileOf(store, game, 'G-2').sessions).toEqual([])
+      expect(fileOf(store, game, 'G-2').list).toBe('doing')
+      expect(entry(store, game, 'G-1')?.cards).toEqual(['G-1'])
+      expect(tabs.s1).toEqual({ cardIds: ['G-1'], title: 'G-1 Turrets' })
+      await expect(tools.releaseCard({ session: 's1', id: 'G-3' })).rejects.toThrow('does not hold G-3')
+    })
+
+    it('refuses a session it does not know, and a card of another board', async () => {
+      const { tools, ideas } = await held()
+      await expect(tools.sessionCards('nope')).rejects.toThrow('knows no session nope')
+      await expect(tools.adoptCard({ session: 'nope', id: 'G-3' })).rejects.toThrow('knows no session nope')
+      await expect(tools.releaseCard({ session: 'nope', id: 'G-1' })).rejects.toThrow('knows no session nope')
+      await expect(tools.adoptCard({ session: 's1', id: 'ID-1', board: `game:${ideas}` })).rejects.toThrow('a session holds cards of one board')
+    })
+
+    it('still knows a session that let go of every card, by its tab', async () => {
+      const { projects, store, game } = await held()
+      const tab = { id: 't1', title: 'G-1 Turrets', cwd: '/code', kind: 'local' as const, cardIds: [] as string[], boardKey: 'game:game', sessionId: 's1' }
+      const tools = new BoardTools(() => projects, undefined, { report: () => true, tab: id => (id === 's1' ? tab : undefined), retitle: () => {} })
+      await tools.releaseCard({ session: 's1', id: 'G-1' })
+      await tools.releaseCard({ session: 's1', id: 'G-2' })
+      expect(await tools.sessionCards('s1')).toEqual({ session: 's1', board: 'game:game', cards: [] })
+      expect((await tools.adoptCard({ session: 's1', id: 'G-3' })).cards).toEqual(['G-3'])
+      expect(entry(store, game, 'G-3')).toMatchObject({ kind: 'local', cwd: '/code', cards: ['G-3'] })
+    })
   })
 
   it('orders cards with after: same board only, never itself, never in a loop', async () => {
@@ -234,14 +306,17 @@ describe('the MCP server', () => {
       await client.connect(new StreamableHTTPClientTransport(new URL(host.url), { requestInit: { headers: { Authorization: 'Bearer secret' } } }))
       const names = (await client.listTools()).tools.map(t => t.name).sort()
       expect(names).toEqual([
+        'adopt_card',
         'archive_card',
         'create_card',
         'get_card',
         'link_cards',
         'list_boards',
         'move_card',
+        'release_card',
         'report_status',
         'search_cards',
+        'session_cards',
         'show_card',
         'update_card',
       ])

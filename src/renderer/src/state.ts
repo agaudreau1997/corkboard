@@ -268,6 +268,9 @@ export const actions = {
         terminalOpen: true,
       }))
     })
+    api.on.ptyUpdated(info => {
+      set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) }))
+    })
     api.on.ptyData((id, data) => {
       const sink = ptySinks.get(id)
       if (sink) sink(data)

@@ -74,6 +74,7 @@ const ptys = new PtyManager({
     notices.get(id)?.close()
     void notifyTerminal({ event: 'exit', previous: status, terminal: info, exitCode: code })
   },
+  updated: info => send('pty:updated', info),
   status: (id, status, previous, info) => {
     send('pty:status', id, status)
     // A tab that moved on (the person answered, or Claude left) no longer waits for them.
@@ -796,7 +797,7 @@ async function startMcp(): Promise<string | undefined> {
       await openProjects()
       return [...projects.values()]
     }
-    const sessions = { report: ptys.report.bind(ptys) }
+    const sessions = { report: ptys.report.bind(ptys), tab: ptys.tab.bind(ptys), retitle: ptys.retitle.bind(ptys) }
     const host = new McpHost(projectsNow, await mcpToken(userData), app.getVersion(), showCard, sessions)
     await host.start(mcpPort(app.isPackaged))
     mcp = host
