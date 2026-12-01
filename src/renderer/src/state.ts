@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { listColorAt, sortCards } from '@shared/cardfile'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { pruneSelection, selectRange as withRange } from '@shared/selection'
-import { reordered } from '@shared/sideorder'
+import { inOrder, reordered } from '@shared/sideorder'
 import { foldTabs, hasPlace, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
 import type {
@@ -430,6 +430,11 @@ export const actions = {
     })
   },
 
+  /** Puts the board tabs in the order of `paths` (a tab dragged along the bar). */
+  reorderTabs(paths: string[]) {
+    set(s => ({ tabs: inOrder(s.tabs, t => t.path, paths) }))
+  },
+
   setView(path: string, view: ViewMode) {
     set(s => ({ tabs: s.tabs.map(t => (t.path === path ? { ...t, view } : t)) }))
   },
@@ -714,6 +719,11 @@ export const actions = {
 
   async newTerminal(boardPath?: string) {
     await api.pty.create({ title: 'shell', boardPath })
+  },
+
+  /** Puts the terminal tabs in the order of `ids`; the window keeps it, a restart doesn't. */
+  reorderTerminals(ids: string[]) {
+    set(s => ({ terminals: inOrder(s.terminals, t => t.id, ids) }))
   },
 
   /** Closes a terminal from its tab, asking first when closing would stop something running in it. */
