@@ -2272,6 +2272,26 @@ button.copy-id:hover {
   position: relative;
 }
 
+/* A tab popped out into its own window: its header, then the terminal filling the rest. */
+.terminal-popout {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--term-bg);
+}
+
+.terminal-popout .terminal-tab {
+  cursor: default;
+  max-width: none;
+  min-width: 0;
+  flex: 1 1 auto;
+  margin-right: auto;
+}
+
+.popout-dock {
+  flex: none;
+}
+
 .xterm-host {
   position: absolute;
   inset: 6px 4px 4px 10px;

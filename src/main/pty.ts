@@ -17,7 +17,13 @@ type Entry = {
   status: TerminalStatus
   /** The end of the last chunk when it cut a title sequence in two. */
   titleCarry: string
+  /** What it printed lately, for a window that starts drawing it part-way (a tab popped out). */
+  scrollback: string[]
+  scrollbackSize: number
 }
+
+// About what the panel's 10,000 lines hold. Cut by whole chunks, so the replay may start mid-line.
+const SCROLLBACK_MAX = 2_000_000
 
 export type PtyEvents = {
   created: (info: PtyInfo) => void
@@ -28,6 +34,8 @@ export type PtyEvents = {
 
 export class PtyManager {
   private ptys = new Map<string, Entry>()
+  /** The output of terminals that ended, kept until their tab closes (`kill`), to dock them back. */
+  private ended = new Map<string, string[]>()
 
   constructor(private events: PtyEvents) {}
 
@@ -41,14 +49,17 @@ export class PtyManager {
     const { file, args, env } = shellLaunch(command, extra)
     const proc = pty.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 30, cwd: opts.cwd, env })
     const info: PtyInfo = { id: randomUUID(), ...rest }
-    const entry: Entry = { proc, info, listeners: [], status: 'shell', titleCarry: '' }
+    const entry: Entry = { proc, info, listeners: [], status: 'shell', titleCarry: '', scrollback: [], scrollbackSize: 0 }
     this.ptys.set(info.id, entry)
     proc.onData(data => {
+      keep(entry, data)
       this.events.data(info.id, data)
       for (const listener of entry.listeners) listener(data)
       this.readStatus(entry, data)
     })
     proc.onExit(({ exitCode }) => {
+      // A kill took it out already: its tab is closed, and nothing will ask for its output.
+      if (this.ptys.get(info.id) === entry) this.ended.set(info.id, entry.scrollback)
       this.ptys.delete(info.id)
       this.events.exit(info.id, exitCode, info, entry.status)
     })
@@ -76,6 +87,17 @@ export class PtyManager {
     return () => {
       entry.listeners = entry.listeners.filter(l => l !== listener)
     }
+  }
+
+  /** Everything kept of a terminal's output, oldest first, its program running or ended. */
+  scrollback(id: string): string {
+    return (this.ptys.get(id)?.scrollback ?? this.ended.get(id) ?? []).join('')
+  }
+
+  /** A running terminal's tab, and its status. */
+  info(id: string): { info: PtyInfo; status: TerminalStatus } | undefined {
+    const entry = this.ptys.get(id)
+    return entry && { info: entry.info, status: entry.status }
   }
 
   write(id: string, data: string): void {
@@ -110,6 +132,7 @@ export class PtyManager {
   }
 
   kill(id: string): void {
+    this.ended.delete(id)
     const entry = this.ptys.get(id)
     if (!entry) return
     this.ptys.delete(id)
@@ -122,5 +145,13 @@ export class PtyManager {
 
   killAll(): void {
     for (const id of [...this.ptys.keys()]) this.kill(id)
+  }
+}
+
+function keep(entry: Entry, data: string): void {
+  entry.scrollback.push(data)
+  entry.scrollbackSize += data.length
+  while (entry.scrollbackSize > SCROLLBACK_MAX && entry.scrollback.length > 1) {
+    entry.scrollbackSize -= entry.scrollback.shift()!.length
   }
 }

@@ -50,12 +50,15 @@ function paint(theme: ProjectTheme | null | undefined): void {
   applied = Object.keys(tokens)
 }
 
-/** The theme on screen: the one being edited in the settings, else that of the board in front. */
-export function useProjectTheme(): void {
+/**
+ * The theme on screen: the one being edited in the settings, else that of the board in front, or
+ * of `projectId` when given (a pop-out terminal's project).
+ */
+export function useProjectTheme(projectId?: string): void {
   const previewing = useStore(s => !!s.themePreview)
   const theme = useStore(s => {
     if (s.themePreview) return s.themePreview.theme
-    const id = s.activeTab ? projectIdOf(s.activeTab) : undefined
+    const id = projectId ?? (s.activeTab ? projectIdOf(s.activeTab) : undefined)
     return s.projects.find(p => p.id === id)?.theme
   })
   const painted = useRef(false)
