@@ -12,6 +12,7 @@ import { findCycle } from '@shared/tackleorder'
 import type { BoardMeta, Card, CardPatch, LoadedBoard } from '@shared/types'
 import { boardKey, splitKey } from './projects'
 import type { BoardStore } from './store'
+import type { ReportedStatus } from './termstatus'
 
 /** One open project, as the tools see it. */
 export type ToolProject = { id: string; name: string; store: BoardStore }
@@ -24,6 +25,16 @@ export type ToolProjects = () => Promise<ToolProject[]> | ToolProject[]
  * window to show it in, which is what `show_card` then says.
  */
 export type ShowCard = (board: string, id: string) => void
+
+/**
+ * The Claude sessions running in the app's terminals, by the id each was started or resumed with:
+ * what the companion mod's calls about its own session reach. Absent where there are none (tests
+ * of the board tools alone).
+ */
+export type ToolSessions = {
+  /** Puts a status the session reported on the tab that runs it; false when no tab does. */
+  report(sessionId: string, status: ReportedStatus): boolean
+}
 
 /** A request the tools refuse: its message goes back to the session as the tool's error. */
 export class ToolError extends Error {}
@@ -56,6 +67,7 @@ export class BoardTools {
   constructor(
     private projects: ToolProjects,
     private show?: ShowCard,
+    private sessions?: ToolSessions,
   ) {}
 
   /** Every project and board, with what a session needs to name them: keys, lists and flow. */
@@ -92,6 +104,15 @@ export class BoardTools {
     if (!this.show) throw new ToolError('This Corkboard has no window open to show the card in.')
     this.show(key(found), found.card.id)
     return view(found)
+  }
+
+  /**
+   * The companion mod's report of what its session is doing, for the session's tab. A session the
+   * app does not run in a terminal of its own is refused, so the mod knows nobody heard it.
+   */
+  async reportStatus(session: string, status: ReportedStatus): Promise<{ session: string; status: ReportedStatus }> {
+    if (!this.sessions?.report(session, status)) throw new ToolError(`No terminal of Corkboard's runs the session ${session}.`)
+    return { session, status }
   }
 
   /** Cards whose id or title has the query in it, on one board or all, optionally in one list. */

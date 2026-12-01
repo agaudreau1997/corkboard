@@ -169,6 +169,23 @@ describe('the board tools', () => {
     await expect(withWindow.showCard('G-404', 'game:game')).rejects.toThrow('No card')
   })
 
+  it("puts a session's status on its tab, and refuses a session no tab runs", async () => {
+    const { projects } = await setup()
+    const reports: [string, string][] = []
+    const sessions = {
+      report: (session: string, status: string) => {
+        if (session !== 'abc') return false
+        reports.push([session, status])
+        return true
+      },
+    }
+    const tools = new BoardTools(() => projects, undefined, sessions)
+    expect(await tools.reportStatus('abc', 'permission')).toEqual({ session: 'abc', status: 'permission' })
+    expect(reports).toEqual([['abc', 'permission']])
+    await expect(tools.reportStatus('xyz', 'working')).rejects.toThrow('runs the session xyz')
+    await expect(new BoardTools(() => projects).reportStatus('abc', 'working')).rejects.toThrow('runs the session abc')
+  })
+
   it('orders cards with after: same board only, never itself, never in a loop', async () => {
     const { tools, store, game } = await setup()
     expect((await tools.getCard('G-2', 'game:game')).after).toBeUndefined()
@@ -223,6 +240,7 @@ describe('the MCP server', () => {
         'link_cards',
         'list_boards',
         'move_card',
+        'report_status',
         'search_cards',
         'show_card',
         'update_card',

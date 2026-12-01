@@ -200,6 +200,11 @@ useStore.subscribe(state => {
 export const oneTabPerProject = (state: Pick<State, 'config'>) => state.config?.oneTabPerProject !== false
 
 /** The tabs and the tab in front once `path` is shown (`showBoard`), in `view` when given. */
+/** Claude is in the middle of a turn: working, or holding a tool call for a permission. */
+function midTurn(status: TerminalStatus | undefined): boolean {
+  return status === 'working' || status === 'permission'
+}
+
 function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab'> {
   const tabs = showBoard(s.tabs, path, { view, views: s.views, perProject: oneTabPerProject(s), fallback: 'board' })
   return { tabs, activeTab: path }
@@ -274,7 +279,7 @@ export const actions = {
     })
     api.on.ptyStatus((id, status) => {
       set(s => {
-        const finished = s.terminalStatus[id] === 'working' && status === 'waiting'
+        const finished = s.terminalStatus[id] === 'working' && (status === 'waiting' || status === 'error')
         const unseen = !(s.terminalOpen && s.activeTerminal === id)
         const attention = s.attention.filter(t => t !== id)
         if (finished && unseen) attention.push(id)
@@ -341,8 +346,8 @@ export const actions = {
   },
 
   /** Desktop notifications, and the program run when a terminal tab changes state (app settings). */
-  async setNotify(notify: { desktop: boolean; command: string }) {
-    await api.config.setNotify({ desktop: notify.desktop, command: notify.command.trim() || undefined })
+  async setNotify(notify: { desktop: boolean; command: string; permission: boolean }) {
+    await api.config.setNotify({ desktop: notify.desktop, command: notify.command.trim() || undefined, permission: notify.permission })
     set({ config: await api.config.get() })
   },
 
@@ -545,7 +550,7 @@ export const actions = {
     const s = get()
     const running = s.terminals.filter(t => s.exited[t.id] === undefined)
     if (running.length) {
-      const working = running.filter(t => s.terminalStatus[t.id] === 'working').length
+      const working = running.filter(t => midTurn(s.terminalStatus[t.id])).length
       const ok = await actions.confirm(
         'Restart to update?',
         `${running.length === 1 ? 'A terminal is' : `${running.length} terminals are`} still running${working ? `, Claude working in ${working}` : ''}. Restarting stops ${running.length === 1 ? 'it' : 'them'}: a Claude session can be resumed from its card afterwards.`,
@@ -724,8 +729,8 @@ export const actions = {
     if (s.exited[id] === undefined) {
       const status = s.terminalStatus[id]
       // Claude at its prompt is not stopped mid-way: its session resumes later.
-      if (status === 'working') busy = 'Claude is working in it. Closing stops its turn part-way.'
-      else if (status !== 'waiting') {
+      if (midTurn(status)) busy = 'Claude is working in it. Closing stops its turn part-way.'
+      else if (status !== 'waiting' && status !== 'error') {
         const running = await api.pty.running(id)
         if (running) busy = `${running} is still running in it. Closing stops it.`
       }

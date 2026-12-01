@@ -24,6 +24,8 @@ import {
   segments,
 } from '../mod/src/guard'
 import { bodyLines, paneRows } from '../mod/src/pane'
+import { asksPerson, REPORTED as MOD_REPORTED, reportArgs, turnStatus } from '../mod/src/status'
+import { REPORTED } from '../src/main/termstatus'
 import {
   CARDS_VAR,
   describeSession,
@@ -161,12 +163,17 @@ describe('the environment a session gets', () => {
     expect(sessionEnv({ ...personal, work: true }).CORKBOARD_WORK).toBe('1')
   })
 
+  it('names the session id its tab knows it by, when it has one', () => {
+    expect(sessionEnv({ ...personal, sessionId: 'abc-123' }).CORKBOARD_SESSION).toBe('abc-123')
+    expect(sessionEnv(personal)).not.toHaveProperty('CORKBOARD_SESSION')
+  })
+
   it('turns the plugin API on only for a session that gets the mod', () => {
     expect(sessionEnv({ ...personal, mod: false })).not.toHaveProperty('CLAUDE_CODE_ENABLE_FUNCTION_HOOKS')
   })
 
   it('round-trips through what the mod reads back', () => {
-    const env = sessionEnv({ ...personal, work: true })
+    const env = sessionEnv({ ...personal, work: true, sessionId: 'abc-123' })
     const printed = SESSION_VARS.map(name => env[name]).join('\n')
     const session = sessionFromEnv(parseEnv(printed))
     expect(session).toEqual({
@@ -175,6 +182,7 @@ describe('the environment a session gets', () => {
       boardDir: '/boards/cork',
       prefix: 'CORK',
       work: true,
+      session: 'abc-123',
     })
     expect(describeSession(session)).toBe('CORK-142, CORK-101 on cork-board:cork (work mode)')
   })
@@ -201,6 +209,44 @@ describe('the environment the mod reads', () => {
     const printed = SESSION_VARS.map(name => `%${name}%`).join('\r\n')
     expect(sessionFromEnv(parseEnv(printed)).cards).toEqual([])
     expect(sessionFromEnv(parseEnv(printed)).board).toBe('')
+  })
+})
+
+describe("the session's status, told to the app", () => {
+  it('says working at the start of a main-loop turn, and what its end leaves', () => {
+    expect(turnStatus('start', {})).toBe('working')
+    expect(turnStatus('complete', { reason: 'answer' })).toBe('waiting')
+    expect(turnStatus('complete', { reason: 'aborted' })).toBe('waiting')
+    expect(turnStatus('complete', { reason: 'refusal' })).toBe('waiting')
+    expect(turnStatus('complete', { reason: 'error' })).toBe('error')
+  })
+
+  it("leaves a subagent's turns out: they run inside the main loop's", () => {
+    expect(turnStatus('start', { agentId: 'a1' })).toBeUndefined()
+    expect(turnStatus('complete', { reason: 'error', agentId: 'a1' })).toBeUndefined()
+  })
+
+  it('takes an ask put to the person, on a real call, for a permission dialog', () => {
+    const call = { tool_use_id: 'tu_1', approver: 'person' }
+    expect(asksPerson(call, { decision: 'ask' })).toBe(true)
+    expect(asksPerson(call, { decision: 'allow' })).toBe(false)
+    expect(asksPerson(call, { decision: 'deny' })).toBe(false)
+    expect(asksPerson({ approver: 'person' }, { decision: 'ask' })).toBe(false)
+    expect(asksPerson({ tool_use_id: 'tu_1', approver: 'host' }, { decision: 'ask' })).toBe(false)
+    expect(asksPerson({ tool_use_id: 'tu_1' }, { decision: 'ask' })).toBe(false)
+    expect(asksPerson(call, undefined)).toBe(false)
+  })
+
+  it('reports a change only, and only for a session with an id', () => {
+    expect(reportArgs('abc', 'working')).toEqual({ session: 'abc', status: 'working' })
+    expect(reportArgs('abc', 'permission', 'working')).toEqual({ session: 'abc', status: 'permission' })
+    expect(reportArgs('abc', 'working', 'working')).toBeUndefined()
+    expect(reportArgs('abc', undefined)).toBeUndefined()
+    expect(reportArgs('', 'working')).toBeUndefined()
+  })
+
+  it("says the statuses the app's tool takes", () => {
+    expect([...MOD_REPORTED]).toEqual([...REPORTED])
   })
 })
 

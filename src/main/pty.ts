@@ -8,13 +8,15 @@ import { readFileSync } from 'node:fs'
 import * as pty from 'node-pty'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { shellLaunch } from './shell'
-import { foregroundGroup, scanTitles, statusFromTitle } from './termstatus'
+import { afterReport, afterTitle, foregroundGroup, type ReportedStatus, scanTitles, type TabStatus } from './termstatus'
 
 type Entry = {
   proc: pty.IPty
   info: PtyInfo
   listeners: ((data: string) => void)[]
   status: TerminalStatus
+  /** The session reports its status (the companion mod): its titles no longer decide it. */
+  reported: boolean
   /** The end of the last chunk when it cut a title sequence in two. */
   titleCarry: string
 }
@@ -41,7 +43,7 @@ export class PtyManager {
     const { file, args, env } = shellLaunch(command, extra)
     const proc = pty.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 30, cwd: opts.cwd, env })
     const info: PtyInfo = { id: randomUUID(), ...rest }
-    const entry: Entry = { proc, info, listeners: [], status: 'shell', titleCarry: '' }
+    const entry: Entry = { proc, info, listeners: [], status: 'shell', reported: false, titleCarry: '' }
     this.ptys.set(info.id, entry)
     proc.onData(data => {
       this.events.data(info.id, data)
@@ -61,11 +63,26 @@ export class PtyManager {
     const { titles, carry } = scanTitles(entry.titleCarry, data)
     entry.titleCarry = carry
     if (!titles.length) return
-    const status = statusFromTitle(titles[titles.length - 1])
-    if (status === entry.status) return
+    this.setStatus(entry, afterTitle(entry, titles[titles.length - 1]))
+  }
+
+  /**
+   * A status the companion mod reported for its session, put on the tab that runs it. False when
+   * no tab here does (a session of another machine's, or one whose tab was closed).
+   */
+  report(sessionId: string, report: ReportedStatus): boolean {
+    const entry = [...this.ptys.values()].find(e => e.info.sessionId === sessionId)
+    if (!entry) return false
+    this.setStatus(entry, afterReport(report))
+    return true
+  }
+
+  private setStatus(entry: Entry, next: TabStatus): void {
+    entry.reported = next.reported
+    if (next.status === entry.status) return
     const previous = entry.status
-    entry.status = status
-    this.events.status(entry.info.id, status, previous, entry.info)
+    entry.status = next.status
+    this.events.status(entry.info.id, next.status, previous, entry.info)
   }
 
   /** Extra reader of a terminal's output (a cloud tackle watching for its session URL). */

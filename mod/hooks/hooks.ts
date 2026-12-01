@@ -1,7 +1,8 @@
 // Corkboard's companion mod: the hooks module Claude Code loads for the sessions the app starts
 // (`--plugin-dir`, from `src/main/tackle.ts`). It works out which cards its session was started
 // for, draws them in the band above the prompt with buttons to finish a card and to bring it up
-// in the window, answers the `/card` command itself, and holds its Bash calls to the card-id rule.
+// in the window, answers the `/card` command itself, holds its Bash calls to the card-id rule, and
+// tells the app what the session is doing, for its terminal tab.
 //
 // Every hook is written to fail safe. The plugin API is early access and moves between Claude
 // Code releases, so a call that isn't there, a shell that won't run and a board the app no longer
@@ -16,6 +17,7 @@ import type { On } from '../src/engine'
 import { guard, guardFiles, isInside } from '../src/guard'
 import { paneRows } from '../src/pane'
 import { describeSession, envCommands, parseEnv, type SessionCards, sessionFromEnv } from '../src/session'
+import { asksPerson, type Reported, REPORT_TOOL, reportArgs, turnStatus } from '../src/status'
 
 /** How often the cards are read again: the app may have moved or changed one meanwhile. */
 const REFRESH_MS = 8000
@@ -26,6 +28,12 @@ const FIRST_MS = 2000
 let held: SessionCards | undefined
 /** The cards as the pane last drew them. */
 let shown: PaneCard[] = []
+/** The id the session's tab knows it by: the app's, else the engine's own. */
+let sessionId = ''
+/** The status the app last took, so a report goes out only when it changes. */
+let told: Reported | undefined
+/** The tool calls waiting for the person to allow them. */
+const asking = new Set<string>()
 
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
@@ -36,6 +44,7 @@ export function register(on: On): void {
         held = sessionFromEnv(parseEnv(run.stdout))
         break
       }
+      sessionId = held?.session || (await $.session.id().catch(() => ''))
       const session = held
       if (!session) {
         await $.ui.log('corkboard: no shell answered, so this session knows no cards')
@@ -87,6 +96,56 @@ export function register(on: On): void {
       await $.clock.every(REFRESH_MS, refresh)
     } catch {
       // A mod that cannot tell its cards leaves the session as it is.
+    }
+    return next(e)
+  })
+
+  // What the session is doing, for its tab in the app (mod/src/status.ts). Each report waits for
+  // the app's answer, which is a loopback call; an app that is closed or does not know the session
+  // only means the tab goes on reading the titles.
+  on('turn.start', async ($, e, next) => {
+    try {
+      const report = reportArgs(sessionId, turnStatus('start', e), told)
+      if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
+    } catch {
+      // The tab goes on as it was.
+    }
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    try {
+      asking.clear()
+      const report = reportArgs(sessionId, turnStatus('complete', e), told)
+      if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
+    } catch {
+      // The tab goes on as it was.
+    }
+    return result
+  })
+
+  // A call the engine puts to the person waits in a dialog until its `tool.call` resolves (below).
+  on('tool.check', async ($, e, next) => {
+    const verdict = await next(e)
+    try {
+      if (asksPerson(e, verdict)) {
+        asking.add(String(e.tool_use_id))
+        const report = reportArgs(sessionId, 'permission', told)
+        if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
+      }
+    } catch {
+      // The dialog opens all the same.
+    }
+    return verdict
+  })
+
+  on('session.end', async ($, e, next) => {
+    try {
+      const report = reportArgs(sessionId, 'ended', told)
+      if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
+    } catch {
+      // The title Claude clears on exit tells the tab as well.
     }
     return next(e)
   })
@@ -146,35 +205,49 @@ export function register(on: On): void {
   // Only the session's own code repo is judged — a command on another repo, and anything in the
   // board repo, are left alone — and a `{ deny }` goes back to the model as the reason to fix the
   // command and run it again.
+  //
+  // Every call then runs, and one that waited for the person to allow it hands the tab back to
+  // working once the last such dialog is answered.
   on('tool.call', async ($, e, next) => {
     const session = held
     const command = typeof e.command === 'string' ? e.command : ''
-    if (e.tool !== 'Bash' || !command || !session || !session.cards.length) return next(e)
-    try {
-      const repo = await $.session.cwd().catch(() => '')
-      // A session of a board with no code repo on this machine runs in the board repo itself:
-      // the rule is about what reaches a code repo, so there is nothing to guard there.
-      if (!repo || (session.boardDir && isInside(session.boardDir, repo))) return next(e)
-      const files: Record<string, string> = {}
-      for (const file of guardFiles(command)) {
-        const text = await $.fs.readFile(file).catch(() => undefined)
-        if (typeof text === 'string') files[file] = text
+    if (e.tool === 'Bash' && command && session && session.cards.length) {
+      try {
+        const repo = await $.session.cwd().catch(() => '')
+        // A session of a board with no code repo on this machine runs in the board repo itself:
+        // the rule is about what reaches a code repo, so there is nothing to guard there.
+        if (repo && !(session.boardDir && isInside(session.boardDir, repo))) {
+          const files: Record<string, string> = {}
+          for (const file of guardFiles(command)) {
+            const text = await $.fs.readFile(file).catch(() => undefined)
+            if (typeof text === 'string') files[file] = text
+          }
+          const verdict = guard(command, {
+            cards: session.cards,
+            prefix: session.prefix,
+            work: session.work,
+            keys: shown.flatMap(card => (card.jira ? [card.jira] : [])),
+            repo,
+          }, files)
+          if (verdict) {
+            await $.ui.log(`corkboard: refused a command — ${verdict.deny.split('\n')[0]}`)
+            return verdict
+          }
+        }
+      } catch {
+        // A guard that cannot read the command does not stand in its way.
       }
-      const verdict = guard(command, {
-        cards: session.cards,
-        prefix: session.prefix,
-        work: session.work,
-        keys: shown.flatMap(card => (card.jira ? [card.jira] : [])),
-        repo,
-      }, files)
-      if (verdict) {
-        await $.ui.log(`corkboard: refused a command — ${verdict.deny.split('\n')[0]}`)
-        return verdict
+    }
+    const result = await next(e)
+    try {
+      if (asking.delete(String(e.tool_use_id)) && !asking.size) {
+        const report = reportArgs(sessionId, 'working', told)
+        if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
       }
     } catch {
-      // A guard that cannot read the command does not stand in its way.
+      // The turn's end corrects the tab anyway.
     }
-    return next(e)
+    return result
   })
 
   // The band above the prompt: the cards, and what can be done to them from here. The engine's

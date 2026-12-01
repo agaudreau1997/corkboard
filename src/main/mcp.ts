@@ -25,7 +25,8 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { z } from 'zod'
-import { BoardTools, type ShowCard, type ToolProjects } from './mcptools'
+import { BoardTools, type ShowCard, type ToolProjects, type ToolSessions } from './mcptools'
+import { REPORTED } from './termstatus'
 
 /** The port of the installed app's server, and of an unpackaged (dev) build's. */
 export const MCP_PORT = 47823
@@ -72,8 +73,9 @@ export class McpHost {
     private token: string,
     private version = '0',
     show?: ShowCard,
+    sessions?: ToolSessions,
   ) {
-    this.tools = new BoardTools(projects, show)
+    this.tools = new BoardTools(projects, show, sessions)
     this.digest = sha256(`Bearer ${token}`)
   }
 
@@ -277,6 +279,19 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
       inputSchema: { id, to: z.string().describe('The id of the card to link to.'), board: board.optional(), unlink: z.boolean().optional() },
     },
     a => run(() => tools.linkCards(a)),
+  )
+  mcp.registerTool(
+    'report_status',
+    {
+      description:
+        "For Corkboard's companion mod, which calls it on its own: what its session is doing, for the session's terminal tab. Not for a session to call.",
+      inputSchema: {
+        session: z.string().describe('The session id the tab runs (CORKBOARD_SESSION).'),
+        status: z.enum(REPORTED).describe('working, waiting (for you), permission (a tool call waits to be allowed), error (the turn died), or ended.'),
+      },
+      annotations: { openWorldHint: false },
+    },
+    a => run(() => tools.reportStatus(a.session, a.status)),
   )
 }
 

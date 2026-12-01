@@ -1292,6 +1292,24 @@ try {
   const noList = await mcpTool(mcpUrl, mcpToken, 'move_card', { id: tackleId, list: 'no-such-list' })
   check(noList.error?.includes('has no list no-such-list') ?? false, `a list that is not there is refused (${noList.error})`)
 
+  // ---- the session's status, as the mod reports it: the tab follows the reports ----
+  // The sequence keeps every desktop notification out (a later check counts them): none of these
+  // changes ends a turn that was working.
+  const sessionId = args[args.indexOf('--session-id') + 1]
+  check(tackleEnv.CORKBOARD_SESSION === sessionId, `the environment names the session id the tab knows (${tackleEnv.CORKBOARD_SESSION})`)
+  const tackleIcon = () => page.locator('.terminal-tab').first().locator('.term-status').getAttribute('class')
+  const asked = await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'permission' })
+  check(asked.status === 'permission', `report_status takes a report for the session (${JSON.stringify(asked)})`)
+  check(!!(await until(async () => (await tackleIcon()).includes('permission'))), 'a session waiting for a permission gets its own badge on its tab')
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'ended' })
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'waiting' })
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'error' })
+  check(!!(await until(async () => (await tackleIcon()).includes('error'))), 'and one stopped on an error another')
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'ended' })
+  check(!!(await until(async () => (await tackleIcon()).includes('shell'))), 'a session that ends hands the tab back to the titles')
+  const stranger = await mcpTool(mcpUrl, mcpToken, 'report_status', { session: 'no-such-session', status: 'working' })
+  check(stranger.error?.includes('no-such-session') ?? false, `a session no tab runs is refused (${stranger.error})`)
+
   // Forget it again from the drawer.
   await page.locator('.drawer .sessions li').first().waitFor()
   await page.locator('.drawer').getByRole('button', { name: 'Forget this session' }).first().click()
