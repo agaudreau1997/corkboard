@@ -13,6 +13,11 @@
 // context): it is told to change cards with the server's tools, which check the change and stamp
 // `updated` from the app's clock, and never to edit a card file. Every other session (Claude
 // desktop, the cloud, a prompt copied into a session of one's own) gets the file rules.
+//
+// A board whose cards span several code repos (`repos` in the context) has its prompts name each
+// repo the session works in, where it is (a worktree of it, for a worktree session) and what it
+// is, and say that the commit rule holds in every one of them: a personal project's trailer goes
+// into a fork of someone else's repo too, where it stays in the fork's history.
 
 import type { BoardMeta, Card } from './types'
 
@@ -45,7 +50,15 @@ export type PromptContext = {
   findCard?: (id: string) => Card | undefined
   /** The board's code repo on this machine, when it has one: where an untangle looks for trailers. */
   codeRepo?: string
+  /**
+   * The code repos the session works in, the one it starts in first, when the board has several:
+   * the prompt names each. The paths are this machine's (a worktree's, for a worktree session).
+   */
+  repos?: PromptRepo[]
 }
+
+/** A code repo as a prompt names it. */
+export type PromptRepo = { name: string; path?: string; about?: string }
 
 export type Purpose = 'tackle' | 'discuss' | 'untangle'
 
@@ -109,10 +122,12 @@ export function untanglePrompt(cards: Card[], ctx: PromptContext): string {
     rules.push(
       "This is a work project: its code repo names Jira keys, never card ids, so a renumber leaves nothing to fix there. Don't change the code repo, and never write a card id of the task board in anything that goes into it or its remote: not in a commit message, a branch name, a PR title or description, code, a comment or a file. This overrides the board repo's CLAUDE.md, which asks for `Card:` trailers: put none.",
     )
-  } else if (ctx.codeRepo) {
+  } else if (ctx.codeRepo || ctx.repos?.some(r => r.path)) {
     const trailers = renumbers.map(r => `\`Card: ${r.from}\``).join(', ')
+    const dirs = ctx.repos?.flatMap(r => (r.path ? [r.path] : [])) ?? [ctx.codeRepo!]
+    const where = dirs.length > 1 ? `In each of the code repos ${dirs.join(', ')}` : `In the code repo ${dirs[0]}`
     rules.push(
-      `In the code repo ${ctx.codeRepo}, find the commits whose trailer names an old id (${trailers}; \`git log --all --grep\`) and the branches named after one. Decide from each commit's changes which card it was for. For those that belong to a renumbered card and aren't pushed yet (no remote branch contains them: \`git branch -r --contains <sha>\`), propose how to fix them (the trailer reworded to the new id by amending or rebasing before the push, a branch renamed with \`git branch -m\`), and change them only once I agree. Leave pushed commits as they are: name them (short hash and subject) in the renumbered card's description instead, saying their trailer names its old id.`,
+      `${where}, find the commits whose trailer names an old id (${trailers}; \`git log --all --grep\`) and the branches named after one. Decide from each commit's changes which card it was for. For those that belong to a renumbered card and aren't pushed yet (no remote branch contains them: \`git branch -r --contains <sha>\`), propose how to fix them (the trailer reworded to the new id by amending or rebasing before the push, a branch renamed with \`git branch -m\`), and change them only once I agree. Leave pushed commits as they are: name them (short hash and subject) in the renumbered card's description instead, saying their trailer names its old id.`,
     )
   } else {
     rules.push('This board has no code repo on this machine: leave the commits alone.')
@@ -164,6 +179,8 @@ export function discussPrompt(cards: Card[], ctx: PromptContext): string {
     )
     parts.push(`The cards are Markdown files in the board repo ${ctx.boardRoot}${guideNote(ctx)}.`)
   }
+  const repos = repoLines(ctx, 'discuss')
+  if (repos) parts.push(repos)
   if (ctx.workDir) parts.push(folderCheck(ctx.workDir))
 
   const rules = [
@@ -224,18 +241,24 @@ export function tacklePrompt(cards: Card[], ctx: PromptContext): string {
         : `The cards are Markdown files in the board repo ${ctx.boardRoot}${guideNote(ctx)}.`,
     )
   }
+  const repos = repoLines(ctx, 'tackle')
+  if (repos) parts.push(repos)
   if (ctx.workDir) parts.push(folderCheck(ctx.workDir))
   if (!one) rules.push('Work through them one at a time.')
   if (cards.some(c => waitsOn(c, cards))) {
     rules.push("Some of them wait on others (\"Do it after\"): if a card can't be finished, don't start the cards that wait on it; leave them in their list and tell me why.")
   }
+  const several = (ctx.repos?.length ?? 0) > 1
   if (ctx.work) {
-    rules.push(workRule(cards, ctx))
+    rules.push(several ? `${workRule(cards, ctx)} That holds in every one of the code repos above.` : workRule(cards, ctx))
   } else {
+    const every = several
+      ? ", in every one of the code repos above: a fork of another project's repo included, where the trailer stays in the fork's history"
+      : ''
     rules.push(
       one
-        ? `Put a \`Card: ${cards[0].id}\` trailer on every commit you make for this card.`
-        : 'Put a `Card: <ID>` trailer on every commit, naming the card the commit is for.',
+        ? `Put a \`Card: ${cards[0].id}\` trailer on every commit you make for this card${every}.`
+        : `Put a \`Card: <ID>\` trailer on every commit, naming the card the commit is for${every}.`,
     )
   }
   if (ctx.mcp) {
@@ -298,6 +321,24 @@ const ORDER_RULE =
 // since the session started.
 const MCP_NOTE =
   "The tools keep the card format and stamp `updated:` themselves. Only if they stop answering (Corkboard was closed), edit the card file instead, as the board repo's CLAUDE.md describes."
+
+/**
+ * The code repos of a board with several, one line each: its name, where it is on this machine
+ * (none in the cloud, which has its own checkout), the one the session starts in, and what it is.
+ */
+function repoLines(ctx: PromptContext, purpose: 'tackle' | 'discuss'): string | undefined {
+  const repos = ctx.repos
+  if (!repos?.length) return undefined
+  const lines = repos.map((r, i) => {
+    const where = [!ctx.cloud && r.path ? r.path : '', i === 0 && !ctx.cloud ? 'you start here' : ''].filter(Boolean).join('; ')
+    return `- ${r.name}${where ? ` (${where})` : ''}${r.about ? `: ${r.about}` : ''}`
+  })
+  const head =
+    repos.length === 1
+      ? `This board's cards span several code repos; ${purpose === 'tackle' ? 'this work is' : 'these cards are'} in one of them:`
+      : `${purpose === 'tackle' ? 'This work spans' : 'These cards span'} ${repos.length} code repos:`
+  return `${head}\n${lines.join('\n')}`
+}
 
 /** How a prompt calls a card in its opening line: its id, or in work mode its Jira key or nothing. */
 function cardName(card: Card, ctx: PromptContext): string {

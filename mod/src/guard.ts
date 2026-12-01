@@ -18,6 +18,8 @@ export type GuardSession = {
   keys?: string[]
   /** Where the session runs: the code repo, or a worktree of it. Only commands there are judged. */
   repo?: string
+  /** The other code repos it works in (or worktrees of them): commands there are judged too. */
+  repos?: string[]
 }
 
 /** A path as this comparison needs it: one separator, one case, no trailing one. */
@@ -34,17 +36,16 @@ export function isInside(path: string, folder: string): boolean {
 
 /**
  * The command works on another repo than the session's, so it is none of the guard's business: a
- * `-C`, `--git-dir` or `--work-tree` that does not point inside it. A relative path other than `.`
- * counts as elsewhere, because the guard cannot resolve it.
+ * `-C`, `--git-dir` or `--work-tree` that points inside none of them. A relative path other than
+ * `.` counts as elsewhere, because the guard cannot resolve it.
  */
-function elsewhere(tokens: string[], repo?: string): boolean {
+function elsewhere(tokens: string[], repos: string[]): boolean {
   const given = values(tokens, ['-C', '--git-dir', '--work-tree'])
   if (!given.length) return false
   return given.some(path => {
     if (path === '.' || path === './') return false
-    if (!repo) return true
     const absolute = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(path)
-    return absolute ? !isInside(path, repo) : true
+    return absolute ? !repos.some(repo => isInside(path, repo)) : true
   })
 }
 
@@ -77,7 +78,7 @@ export function guardFiles(command: string): string[] {
 export function guard(command: string, session: GuardSession, files: Record<string, string> = {}): Verdict {
   const bodies = heredocs(command)
   for (const tokens of segments(command)) {
-    if (elsewhere(tokens, session.repo)) continue
+    if (elsewhere(tokens, [session.repo ?? '', ...(session.repos ?? [])].filter(Boolean))) continue
     const verdict = session.work ? judgeWork(tokens, bodies, files, session) : judgeTrailer(tokens, bodies, files, session)
     if (verdict) return verdict
   }

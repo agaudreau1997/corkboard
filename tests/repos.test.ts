@@ -1,0 +1,125 @@
+// A board whose cards span several code repos: board.json's `repos`, as the settings write it,
+// how the store finds each on this machine, and which a session for some cards works in.
+
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { repoMeta, repoName, sessionRepos } from '@shared/repos'
+import type { CodeRepo } from '@shared/types'
+import { BoardStore } from '../src/main/store'
+
+describe('repoMeta', () => {
+  it('one repo with nothing but a path is the plain codeRepo older builds read', () => {
+    expect(repoMeta([{ name: '', path: '../game' }])).toEqual({ codeRepo: '../game', repos: undefined })
+    expect(repoMeta([{ name: 'game', path: '../game/' }])).toEqual({ codeRepo: '../game/', repos: undefined })
+    expect(repoMeta([{ name: '', path: ' ' }])).toEqual({ codeRepo: undefined, repos: undefined })
+  })
+
+  it('several, or one with a name or a word of its own, are repos, the main one also codeRepo', () => {
+    expect(
+      repoMeta([
+        { name: 'game', path: '../game', about: ' the game ' },
+        { name: '', path: '/src/godot', about: '' },
+      ]),
+    ).toEqual({
+      codeRepo: '../game',
+      repos: [
+        { name: 'game', path: '../game', about: 'the game' },
+        { name: 'godot', path: '/src/godot' },
+      ],
+    })
+    expect(repoMeta([{ name: 'client', path: '../web' }])).toEqual({ codeRepo: '../web', repos: [{ name: 'client', path: '../web' }] })
+    // A repo named and not placed yet is kept: another machine may have its path.
+    expect(repoMeta([{ name: 'engine' }, { name: '', path: '' }])).toEqual({ codeRepo: undefined, repos: [{ name: 'engine' }] })
+  })
+
+  it('names a repo after its folder', () => {
+    expect(repoName('/home/me/godot/')).toBe('godot')
+    expect(repoName('C:\\code\\game')).toBe('game')
+  })
+})
+
+describe('sessionRepos', () => {
+  const repos: CodeRepo[] = [
+    { name: 'game', path: '/c/game' },
+    { name: 'engine', path: '/c/godot' },
+    { name: 'docs' },
+  ]
+
+  it('the repos the cards name, in the board order, those here only', () => {
+    expect(sessionRepos(repos, [{ repos: ['engine'] }]).map(r => r.name)).toEqual(['engine'])
+    expect(sessionRepos(repos, [{ repos: ['engine'] }, { repos: ['game'] }]).map(r => r.name)).toEqual(['game', 'engine'])
+    expect(sessionRepos(repos, [{ repos: ['docs'] }])).toEqual([])
+  })
+
+  it('all of them for a card that names none, or none the board has', () => {
+    expect(sessionRepos(repos, [{}]).map(r => r.name)).toEqual(['game', 'engine'])
+    expect(sessionRepos(repos, [{ repos: ['engine'] }, { repos: [] }]).map(r => r.name)).toEqual(['game', 'engine'])
+    expect(sessionRepos(repos, [{ repos: ['gone'] }]).map(r => r.name)).toEqual(['game', 'engine'])
+    expect(sessionRepos(undefined, [{}])).toEqual([])
+  })
+})
+
+describe('the store', () => {
+  let root: string
+  let code: string
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'corkboard-repos-'))
+    code = mkdtempSync(path.join(os.tmpdir(), 'corkboard-code-'))
+    mkdirSync(path.join(code, 'game'))
+    mkdirSync(path.join(code, 'godot'))
+  })
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(code, { recursive: true, force: true })
+  })
+
+  it("finds each repo: this machine's path, else the shared one where it exists; children inherit the list", async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const game = await store.createBoard('', 'Game', 'G')
+    const ideas = await store.createBoard(game, 'Ideas', 'I')
+    await store.updateMeta(game, {
+      codeRepo: path.join(code, 'game'),
+      repos: [
+        { name: 'game', path: path.join(code, 'game'), about: 'the game' },
+        { name: 'engine', path: path.relative(root, path.join(code, 'godot')), about: 'the engine fork' },
+        { name: 'docs', path: '/not/here' },
+      ],
+    })
+    const expected = [
+      { name: 'game', path: path.join(code, 'game'), about: 'the game' },
+      { name: 'engine', path: path.join(code, 'godot'), about: 'the engine fork' },
+      { name: 'docs' },
+    ]
+    expect(store.board(game).repos).toEqual(expected)
+    expect(store.board(game).codeRepo).toBe(path.join(code, 'game'))
+    expect(store.board(ideas).repos).toEqual(expected)
+    expect(store.board(ideas).codeRepoFrom).toBe('parent-shared')
+
+    // This machine's paths: the main one's under the board, the others' beside it.
+    store.setLocalRepos({ [game]: '/mine/game', [`${game}#docs`]: '/mine/docs' })
+    expect(store.board(ideas).repos).toMatchObject([
+      { name: 'game', path: '/mine/game', local: true },
+      { name: 'engine', path: path.join(code, 'godot') },
+      { name: 'docs', path: '/mine/docs', local: true },
+    ])
+    expect(store.board(ideas).codeRepoFrom).toBe('parent-local')
+
+    // A main repo not here: the project's code folder stands in for it.
+    await store.updateMeta(game, { codeRepo: undefined, repos: [{ name: 'game', path: '/not/here' }, { name: 'engine', path: path.join(code, 'godot') }] })
+    store.setLocalRepos({}, '/project/code')
+    expect(store.board(game).repos?.map(r => r.path)).toEqual(['/project/code', path.join(code, 'godot')])
+    expect(store.board(game).codeRepoFrom).toBe('project')
+  })
+
+  it('a board naming one repo has it as its only one, named after its folder', async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const game = await store.createBoard('', 'Game', 'G')
+    expect(store.board(game).repos).toBeUndefined()
+    await store.updateMeta(game, { codeRepo: path.join(code, 'godot') })
+    expect(store.board(game).repos).toEqual([{ name: 'godot', path: path.join(code, 'godot') }])
+  })
+})

@@ -43,6 +43,7 @@ export type CardView = {
   complete?: boolean
   archived?: boolean
   jira?: string
+  repos?: string[]
   created?: string
   updated?: string
 }
@@ -141,6 +142,7 @@ export class BoardTools {
     due?: string | null
     complete?: boolean
     jira?: string | null
+    repos?: string[]
   }): Promise<CardView> {
     const found = await this.find(opts.id, opts.board)
     const patch: CardPatch = {}
@@ -152,6 +154,7 @@ export class BoardTools {
     if (opts.due !== undefined) patch.due = cleanDue(opts.due)
     if (opts.complete !== undefined) patch.complete = opts.complete || undefined
     if (opts.jira !== undefined) patch.jira = cleanJira(opts.jira)
+    if (opts.repos !== undefined) patch.repos = cleanRepos(found.board, opts.repos)
     if (!Object.keys(patch).length) throw new ToolError('Nothing to change: give at least one field.')
     return this.patch(found, patch)
   }
@@ -309,9 +312,25 @@ function view(found: Found): CardView {
     ...(card.complete ? { complete: true } : {}),
     ...(card.archived ? { archived: true } : {}),
     ...(card.jira ? { jira: card.jira } : {}),
+    ...(card.repos?.length ? { repos: card.repos } : {}),
     ...(card.created ? { created: card.created } : {}),
     ...(card.updated ? { updated: card.updated } : {}),
   }
+}
+
+/** The code repos a card touches: names of its board's repos, each once; none means all of them. */
+function cleanRepos(board: LoadedBoard, names: string[]): string[] | undefined {
+  const known = board.repos?.map(r => r.name) ?? []
+  const out: string[] = []
+  for (const raw of names) {
+    const name = raw.trim()
+    if (!name || out.includes(name)) continue
+    if (!known.includes(name)) {
+      throw new ToolError(`The board ${board.meta.title} has no code repo ${name}${known.length ? ` (its repos: ${known.join(', ')})` : ''}.`)
+    }
+    out.push(name)
+  }
+  return out.length ? out : undefined
 }
 
 function checkList(meta: BoardMeta, list: string, board: string): void {

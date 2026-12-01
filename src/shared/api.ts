@@ -30,7 +30,10 @@ import type {
 export type CorkboardApi = {
   config: {
     get(): Promise<AppConfig>
-    /** This machine's code repo for a board (null clears it); answers the board as it now resolves. */
+    /**
+     * This machine's path for a board's code repo (null clears it): its main one by the board's key,
+     * another by `<board key>#<repo name>`. Answers the board as it now resolves.
+     */
     setCodeRepo(boardPath: string, repo: string | null): Promise<LoadedBoard>
     pickFolder(title: string): Promise<string | null>
     pickFile(title: string): Promise<string | null>
@@ -135,17 +138,18 @@ export type CorkboardApi = {
   }
   git: {
     cardCommits(boardPath: string): Promise<CodeCommit[]>
-    commitFiles(boardPath: string, sha: string): Promise<{ status: string; file: string }[]>
+    /** A commit's files; `repo` names the board's code repo it is in (none: the main one). */
+    commitFiles(boardPath: string, sha: string, repo?: string): Promise<{ status: string; file: string }[]>
     commitBoardNow(): Promise<string | undefined>
     /**
-     * Watches the code repo of a board (the active tab's; null stops) for the code repo panel and
-     * answers where it stands; null when it has none here or it isn't a git repo.
+     * Watches the code repos of a board (the active tab's; null stops) for the code repo panel and
+     * answers where each stands, main first; those not here or not git repos are left out.
      */
-    watchRepo(boardPath: string | null): Promise<RepoStatus | null>
-    /** Pushes the code repo's branch (setting its upstream when it has none); commits nothing. */
-    push(boardPath: string): Promise<RepoStatus | null>
-    /** Pulls the code repo's upstream, fast-forward only; answers how many commits came in. */
-    pull(boardPath: string): Promise<{ status: RepoStatus | null; pulled: number }>
+    watchRepo(boardPath: string | null): Promise<RepoStatus[]>
+    /** Pushes a code repo's branch (setting its upstream when it has none); commits nothing. */
+    push(boardPath: string, repo?: string): Promise<RepoStatus | null>
+    /** Pulls a code repo's upstream, fast-forward only; answers how many commits came in. */
+    pull(boardPath: string, repo?: string): Promise<{ status: RepoStatus | null; pulled: number }>
   }
   pty: {
     create(opts: { title: string; boardPath?: string; cwd?: string }): Promise<PtyInfo>
@@ -187,6 +191,6 @@ export type CorkboardApi = {
     /** Mouse 4 or 5 on Windows, which reaches main as an app command rather than the page. */
     navigate(cb: (dir: 'back' | 'forward') => void): () => void
     /** The watched code repo changed (a commit, a checkout, a fetch). */
-    repoStatus(cb: (boardPath: string, status: RepoStatus | null) => void): () => void
+    repoStatus(cb: (boardPath: string, statuses: RepoStatus[]) => void): () => void
   }
 }

@@ -143,8 +143,9 @@ export function register(on: On): void {
 
   // The card-id rule on the Bash calls this session makes (mod/src/guard.ts): a personal
   // project's commits carry a `Card:` trailer, and a work project's repo never sees a card id.
-  // Only the session's own code repo is judged — a command on another repo, and anything in the
-  // board repo, are left alone — and a `{ deny }` goes back to the model as the reason to fix the
+  // Only the session's own code repos are judged (the one it runs in, and the others it was given
+  // when its cards span several) — a command on another repo, and anything in the board repo, are
+  // left alone — and a `{ deny }` goes back to the model as the reason to fix the
   // command and run it again.
   on('tool.call', async ($, e, next) => {
     const session = held
@@ -166,6 +167,7 @@ export function register(on: On): void {
         work: session.work,
         keys: shown.flatMap(card => (card.jira ? [card.jira] : [])),
         repo,
+        repos: session.repos,
       }, files)
       if (verdict) {
         await $.ui.log(`corkboard: refused a command — ${verdict.deny.split('\n')[0]}`)

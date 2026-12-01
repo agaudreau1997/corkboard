@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { savedLists } from '@shared/boardmeta'
 import { freezeListColors } from '@shared/cardfile'
+import { localRepoKey, repoDefs, repoMeta, repoName } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
-import type { BoardMeta, CodeRepoFrom, DiscussIn, ListDef, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
+import type { BoardMeta, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
 import { actions, api, findNode, oneTabPerProject, projectIdOf, useStore } from '../state'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
@@ -164,12 +165,166 @@ function codeRepoWhy(from: CodeRepoFrom | undefined): string {
   }
 }
 
+/** A code repo as the board settings edit it: its board.json fields and this machine's path. */
+type RepoRow = { name: string; path: string; about: string; local: string }
+
+/** The rows of a board's own repos (one empty row when it names none, and inherits or has none). */
+function repoRowsOf(board: LoadedBoard, local: Record<string, string>): RepoRow[] {
+  const defs = repoDefs(board.meta)
+  if (defs) {
+    return defs.map((d, i) => ({
+      name: d.name,
+      path: d.path ?? '',
+      about: d.about ?? '',
+      local: local[localRepoKey(board.path, d.name, false)] ?? (i === 0 ? (local[board.path] ?? '') : ''),
+    }))
+  }
+  return [{ name: '', path: board.meta.codeRepo ?? '', about: '', local: local[board.path] ?? '' }]
+}
+
+/**
+ * The board's code repos: one, as most boards have, is a shared path and this machine's; several
+ * (a game and its engine, a backend and a frontend) each get a name and a word on what they are,
+ * which cards and prompts use. The first is the main one, where sessions start.
+ */
+function RepoFields({
+  board,
+  rows,
+  setRows,
+  work,
+}: {
+  board: LoadedBoard
+  rows: RepoRow[]
+  setRows: (rows: RepoRow[]) => void
+  work: boolean
+}) {
+  const several = rows.length > 1
+  const inherited = !repoDefs(board.meta) && !board.meta.codeRepo && board.codeRepoFrom !== 'local' ? board.repos : undefined
+  const set = (i: number, patch: Partial<RepoRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  const used = (board.repos ?? []).filter(r => r.path)
+  return (
+    <section className="field-group" aria-labelledby="code-repo-heading">
+      <h3 id="code-repo-heading">Code {several ? 'repos' : 'repo'}</h3>
+      <p className="muted small">
+        Where this board's Claude sessions start, and whose commits{' '}
+        {work ? "that name a card's Jira key" : 'with Card: trailers'} show on the cards. Child boards
+        inherit {several ? 'them' : 'it'}.
+        {several &&
+          ' A session starts in the first repo its cards touch and gets the others too; a card says which it touches, all of them by default.'}
+      </p>
+      {rows.map((row, i) => (
+        <div key={i} className={several ? 'repo-def' : undefined} role={several ? 'group' : undefined} aria-label={several ? `Code repo ${i + 1}` : undefined}>
+          {several && i === 0 && <p className="repo-def-main muted small">The main repo: sessions start here.</p>}
+          {several && (
+            <div className="field-grid">
+              <label className="field">
+                <span>Name</span>
+                <input
+                  value={row.name}
+                  placeholder={row.path ? repoName(row.path) : i === 0 ? 'game' : 'engine'}
+                  onChange={e => set(i, { name: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>What it is</span>
+                <input
+                  value={row.about}
+                  placeholder={i === 0 ? 'the game' : 'the engine fork the game builds on'}
+                  onChange={e => set(i, { about: e.target.value })}
+                />
+              </label>
+            </div>
+          )}
+          <label className="field">
+            <span>Shared path</span>
+            <input
+              value={row.path}
+              placeholder={
+                !several && inherited?.[0]?.path ? `${inherited[0].path} (inherited)` : '/path/to/the/repo the cards are about'
+              }
+              onChange={e => set(i, { path: e.target.value })}
+            />
+            {i === 0 && (
+              <small className="muted">
+                In <code>board.json</code>, for every machine; may be relative to the board repo (<code>../godot-shooter</code>).
+                Used where that folder exists.
+              </small>
+            )}
+          </label>
+          <label className="field">
+            <span>
+              Path on this machine <MachineOnly />
+            </span>
+            <div className="input-row">
+              <input value={row.local} placeholder="(use the shared path above)" onChange={e => set(i, { local: e.target.value })} />
+              <button
+                type="button"
+                className="small"
+                onClick={async () => {
+                  const picked = await api.config.pickFolder('The code repo on this machine')
+                  if (picked) set(i, { local: picked })
+                }}
+              >
+                Browse…
+              </button>
+            </div>
+            {i === 0 && (
+              <small className="muted">For a repo that sits at another path on your other machine; it wins over the shared one.</small>
+            )}
+          </label>
+          {several && (
+            <div className="repo-def-actions">
+              {i > 0 && (
+                <button type="button" className="small" title="Make it the main repo, where sessions start" onClick={() => setRows([row, ...rows.filter((_, j) => j !== i)])}>
+                  Make main
+                </button>
+              )}
+              <button type="button" className="small" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                Remove
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+      <button
+        type="button"
+        className="small"
+        title="For cards whose work spans several repos: a game and its engine, a backend and a frontend"
+        onClick={() => setRows([...rows, { name: '', path: '', about: '', local: '' }])}
+      >
+        Add a code repo
+      </button>
+      <p className="code-repo-used small">
+        {used.length > 1 ? (
+          <>
+            Uses {used.map((r, i) => (
+              <span key={r.name}>
+                {i ? ', ' : ''}
+                {r.name} at <code>{r.path}</code>
+              </span>
+            ))}
+            {used.length < (board.repos?.length ?? 0) ? '; the others are not on this machine' : ''}
+          </>
+        ) : board.codeRepo ? (
+          <>
+            Uses <code>{board.codeRepo}</code>: {codeRepoWhy(board.codeRepoFrom)}
+          </>
+        ) : (
+          'Uses no code repo: neither this board, a parent board nor the project names one that exists here'
+        )}
+        {used.length <= 1 && board.meta.codeRepo && board.codeRepoFrom !== 'local' && board.codeRepoFrom !== 'shared'
+          ? " (this board's shared path isn't on this machine)."
+          : '.'}
+      </p>
+    </section>
+  )
+}
+
 function Settings({ path }: { path: string }) {
   const board = useStore(s => s.boards[path])
   const [meta, setMeta] = useState<BoardMeta | undefined>(board?.meta)
-  const [repoInherited] = useState(board?.codeRepo && !board.meta.codeRepo ? board.codeRepo : undefined)
-  const savedLocal = useStore(s => s.config?.codeRepos?.[path] ?? '')
-  const [localRepo, setLocalRepo] = useState(savedLocal)
+  const savedLocal = useStore(s => s.config?.codeRepos)
+  const [repoRows, setRepoRows] = useState<RepoRow[]>(() => (board ? repoRowsOf(board, savedLocal ?? {}) : []))
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
   if (!board || !meta) return <p>Loading…</p>
   const counts = new Map<string, number>()
@@ -199,14 +354,28 @@ function Settings({ path }: { path: string }) {
     // is not a colour or a sort to drop. A list added here is named from its title as saved.
     const lists = savedLists(meta.lists, board.meta.lists)
     try {
-      if (localRepo.trim() !== savedLocal) {
-        await api.config.setCodeRepo(path, localRepo.trim() || null)
-        useStore.setState({ config: await api.config.get() })
-      }
+      const repos = repoMeta(repoRows)
+      const names = (repos.repos ?? []).map(r => r.name)
+      const twice = names.find((n, i) => names.indexOf(n) !== i)
+      if (twice) throw new Error(`Two code repos are named ${twice}: each needs a name of its own.`)
+      // This machine's paths: the main repo's under the board's key, the others' beside it; those
+      // of a repo removed or renamed go.
+      const local: Record<string, string> = {}
+      repoRows.forEach((row, i) => {
+        const name = row.name.trim() || (row.path.trim() ? repoName(row.path.trim()) : '')
+        if (row.local.trim() && (name || i === 0)) local[localRepoKey(path, name, i === 0)] = row.local.trim()
+      })
+      const saved = Object.entries(savedLocal ?? {}).filter(([k]) => k === path || k.startsWith(`${path}#`))
+      const changed = [
+        ...saved.filter(([k]) => !(k in local)).map(([k]) => [k, null] as const),
+        ...Object.entries(local).filter(([k, v]) => savedLocal?.[k] !== v),
+      ]
+      for (const [k, v] of changed) await api.config.setCodeRepo(k, v)
+      if (changed.length) useStore.setState({ config: await api.config.get() })
       await api.boards.updateMeta(path, {
         title: meta.title,
         lists,
-        codeRepo: meta.codeRepo || undefined,
+        ...repos,
         flow: meta.flow?.doing || meta.flow?.done ? meta.flow : undefined,
         promptNotes: meta.promptNotes || undefined,
       })
@@ -252,61 +421,7 @@ function Settings({ path }: { path: string }) {
         <span>Title</span>
         <input value={meta.title} onChange={e => setMeta({ ...meta, title: e.target.value })} />
       </label>
-      <section className="field-group" aria-labelledby="code-repo-heading">
-        <h3 id="code-repo-heading">Code repo</h3>
-        <p className="muted small">
-          Where this board's Claude sessions start, and whose commits{' '}
-          {project?.work ? "that name a card's Jira key" : 'with Card: trailers'} show on the cards. Child boards
-          inherit it.
-        </p>
-        <label className="field">
-          <span>Shared path</span>
-          <input
-            value={meta.codeRepo ?? ''}
-            placeholder={repoInherited ? `${repoInherited} (inherited)` : '/path/to/the/repo the cards are about'}
-            onChange={e => setMeta({ ...meta, codeRepo: e.target.value })}
-          />
-          <small className="muted">
-            In <code>board.json</code>, for every machine; may be relative to the board repo (<code>../godot-shooter</code>).
-            Used where that folder exists.
-          </small>
-        </label>
-        <label className="field">
-          <span>
-            Path on this machine <MachineOnly />
-          </span>
-          <div className="input-row">
-            <input
-              value={localRepo}
-              placeholder="(use the shared path above)"
-              onChange={e => setLocalRepo(e.target.value)}
-            />
-            <button
-              type="button"
-              className="small"
-              onClick={async () => {
-                const picked = await api.config.pickFolder('The code repo on this machine')
-                if (picked) setLocalRepo(picked)
-              }}
-            >
-              Browse…
-            </button>
-          </div>
-          <small className="muted">For a repo that sits at another path on your other machine; it wins over the shared one.</small>
-        </label>
-        <p className="code-repo-used small">
-          {board.codeRepo ? (
-            <>
-              Uses <code>{board.codeRepo}</code>: {codeRepoWhy(board.codeRepoFrom)}
-            </>
-          ) : (
-            'Uses no code repo: neither this board, a parent board nor the project names one that exists here'
-          )}
-          {board.meta.codeRepo && board.codeRepoFrom !== 'local' && board.codeRepoFrom !== 'shared'
-            ? " (this board's shared path isn't on this machine)."
-            : '.'}
-        </p>
-      </section>
+      <RepoFields board={board} rows={repoRows} setRows={setRepoRows} work={!!project?.work} />
       <div className="field-grid">
         <label className="field">
           <span>Tackling moves cards to</span>

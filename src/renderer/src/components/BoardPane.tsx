@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import { cardMatcher } from '@shared/search'
 import { actions, projectIdOf, useStore, type ViewMode, NONE } from '../state'
 import { ProjectMark } from './ProjectMark'
@@ -19,7 +19,7 @@ export function BoardPane({ path }: { path: string }) {
   const board = useStore(s => s.boards[path])
   const view = useStore(s => s.tabs.find(t => t.path === path)?.view ?? 'board')
   const selected = useStore(s => s.selected[path] ?? NONE)
-  const hasRepo = useStore(s => s.repo?.path === path && !!s.repo.status)
+  const repoRows = useStore(s => (s.repo?.path === path ? s.repo.statuses.length : 0))
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
   const [filter, setFilter] = useState('')
   const filterInput = useRef<HTMLInputElement>(null)
@@ -42,7 +42,10 @@ export function BoardPane({ path }: { path: string }) {
   if (!board) return <div className="empty-state">Loading board…</div>
 
   return (
-    <section className={`board-pane${hasRepo ? ' has-repo' : ''}`}>
+    <section
+      className={`board-pane${repoRows ? ' has-repo' : ''}`}
+      style={repoRows ? ({ '--repo-rows': repoRows } as CSSProperties) : undefined}
+    >
       <header className="board-head">
         <h2>{board.meta.title}</h2>
         <span className="board-key">{board.meta.key}</span>
@@ -128,7 +131,7 @@ export function BoardPane({ path }: { path: string }) {
       {view === 'board' && <KanbanView board={board} matches={matches} />}
       {view === 'map' && <MapView board={board} matches={matches} />}
       {view === 'table' && <TableView board={board} matches={matches} />}
-      <RepoPanel path={path} codeRepo={board.codeRepo} />
+      <RepoPanel path={path} repos={board.repos} />
     </section>
   )
 }

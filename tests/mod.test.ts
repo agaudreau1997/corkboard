@@ -153,6 +153,7 @@ describe('the environment a session gets', () => {
       CORKBOARD_BOARD_DIR: '/boards/cork',
       CORKBOARD_CARD_PREFIX: 'CORK',
       CORKBOARD_WORK: '0',
+      CORKBOARD_REPOS: '',
       CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1',
     })
   })
@@ -166,7 +167,7 @@ describe('the environment a session gets', () => {
   })
 
   it('round-trips through what the mod reads back', () => {
-    const env = sessionEnv({ ...personal, work: true })
+    const env = sessionEnv({ ...personal, work: true, repos: ['/c/godot', 'C:\\code\\web'] })
     const printed = SESSION_VARS.map(name => env[name]).join('\n')
     const session = sessionFromEnv(parseEnv(printed))
     expect(session).toEqual({
@@ -175,6 +176,7 @@ describe('the environment a session gets', () => {
       boardDir: '/boards/cork',
       prefix: 'CORK',
       work: true,
+      repos: ['/c/godot', 'C:\\code\\web'],
     })
     expect(describeSession(session)).toBe('CORK-142, CORK-101 on cork-board:cork (work mode)')
   })
@@ -542,6 +544,12 @@ describe('the card-id rule on a session\'s commands', () => {
       expect(guard('git -C ../other commit -m "Draw it"', personal)).toBeUndefined()
       expect(denied(guard('git -C /code/sub commit -m "Draw it"', personal))).toContain('Card: CORK-101')
       expect(denied(guard('git -C . commit -m "Draw it"', personal))).toContain('Card: CORK-101')
+    })
+
+    it("judges the session's other code repos too, a card spanning several", () => {
+      const spanning = { ...personal, repos: ['/engine/.claude/worktrees/card-cork-101'] }
+      expect(denied(guard('git -C /engine/.claude/worktrees/card-cork-101 commit -m "Fix it"', spanning))).toContain('Card: CORK-101')
+      expect(guard('git -C /engine commit -m "Fix it"', spanning)).toBeUndefined()
     })
 
     it('says nothing about a session that holds no cards', () => {

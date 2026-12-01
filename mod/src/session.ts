@@ -1,6 +1,6 @@
 // What a session knows about itself: the cards Corkboard started it for, the board they are on,
-// where that board's folder is, the prefix every card id of that board carries, and whether the
-// project is a work one. The app puts all of it in the terminal's environment (`sessionEnv` in
+// where that board's folder is, the prefix every card id of that board carries, whether the
+// project is a work one, and the other code repos it was given when its cards span several. The app puts all of it in the terminal's environment (`sessionEnv` in
 // `src/main/tackle.ts`), for a new session and a resumed one alike.
 //
 // The plugin API has no way to read an environment variable — there is no `$.process.env`, and a
@@ -13,9 +13,11 @@ export const BOARD_VAR = 'CORKBOARD_BOARD'
 export const BOARD_DIR_VAR = 'CORKBOARD_BOARD_DIR'
 export const PREFIX_VAR = 'CORKBOARD_CARD_PREFIX'
 export const WORK_VAR = 'CORKBOARD_WORK'
+/** The other code repos' folders, separated by `|` (in no folder name on Windows, and rare elsewhere). */
+export const REPOS_VAR = 'CORKBOARD_REPOS'
 
 /** The variables the mod reads, in the order the printing command writes them. */
-export const SESSION_VARS = [CARDS_VAR, BOARD_VAR, BOARD_DIR_VAR, PREFIX_VAR, WORK_VAR] as const
+export const SESSION_VARS = [CARDS_VAR, BOARD_VAR, BOARD_DIR_VAR, PREFIX_VAR, WORK_VAR, REPOS_VAR] as const
 
 /** The cards a session holds, and the board they came from. */
 export type SessionCards = {
@@ -29,6 +31,8 @@ export type SessionCards = {
   prefix: string
   /** A work project: no card id may reach the code repo. */
   work: boolean
+  /** The folders of the other code repos it works in, beside the one it runs in. */
+  repos: string[]
 }
 
 /**
@@ -66,6 +70,10 @@ export function sessionFromEnv(env: Record<string, string>): SessionCards {
     boardDir: (env[BOARD_DIR_VAR] ?? '').trim(),
     prefix: (env[PREFIX_VAR] ?? '').trim(),
     work: (env[WORK_VAR] ?? '').trim() === '1',
+    repos: (env[REPOS_VAR] ?? '')
+      .split('|')
+      .map(dir => dir.trim())
+      .filter(Boolean),
   }
 }
 

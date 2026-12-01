@@ -240,6 +240,8 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
           </div>
         )}
 
+        {(board.repos?.length ?? 0) > 1 && <CardRepos board={board} card={card} save={save} />}
+
         <div className="tackle-row">
           {desktop && (
             <button className="accent" title="A new Code session in the Claude desktop app, in the code repo: pick its branch before sending the prompt" onClick={() => void tackleCards(board.path, [card.id], 'desktop')}>
@@ -386,7 +388,7 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
           {commits.length ? (
             <ul className="commits">
               {commits.map(c => (
-                <CommitRow key={c.sha} boardPath={board.path} commit={c} />
+                <CommitRow key={`${c.repo ?? ''}:${c.sha}`} boardPath={board.path} commit={c} />
               ))}
             </ul>
           ) : (
@@ -636,6 +638,50 @@ function LinkPicker({
   )
 }
 
+/**
+ * Which of the board's code repos the card's work touches, for a board with several: a session
+ * for it starts in the first of them and gets the others. None picked is all of them.
+ */
+function CardRepos({ board, card, save }: { board: LoadedBoard; card: Card; save: (patch: Partial<Card>) => void }) {
+  const repos = board.repos ?? []
+  const picked = (card.repos ?? []).filter(n => repos.some(r => r.name === n))
+  const all = !picked.length
+  const toggle = (name: string) => {
+    const next = all ? [name] : picked.includes(name) ? picked.filter(n => n !== name) : [...picked, name]
+    // Every repo picked is the same as none: all of them, including one added to the board later.
+    save({ repos: next.length === repos.length ? [] : repos.map(r => r.name).filter(n => next.includes(n)) })
+  }
+  return (
+    <div className="field-row">
+      <label>Repos</label>
+      <span className="card-repos" role="group" aria-label="Code repos">
+        {repos.map(r => {
+          const on = all || picked.includes(r.name)
+          return (
+            <button
+              key={r.name}
+              type="button"
+              className={`chip${on ? ' on' : ''}`}
+              aria-pressed={!all && on}
+              title={`${r.about ? `${r.about}. ` : ''}${all ? `All the repos: click to keep this card to ${r.name} alone` : on ? `Leave ${r.name} out of this card` : `Add ${r.name} to this card`}${r.path ? '' : ' (not on this machine)'}`}
+              onClick={() => toggle(r.name)}
+            >
+              {r.name}
+            </button>
+          )
+        })}
+        {all ? (
+          <span className="muted small">all of them</span>
+        ) : (
+          <button type="button" className="link small" onClick={() => save({ repos: [] })}>
+            all
+          </button>
+        )}
+      </span>
+    </div>
+  )
+}
+
 function CommitRow({ boardPath, commit }: { boardPath: string; commit: CodeCommit }) {
   const [files, setFiles] = useState<{ status: string; file: string }[] | null>(null)
   const menu = (e: React.MouseEvent) =>
@@ -649,9 +695,10 @@ function CommitRow({ boardPath, commit }: { boardPath: string; commit: CodeCommi
       <div className="commit-row">
         <button
           className="commit-line"
-          onClick={async () => setFiles(files ? null : await api.git.commitFiles(boardPath, commit.sha))}
+          onClick={async () => setFiles(files ? null : await api.git.commitFiles(boardPath, commit.sha, commit.repo))}
         >
           <span className="mono sha">{commit.short}</span>
+          {commit.repo && <span className="commit-repo" title={`In the ${commit.repo} repo`}>{commit.repo}</span>}
           <span className="subject">{commit.subject}</span>
           <span className="muted">{localTime(commit.date, false)}</span>
         </button>
