@@ -1,6 +1,7 @@
 // The right-click menus of cards and lists, shared by the board, map and table views.
 
 import { cardCopies } from '@shared/cardcopy'
+import { linkSelection, unlinkSelection } from '@shared/selection'
 import { between, isDivider, LIST_SORTS, listSort, orderList, reorderLists, sortCards } from '@shared/cardfile'
 import type { BoardNode, Card, ListDef, LoadedBoard, TackleMode } from '@shared/types'
 import type { MenuItem } from './components/ContextMenu'
@@ -61,6 +62,7 @@ export function cardMenu(board: LoadedBoard, card: Card): MenuItem[] {
         hint: 'no implementing',
         items: discussItems(board, selected),
       })
+      items.push(...linkItems(board, selected))
     }
   }
   items.push('separator', {
@@ -181,6 +183,26 @@ async function copyPrompt(board: LoadedBoard, id: string, purpose: 'tackle' | 'd
 /** Where cards can be talked through: one card, or a list or selection to triage together. */
 export function discussItems(board: LoadedBoard, ids: string[], listTitle?: string): MenuItem[] {
   return discussPlaces(mode => () => void discussCards(board.path, ids, mode, { listTitle }))
+}
+
+/** Every two cards of a selection linked to each other, or unlinked; each greyed when it would change nothing. */
+export function linkItems(board: LoadedBoard, ids: string[]): MenuItem[] {
+  const linking = linkSelection(board.cards, ids).length > 0
+  const unlinking = unlinkSelection(board.cards, ids).length > 0
+  return [
+    {
+      label: `Link the ${ids.length} selected`,
+      hint: linking ? undefined : 'all linked',
+      disabled: !linking,
+      onSelect: () => void actions.linkSelected(board.path, ids),
+    },
+    {
+      label: `Unlink the ${ids.length} selected`,
+      hint: unlinking ? undefined : 'none linked',
+      disabled: !unlinking,
+      onSelect: () => void actions.linkSelected(board.path, ids, true),
+    },
+  ]
 }
 
 /** Both places a discussion can open, the one the app settings pick first (the drawer's). */

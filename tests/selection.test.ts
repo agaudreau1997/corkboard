@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boardColumns, boardOrder, pruneSelection, selectRange, UNLISTED } from '@shared/selection'
+import { boardColumns, boardOrder, linkSelection, pruneSelection, selectRange, UNLISTED, unlinkSelection } from '@shared/selection'
 import type { BoardMeta, Card } from '@shared/types'
 
 const card = (id: string, over: Partial<Card> = {}): Card => ({
@@ -102,5 +102,62 @@ describe('a Shift-click range', () => {
   it('selects nothing for a card not in the order', () => {
     const selected = ['A']
     expect(selectRange(selected, order, 'A', 'Z')).toBe(selected)
+  })
+})
+
+describe('linking the selection', () => {
+  it('links every two selected cards once, on the first of each pair', () => {
+    const cards = ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'].map(id => card(id))
+    const patches = linkSelection(cards, cards.map(c => c.id))
+    expect(patches).toEqual([
+      { id: 'A-1', links: ['A-2', 'A-3', 'A-4', 'A-5'] },
+      { id: 'A-2', links: ['A-3', 'A-4', 'A-5'] },
+      { id: 'A-3', links: ['A-4', 'A-5'] },
+      { id: 'A-4', links: ['A-5'] },
+    ])
+    expect(patches.reduce((n, p) => n + p.links.length, 0)).toBe(10)
+  })
+
+  it('leaves a pair already linked either way, and keeps links to cards outside the selection', () => {
+    const cards = [card('A-1', { links: ['X-9'] }), card('A-2', { links: ['A-1'] }), card('A-3')]
+    expect(linkSelection(cards, ['A-1', 'A-2', 'A-3'])).toEqual([
+      { id: 'A-1', links: ['X-9', 'A-3'] },
+      { id: 'A-2', links: ['A-1', 'A-3'] },
+    ])
+  })
+
+  it('changes nothing when every pair is linked', () => {
+    const cards = [card('A-1', { links: ['A-2'] }), card('A-2')]
+    expect(linkSelection(cards, ['A-2', 'A-1'])).toEqual([])
+  })
+
+  it('skips an id that is not on the board', () => {
+    expect(linkSelection([card('A-1'), card('A-2')], ['A-1', 'GONE', 'A-2'])).toEqual([{ id: 'A-1', links: ['A-2'] }])
+  })
+})
+
+describe('unlinking the selection', () => {
+  it('takes away every link between two selected cards, and only those', () => {
+    const cards = [
+      card('A-1', { links: ['A-2', 'X-9'] }),
+      card('A-2', { links: ['A-3'] }),
+      card('A-3', { links: ['A-4'] }),
+      card('A-4', { links: ['A-1'] }),
+    ]
+    expect(unlinkSelection(cards, ['A-1', 'A-2', 'A-3'])).toEqual([
+      { id: 'A-1', links: ['X-9'] },
+      { id: 'A-2', links: [] },
+    ])
+  })
+
+  it('undoes a link of the selection', () => {
+    const ids = ['A-1', 'A-2', 'A-3']
+    const cards = ids.map(id => card(id))
+    const patches = linkSelection(cards, ids)
+    const linked = cards.map(c => ({ ...c, ...patches.find(p => p.id === c.id) }))
+    expect(unlinkSelection(linked, ids)).toEqual([
+      { id: 'A-1', links: [] },
+      { id: 'A-2', links: [] },
+    ])
   })
 })

@@ -1165,6 +1165,34 @@ try {
     !!(await until(async () => (await selMenu.count()) === 0)) && (await bar.locator('span').textContent()) === `${rangeN} selected`,
     'Escape closes the menu and keeps the selection',
   )
+  // Link ▾ links every two selected cards once, each on one of its two cards; Unlink undoes it.
+  const linkIds = rangeWant.filter((_, i) => i !== 1)
+  const linkKey = await page.locator('.tab.active').getAttribute('title')
+  const linksOf = () =>
+    page.evaluate(async key => {
+      const board = await window.corkboard.boards.load(key)
+      return Object.fromEntries(board.cards.map(c => [c.id, { links: c.links, updated: c.updated }]))
+    }, linkKey)
+  const pairs = all => linkIds.flatMap((a, i) => linkIds.slice(i + 1).map(b => (all[a].links.includes(b) ? 1 : 0) + (all[b].links.includes(a) ? 1 : 0)))
+  const beforeLink = await linksOf()
+  await bar.getByRole('button', { name: 'Link ▾' }).click()
+  await selMenu.getByRole('menuitem', { name: new RegExp(`^Link the ${rangeN} selected`) }).click()
+  const linkedAll = await until(async () => {
+    const all = await linksOf()
+    return pairs(all).every(n => n === 1) ? all : null
+  })
+  check(!!linkedAll, `Link the ${rangeN} selected links every pair once (${linkedAll ? pairs(linkedAll).length : 0} pairs)`)
+  check(
+    !!linkedAll && linkIds.some(id => linkedAll[id].updated !== beforeLink[id].updated),
+    'and stamps updated: on the cards it changes',
+  )
+  await page.locator(`.kanban .card[data-card="${rangeWant[0]}"]`).click({ button: 'right' })
+  await selMenu.getByRole('menuitem', { name: `Unlink the ${rangeN} selected` }).click()
+  const unlinkedAll = await until(async () => {
+    const all = await linksOf()
+    return pairs(all).every(n => n === 0) ? all : null
+  })
+  check(!!unlinkedAll, `a selected card's Unlink the ${rangeN} selected takes them away`)
   await bar.getByRole('button', { name: 'Clear' }).click()
 
   // Its left edge resizes it; the width is remembered, and a double-click puts it back.
