@@ -118,6 +118,17 @@ export function normalizeKey(value: string | undefined): string | undefined {
   return key || undefined
 }
 
+/**
+ * The Jira keys among `keys` whose project prefix is the board's card prefix (`OGC-620` on a board
+ * of `OGC-…` cards): then a card id and a Jira key look alike, and once the card numbers reach the
+ * Jira numbers the same string can be both.
+ */
+export function sharedPrefixKeys(boardKey: string, keys: (string | undefined)[]): string[] {
+  const prefix = boardKey.trim().toUpperCase()
+  if (!prefix) return []
+  return [...new Set(keys.map(normalizeKey).filter((key): key is string => !!key && key.startsWith(`${prefix}-`)))]
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

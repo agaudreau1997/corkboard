@@ -114,6 +114,11 @@ describe('discuss prompts', () => {
     expect(list.replace(/File: .*$/gm, '')).not.toMatch(/\bG-\d+\b/)
     // A personal project's discussion says nothing of Jira.
     expect(discussPrompt([card('G-1', 'Turrets')], ctx)).not.toContain('Jira')
+    // A board whose prefix is its Jira project's says which is which; one whose isn't, nothing.
+    const shared = "The Jira keys share this board's prefix"
+    expect(discussPrompt([{ ...card('G-1', 'Turrets'), jira: 'G-620' }], work)).toContain(`${shared}: G-620 is a Jira key`)
+    expect(one).not.toContain(shared)
+    expect(discussPrompt([{ ...card('G-1', 'Turrets'), jira: 'G-620' }], ctx)).not.toContain(shared)
   })
 
   it('with the MCP server: agreed changes go through the tools, never the file, in both modes', () => {

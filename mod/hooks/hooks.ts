@@ -9,11 +9,21 @@
 // without the mod. The drawing itself only ever reads what the timer has already fetched: a
 // render has a budget, and a call that overran it was dropped mid-dispatch.
 
-import { BOARD_SERVER, cardFile, cardFromFile, cardFromTool, fileCommands, type PaneCard, toolJson } from '../src/card'
+import {
+  BOARD_SERVER,
+  boardCommands,
+  cardFile,
+  cardFromFile,
+  cardFromTool,
+  fileCommands,
+  type PaneCard,
+  parseBoardCards,
+  toolJson,
+} from '../src/card'
 import { CARD_USAGE, NO_APP, parseCardCommand, showCards } from '../src/command'
 import { commitArgv, commitsNaming, parseCommits } from '../src/commits'
 import type { On } from '../src/engine'
-import { guard, guardFiles, isInside } from '../src/guard'
+import { type BoardCards, guard, guardFiles, type GuardSession, isInside } from '../src/guard'
 import { paneRows } from '../src/pane'
 import { describeSession, envCommands, parseEnv, type SessionCards, sessionFromEnv } from '../src/session'
 
@@ -160,13 +170,27 @@ export function register(on: On): void {
         const text = await $.fs.readFile(file).catch(() => undefined)
         if (typeof text === 'string') files[file] = text
       }
-      const verdict = guard(command, {
+      const judged: GuardSession = {
         cards: session.cards,
         prefix: session.prefix,
         work: session.work,
         keys: shown.flatMap(card => (card.jira ? [card.jira] : [])),
         repo,
-      }, files)
+      }
+      let verdict = guard(command, judged, files)
+      // A work refusal is judged again against the board's card files, read now: the string may
+      // be a card's Jira key that shares the board's prefix, set on the card a moment ago. Only a
+      // command that would be refused pays for the read.
+      if (verdict && session.work && session.boardDir) {
+        let board: BoardCards | undefined
+        for (const argv of boardCommands(session.boardDir)) {
+          const printed = await $.process.run(argv).catch(() => undefined)
+          if (printed?.exitCode !== 0) continue
+          board = parseBoardCards(printed.stdout)
+          break
+        }
+        if (board?.ids.length) verdict = guard(command, { ...judged, board }, files)
+      }
       if (verdict) {
         await $.ui.log(`corkboard: refused a command — ${verdict.deny.split('\n')[0]}`)
         return verdict

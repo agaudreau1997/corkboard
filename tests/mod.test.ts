@@ -2,7 +2,7 @@
 // with it, and the pure half of the mod itself (the environment it reads back).
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -10,10 +10,20 @@ import { modDir } from '../src/main/mod'
 import { localCommand, resumeCommand, sessionEnv } from '../src/main/tackle'
 import { newCard, serializeCard } from '@shared/cardfile'
 import type { Card } from '@shared/types'
-import { cardFile, cardFromFile, cardFromTool, fileCommands, type PaneCard, toolJson } from '../mod/src/card'
+import {
+  boardCommands,
+  cardFile,
+  cardFromFile,
+  cardFromTool,
+  fileCommands,
+  type PaneCard,
+  parseBoardCards,
+  toolJson,
+} from '../mod/src/card'
 import { CARD_USAGE, NO_APP, parseCardCommand, showCards } from '../mod/src/command'
 import { commitArgv, commitsNaming, namesNeedle, parseCommits } from '../mod/src/commits'
 import {
+  type BoardCards,
   boardIds,
   guard,
   guardFiles,
@@ -602,6 +612,90 @@ describe('the card-id rule on a session\'s commands', () => {
 
     it('names the rule when it knows no Jira key yet', () => {
       expect(denied(guard('git commit -m "SPDI-7 fix"', { ...work, keys: [] }))).toContain('Jira key')
+    })
+  })
+
+  // A board named after the client takes the Jira project's prefix, so its cards' Jira keys look
+  // like card ids. The board's card files decide which is which.
+  describe('a work board whose prefix is the Jira project\'s', () => {
+    const board: BoardCards = { ids: ['OGC-1', 'OGC-39', 'OGC-620'], jira: ['OGC-620', 'OGC-548'] }
+    const ogc = { cards: ['OGC-1'], prefix: 'OGC', work: true, keys: [], repo: '/code', board }
+
+    it('lets a card\'s Jira key through in a commit, a branch name and a pull request', () => {
+      for (const command of [
+        'git commit -m "OGC-548 Fix the cart drawer"',
+        'git checkout -b feature/OGC-548-cart-drawer',
+        'git switch -c OGC-548',
+        'gh pr create --title "OGC-548 Fix the cart drawer" --body "Closes OGC-548"',
+      ]) {
+        expect({ command, verdict: guard(command, ogc) }).toEqual({ command, verdict: undefined })
+      }
+    })
+
+    it('still refuses a card id that is no card\'s Jira key', () => {
+      const verdict = denied(guard('git commit -m "OGC-548 and OGC-39"', ogc))
+      expect(verdict).toContain('OGC-39 is a card id')
+      expect(denied(guard('git checkout -b OGC-39-fix', ogc))).toContain('OGC-39 is a card id')
+    })
+
+    it('refuses a key no card has yet, asking for it to be set on the card first', () => {
+      const verdict = denied(guard('git commit -m "OGC-700 Fix the header"', ogc))
+      expect(verdict).toContain('OGC-700')
+      expect(verdict).toContain('update_card')
+      expect(verdict).toContain('jira: OGC-700')
+      expect(verdict).not.toContain('is a card id')
+    })
+
+    it('lets a string that is both a card id and a Jira key through, as the Jira key', () => {
+      expect(guard('git commit -m "OGC-620 Fix the footer"', ogc)).toBeUndefined()
+    })
+
+    it('takes the session\'s own keys as Jira keys before the board is read', () => {
+      expect(guard('git commit -m "OGC-548 Fix it"', { ...ogc, board: undefined, keys: ['OGC-548'] })).toBeUndefined()
+      expect(denied(guard('git commit -m "OGC-700 Fix it"', { ...ogc, board: undefined }))).toContain('is a card id')
+    })
+
+    it('behaves as before on a board whose prefix differs', () => {
+      const spdi = { ...work, board: { ids: ['SPDI-1', 'SPDI-7'], jira: ['SPDI-42'] } }
+      expect(denied(guard('git commit -m "SPDI-7 fix"', spdi))).toContain('SPDI-7 is a card id')
+      expect(guard('git commit -m "SPDI-42 fix"', spdi)).toBeUndefined()
+      expect(guard('git commit -m "ABCD-7 fix"', spdi)).toBeUndefined()
+    })
+
+    it('reads the board\'s ids and keys out of what the host commands print', () => {
+      const unix = 'cards/OGC-1.md:id: OGC-1\ncards/OGC-1.md:jira: ogc-548\ncards/OGC-2.md:id: "OGC-2"\n'
+      expect(parseBoardCards(unix)).toEqual({ ids: ['OGC-1', 'OGC-2'], jira: ['OGC-548'] })
+      const windows = 'D:\\boards\\my cork\\cards\\OGC-1.md:id: OGC-1\r\nD:\\boards\\my cork\\cards\\OGC-1.md:jira: OGC-548\r\n'
+      expect(parseBoardCards(windows)).toEqual({ ids: ['OGC-1'], jira: ['OGC-548'] })
+      const [sh, cmd] = boardCommands('D:\\boards\\my cork')
+      expect(sh.at(-1)).toBe('D:\\boards\\my cork\\cards')
+      expect(cmd.at(-1)).toBe('D:\\boards\\my cork\\cards\\*.md')
+    })
+
+    it('allows a key set on the card after the session started, on the next command', () => {
+      const dir = temp()
+      mkdirSync(path.join(dir, 'cards'))
+      const write = (id: string, jira?: string) => {
+        const card = newCard([], { id, uid: id, created: '2026-11-01T00:00:00.000Z', title: 'A card', list: 'todo' })
+        writeFileSync(path.join(dir, 'cards', `${id}.md`), serializeCard({ ...card, jira }))
+      }
+      write('OGC-1')
+      write('OGC-39', 'OGC-548')
+      const read = (): BoardCards | undefined => {
+        for (const [program, ...args] of boardCommands(dir)) {
+          try {
+            return parseBoardCards(execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
+          } catch {
+            // That shell is not on this machine; the next one is tried, as the hook does.
+          }
+        }
+        return undefined
+      }
+      const command = 'git commit -m "OGC-700 Fix the header"'
+      expect(read()?.ids.sort()).toEqual(['OGC-1', 'OGC-39'])
+      expect(denied(guard(command, { ...ogc, board: read() }))).toContain('update_card')
+      write('OGC-1', 'OGC-700')
+      expect(guard(command, { ...ogc, board: read() })).toBeUndefined()
     })
   })
 

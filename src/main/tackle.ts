@@ -147,6 +147,7 @@ function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp =
     cardFile: id => store.cardFile(req.boardPath, id),
     linkTitle: id => store.findCard(id)?.card.title,
     linkKey: id => store.findCard(id)?.card.jira,
+    boardKeys: store.board(req.boardPath).cards.flatMap(c => (c.jira ? [c.jira] : [])),
     cloud: req.mode === 'cloud',
     guide: existsSync(path.join(store.root, BOARD_GUIDE_FILE)),
     work: !!store.settings.work,

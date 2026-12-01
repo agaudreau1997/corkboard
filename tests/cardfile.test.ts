@@ -449,6 +449,20 @@ describe('work-mode tackle prompts', () => {
     expect(several).toContain('ask me for it before its first commit and set it on that card with update_card (`jira`)')
   })
 
+  // A board named after the client takes its Jira project's prefix: the prompt says which is which.
+  it('says when the Jira keys share the board\'s prefix, and only then', () => {
+    const shared = "The Jira keys share this board's prefix"
+    const colliding = tacklePrompt([{ ...card, jira: 'RS-620', links: [] }], ctx)
+    expect(colliding).toContain(`${shared}: RS-620 is a Jira key; the card ids are the names of the card files.`)
+    expect(colliding).toContain('Name the Jira key RS-620')
+    // Another card of the board having one is enough: the session's card has no key yet.
+    const fromBoard = tacklePrompt([{ ...base, links: [] }], { ...ctx, boardKeys: ['SPDI-1', 'rs-548'] })
+    expect(fromBoard).toContain(`${shared}: RS-548 is a Jira key`)
+    // RS is not RSX: a longer prefix that starts the same is another project.
+    expect(tacklePrompt([{ ...card, jira: 'RSX-4', links: [] }], ctx)).not.toContain(shared)
+    expect(tacklePrompt([card], { ...ctx, boardKeys: ['SPDI-12'] })).not.toContain(shared)
+  })
+
   it('a personal project is as before', () => {
     const prompt = tacklePrompt([card], { ...ctx, work: false })
     expect(prompt.startsWith('Tackle card RS-886 from the task board')).toBe(true)
