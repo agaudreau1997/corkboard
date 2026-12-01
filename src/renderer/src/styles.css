@@ -2384,6 +2384,14 @@ button.copy-id:hover {
   margin-bottom: 12px;
 }
 
+.field .key-hint {
+  color: var(--text-2);
+}
+
+.field .key-hint button {
+  margin-left: 4px;
+}
+
 .field > span {
   color: var(--text-2);
   font-weight: 600;

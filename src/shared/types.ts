@@ -118,6 +118,8 @@ export type BoardNode = {
   key: string
   listCount: number
   cardCount: number
+  /** The Jira projects its cards' keys belong to (`OGC` for `OGC-620`), archived cards included. */
+  jiraPrefixes: string[]
   /** Its lists (archived ones included), for "move to" menus. */
   lists: ListDef[]
   children: BoardNode[]

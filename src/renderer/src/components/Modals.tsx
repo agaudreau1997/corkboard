@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { savedLists } from '@shared/boardmeta'
 import { freezeListColors } from '@shared/cardfile'
+import { freeBoardKey } from '@shared/project'
 import { isEmptyTheme } from '@shared/theme'
 import type { BoardMeta, CodeRepoFrom, DiscussIn, ListDef, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
-import { actions, api, findNode, oneTabPerProject, projectIdOf, useStore } from '../state'
+import { actions, api, findNode, flatten, oneTabPerProject, projectIdOf, useStore } from '../state'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
 import { ThemeEditor } from './ThemeEditor'
@@ -67,6 +68,10 @@ function NewBoard({ parent }: { parent: string }) {
   const atTop = parent.endsWith(':')
   const parentNode = atTop ? undefined : findNode(tree, parent)
   const project = projects.find(p => p.id === parent.slice(0, parent.indexOf(':')))
+  // A work board named after the client takes the Jira project's prefix, and then a card id and a
+  // Jira key look alike: the key field says so before the board exists, while its key is still free.
+  const jira = [...new Set(flatten(project?.boards ?? []).flatMap(b => b.jiraPrefixes))]
+  const clashes = !!project?.work && !!key && jira.includes(key)
 
   const create = async () => {
     if (!title.trim()) return
@@ -113,6 +118,28 @@ function NewBoard({ parent }: { parent: string }) {
           }}
         />
         <small className="muted">Cards are numbered {key || 'KEY'}-1, {key || 'KEY'}-2… (made unique in the repo).</small>
+        {project?.work && (
+          <small className="muted key-hint">
+            {clashes ? (
+              <>
+                {key} is the prefix of this project's Jira keys too, so its card ids would look like Jira keys. Give the
+                cards a prefix of their own:{' '}
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => {
+                    setKeyTouched(true)
+                    setKey(freeBoardKey(key, jira))
+                  }}
+                >
+                  Use {freeBoardKey(key, jira)}
+                </button>
+              </>
+            ) : (
+              "A work project: pick a card prefix that differs from the Jira project's, so a card id never looks like a Jira key."
+            )}
+          </small>
+        )}
       </label>
       <p className="muted small">It starts with To do / Doing / Done; change the lists in its settings.</p>
       <div className="modal-actions">
@@ -699,6 +726,8 @@ function ProjectSettings({ id }: { id: string }) {
   }, [id, theme, themeEdited, suggesting])
   useEffect(() => () => useStore.setState({ themePreview: null }), [])
   if (!project) return <p>That project is gone.</p>
+  // The boards whose card prefix is their Jira project's: their card ids look like Jira keys.
+  const clashing = flatten(project.boards).filter(b => b.jiraPrefixes.includes(b.key))
   const save = async () => {
     try {
       if (themeEdited) await api.projects.setTheme(id, isEmptyTheme(theme) ? null : theme)
@@ -840,6 +869,14 @@ function ProjectSettings({ id }: { id: string }) {
             card's Jira key instead; a card shows the commits that name its key. Kept in <code>project.json</code> in the
             board repo, so every machine follows it, as long as it runs a build that knows the flag.
           </small>
+          {work && clashing.length > 0 && (
+            <small className="muted key-hint">
+              The card prefix of {clashing.map(b => `${b.title} (${b.key})`).join(', ')} is also the prefix of{' '}
+              {clashing.length > 1 ? 'their' : 'its'} cards' Jira keys, so a card id looks like a Jira key. Sessions
+              tell them apart by the keys set on the cards, but a new board is better off with a prefix of its own;
+              changing an existing board's prefix means renumbering its cards.
+            </small>
+          )}
         </div>
         <ThemeEditor
           theme={theme}

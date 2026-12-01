@@ -2114,7 +2114,21 @@ try {
   }
   await openWorkSettings()
   check(await dialog.getByLabel('Work mode').isChecked(), 'the project settings show work mode on, read from project.json')
+  check((await dialog.locator('.key-hint').count()) === 0, `and no prefix warning: ${WORK.key} is not the prefix of its Jira keys`)
   await shot('20-work-settings')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  // A new work board named after the Jira project would share its prefix: the key field says so.
+  const jiraProject = KEYED.jira.split('-')[0]
+  await workRow.click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'New board…' }).click()
+  const keyHint = dialog.locator('.key-hint')
+  check((await keyHint.textContent()).includes("differs from the Jira project's"), 'a new board of a work project asks for a prefix other than the Jira project\'s')
+  await dialog.getByLabel('Title').fill(jiraProject)
+  check((await dialog.getByLabel('Card key').inputValue()) === jiraProject, `a board titled ${jiraProject} would take ${jiraProject}`)
+  check((await keyHint.textContent()).includes(`${jiraProject} is the prefix of this project's Jira keys too`), 'and the hint says it is the Jira project\'s')
+  await keyHint.getByRole('button', { name: `Use ${jiraProject}B` }).click()
+  check((await dialog.getByLabel('Card key').inputValue()) === `${jiraProject}B`, 'its button puts a prefix of its own in the key field')
+  check(!(await keyHint.textContent()).includes('is the prefix of'), 'and the warning goes')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await workRow.click()
   const keyedCard = page.locator(`.card[data-card="${KEYED.id}"]`)
