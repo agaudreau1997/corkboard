@@ -1146,6 +1146,25 @@ try {
     (await bar.locator('span').textContent()) === `${rangeWant.length - 1} selected` && (await page.locator(`.card.selected[data-card="${rangeWant[1]}"]`).count()) === 0,
     'Ctrl-click still toggles one card',
   )
+  // A selected card's menu acts on the whole selection: tackle it or discuss it.
+  const rangeN = rangeWant.length - 1
+  await page.locator(`.kanban .card[data-card="${rangeWant[0]}"]`).click({ button: 'right' })
+  const selMenu = page.locator('.ctx-menu')
+  check(
+    (await selMenu.getByRole('menuitem', { name: `Tackle the ${rangeN} selected` }).count()) === 1 &&
+      (await selMenu.getByRole('menuitem', { name: `Discuss the ${rangeN} selected` }).count()) === 1,
+    `a selected card's menu offers to tackle and to discuss the ${rangeN} selected`,
+  )
+  await selMenu.getByRole('menuitem', { name: `Discuss the ${rangeN} selected` }).hover()
+  check(
+    !!(await until(async () => (await selMenu.getByRole('menuitem', { name: 'In a terminal' }).count()) === 1)),
+    'and the discussion opens in the places the bar offers',
+  )
+  await page.keyboard.press('Escape')
+  check(
+    !!(await until(async () => (await selMenu.count()) === 0)) && (await bar.locator('span').textContent()) === `${rangeN} selected`,
+    'Escape closes the menu and keeps the selection',
+  )
   await bar.getByRole('button', { name: 'Clear' }).click()
 
   // Its left edge resizes it; the width is remembered, and a double-click puts it back.

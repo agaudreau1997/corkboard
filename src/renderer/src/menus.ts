@@ -56,6 +56,11 @@ export function cardMenu(board: LoadedBoard, card: Card): MenuItem[] {
         label: `Tackle the ${selected.length} selected`,
         items: tackleAllItems(board, selected),
       })
+      items.push({
+        label: `Discuss the ${selected.length} selected`,
+        hint: 'no implementing',
+        items: discussItems(board, selected),
+      })
     }
   }
   items.push('separator', {
