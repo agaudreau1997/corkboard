@@ -2237,7 +2237,8 @@ button.copy-id:hover {
 }
 
 /* A tab's status: Claude working (a spinner), waiting for you (a dot, pulsing when it finished out
-   of sight), a plain shell (a prompt), ended (a square, red for a failure). */
+   of sight), asking for a permission (a question mark), stopped on an error (a red bang, pulsing
+   out of sight too), a plain shell (a prompt), ended (a square, red for a failure). */
 .term-status {
   flex: none;
   display: inline-grid;
@@ -2275,6 +2276,24 @@ button.copy-id:hover {
   animation: pulse 0.9s ease-in-out infinite alternate;
 }
 
+.term-status.permission::before,
+.term-status.error::before {
+  content: '?';
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 10px;
+  color: var(--accent);
+}
+
+.term-status.error::before {
+  content: '!';
+  color: var(--red);
+}
+
+.term-status.error.attention::before {
+  animation: pulse 0.9s ease-in-out infinite alternate;
+}
+
 .term-status.shell::before {
   content: '❯';
   font-size: 10px;
@@ -2303,7 +2322,8 @@ button.copy-id:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .term-status.working::before,
-  .term-status.finished::before {
+  .term-status.finished::before,
+  .term-status.error.attention::before {
     animation: none;
   }
 }

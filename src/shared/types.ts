@@ -225,14 +225,21 @@ export type PtyInfo = {
   worktree?: string
   /** The board (`<project id>:<path>`) it was opened for: its project's colours paint it. */
   boardKey?: string
+  /**
+   * The Claude session it runs (`--session-id`, or the id it resumes): what the companion mod's
+   * status reports name, and how they find their tab.
+   */
+  sessionId?: string
 }
 
 /**
- * What runs in a terminal tab, from the title Claude Code sets: `working` while it works,
- * `waiting` when it is at its prompt or asking something (your turn), `shell` with no Claude
- * in front (or one that sets no title).
+ * What runs in a terminal tab: `working` while Claude works, `waiting` when it is at its prompt or
+ * asking something (your turn), `shell` with no Claude in front (or one that sets no title). Read
+ * from the title Claude Code sets, unless the companion mod reports it, which also tells
+ * `permission` (a tool call waits for you to allow it, mid-turn) and `error` (the turn died on an
+ * API error) apart from `waiting`.
  */
-export type TerminalStatus = 'shell' | 'working' | 'waiting'
+export type TerminalStatus = 'shell' | 'working' | 'waiting' | 'permission' | 'error'
 
 /** One board repo the app shows, as this machine knows it (app config, never synced). */
 export type ProjectConfig = {
@@ -288,11 +295,16 @@ export type SidebarOrder = {
 export type NotifyConfig = {
   desktop?: boolean
   command?: string
+  /**
+   * Tell of a session waiting for a permission too: a desktop notification, and the program's
+   * `permission` event. Off unless chosen: the tab's own badge says it already.
+   */
+  permission?: boolean
 }
 
 /**
- * What a terminal tab did, for the notification program: `working`, `waiting` and `shell` as the
- * tab's status turns to them, `exit` when the shell in it ends, `test` from the settings.
+ * What a terminal tab did, for the notification program: `working`, `waiting`, `permission`,
+ * `error` and `shell` as the tab's status turns to them, `exit` when the shell in it ends, `test` from the settings.
  */
 export type TerminalEvent = {
   event: TerminalStatus | 'exit' | 'test'

@@ -579,6 +579,7 @@ function AppSettings() {
   const savedOneTab = useStore(oneTabPerProject)
   const [oneTab, setOneTab] = useState(savedOneTab)
   const [desktop, setDesktop] = useState(saved?.desktop !== false)
+  const [permission, setPermission] = useState(!!saved?.permission)
   const [command, setCommand] = useState(saved?.command ?? '')
   const [discussIn, setDiscussIn] = useState<DiscussIn>(useStore.getState().config?.discussIn ?? 'terminal')
   const desktopApp = useStore(s => s.desktop)
@@ -594,7 +595,7 @@ function AppSettings() {
   }
   const save = async () => {
     try {
-      await actions.setNotify({ desktop, command })
+      await actions.setNotify({ desktop, command, permission })
       if (oneTab !== savedOneTab) await actions.setOneTabPerProject(oneTab)
       await actions.setDiscussIn(discussIn)
       actions.setModal(null)
@@ -652,8 +653,21 @@ function AppSettings() {
           <MachineOnly />
         </span>
         <small className="muted">
-          The system's own notification when Claude finishes a turn while the window is in the background. Clicking it
-          brings Corkboard up on that tab.
+          The system's own notification when Claude finishes a turn, or stops on an error, while the window is in the
+          background. Clicking it brings Corkboard up on that tab.
+        </small>
+      </div>
+      <div className="field">
+        <span className="check-row">
+          <label className="check">
+            <input type="checkbox" checked={permission} onChange={e => setPermission(e.target.checked)} />
+            Tell me when Claude asks for a permission
+          </label>
+          <MachineOnly />
+        </span>
+        <small className="muted">
+          The tab's badge says it either way. Turned on, a permission ask gets a desktop notification too, and the
+          notification program its <code>permission</code> event. Only a session with the companion mod tells it apart.
         </small>
       </div>
       <label className="field">
@@ -683,8 +697,8 @@ function AppSettings() {
         </div>
         <small className="muted">
           Run every time a terminal tab changes state: a script or program, with no arguments. It gets the event (
-          <code>working</code>, <code>waiting</code> for your turn, <code>shell</code> once Claude left, <code>exit</code>
-          ), the status before it and the tab's title as arguments, and the lot in <code>CORKBOARD_EVENT</code>,{' '}
+          <code>working</code>, <code>waiting</code> for your turn, <code>error</code> when a turn died,{' '}
+          <code>permission</code> if chosen above, <code>shell</code> once Claude left, <code>exit</code>), the status before it and the tab's title as arguments, and the lot in <code>CORKBOARD_EVENT</code>,{' '}
           <code>CORKBOARD_PREVIOUS</code>, <code>CORKBOARD_TITLE</code>, <code>CORKBOARD_CARDS</code>,{' '}
           <code>CORKBOARD_CWD</code>, <code>CORKBOARD_TERMINAL</code>, <code>CORKBOARD_KIND</code>,{' '}
           <code>CORKBOARD_RESUMED</code> and <code>CORKBOARD_EXIT_CODE</code>. For a sound, a lamp or a push to

@@ -321,6 +321,16 @@ describe('tackle prompts', () => {
     expect(tacklePrompt([base], ctx)).not.toContain('corkboard tools')
   })
 
+  it("names the session's id for adopt_card and release_card, when it has one", () => {
+    const prompt = tacklePrompt([base], { ...ctx, mcp: true, sessionId: 'abc-123' })
+    expect(prompt).toContain("This session's id is `abc-123`")
+    expect(prompt).toContain('adopt_card')
+    expect(prompt).toContain('release_card')
+    expect(prompt).toContain("Commits for an adopted card carry its own `Card:` trailer")
+    expect(tacklePrompt([base], { ...ctx, mcp: true })).not.toContain('adopt_card')
+    expect(tacklePrompt([base], { ...ctx, sessionId: 'abc-123' })).not.toContain('adopt_card')
+  })
+
   it('appends the board prompt notes', () => {
     const prompt = tacklePrompt([base], { ...ctx, meta: { ...meta, promptNotes: 'Use opus-xhigh.' } })
     expect(prompt.endsWith('Use opus-xhigh.')).toBe(true)
@@ -461,6 +471,14 @@ describe('work-mode tackle prompts', () => {
     // RS is not RSX: a longer prefix that starts the same is another project.
     expect(tacklePrompt([{ ...card, jira: 'RSX-4', links: [] }], ctx)).not.toContain(shared)
     expect(tacklePrompt([card], { ...ctx, boardKeys: ['SPDI-12'] })).not.toContain(shared)
+  })
+
+  it('names an adopted card by its Jira key, never its card id, and no trailer', () => {
+    const prompt = tacklePrompt([card], { ...ctx, mcp: true, sessionId: 'abc-123' })
+    expect(prompt).toContain('adopt_card')
+    expect(prompt).toContain("An adopted card's Jira key is what you name for its work")
+    expect(prompt).not.toContain('Commits for an adopted card')
+    expect(ids(prompt.replace('/b/portal/cards/RS-886.md', '').replace(/^- RS-\d+.*$/gm, ''))).toEqual([])
   })
 
   it('a personal project is as before', () => {

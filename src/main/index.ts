@@ -34,7 +34,7 @@ import { codeCommits, CodeRepoWatch, commitFiles, pullRepo, pushRepo } from './g
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
 import { modDir } from './mod'
-import { desktopNotice, notify } from './notify'
+import { desktopNotice, heardEvent, notify } from './notify'
 import { boardKey, hasBoards, prepareBoardRepo, Project, projectId, splitKey } from './projects'
 import { Popouts } from './popout'
 import { PtyManager } from './pty'
@@ -88,6 +88,7 @@ const ptys = new PtyManager({
     notices.get(id)?.close()
     void notifyTerminal({ event: 'exit', previous: status, terminal: info, exitCode: code })
   },
+  updated: info => send('pty:updated', info),
   status: (id, status, previous, info) => {
     send('pty:status', id, status)
     sendPopout(id, 'pty:status', status)
@@ -105,8 +106,10 @@ const ptys = new PtyManager({
  * the window: the event is already shown there, and the settings' *Try it* is where the person
  * finds out what the program does.
  */
-async function notifyTerminal(event: TerminalEvent): Promise<void> {
+async function notifyTerminal(told: TerminalEvent): Promise<void> {
   const config = (await readSavedConfig()).notify
+  const event = heardEvent(told, !!config?.permission)
+  if (!event) return
   if (config?.desktop !== false) showDesktopNotice(event)
   const command = config?.command?.trim()
   if (!command) return
@@ -446,6 +449,7 @@ function registerIpc(): void {
     const next: NotifyConfig = {
       ...(notify?.desktop === false ? { desktop: false } : {}),
       ...(command ? { command } : {}),
+      ...(notify?.permission ? { permission: true } : {}),
     }
     await writeConfig(c => {
       const { notify: _, ...rest } = c
@@ -843,7 +847,8 @@ async function startMcp(): Promise<string | undefined> {
       await openProjects()
       return [...projects.values()]
     }
-    const host = new McpHost(projectsNow, await mcpToken(userData), app.getVersion(), showCard)
+    const sessions = { report: ptys.report.bind(ptys), tab: ptys.tab.bind(ptys), retitle: ptys.retitle.bind(ptys) }
+    const host = new McpHost(projectsNow, await mcpToken(userData), app.getVersion(), showCard, sessions)
     await host.start(mcpPort(app.isPackaged))
     mcp = host
     console.log(`MCP server on ${host.url}`)

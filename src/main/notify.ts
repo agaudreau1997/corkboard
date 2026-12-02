@@ -1,10 +1,12 @@
 // How a terminal tab's change reaches the person. The app shows the system's own notification
-// when Claude finishes a turn (`desktopNotice` says what it reads; `src/main/index.ts` shows it,
-// only while the window is in the background, where the tab's own mark goes unseen). Beyond that
-// there is the notification program: one the person configured (app settings), run every time a
-// terminal tab changes state, so a sound, a lamp or a push to a phone can say it too. Corkboard runs it with the event as arguments
-// and as CORKBOARD_* variables rather than through a shell line, so a tab title with quotes reaches
-// it intact; the variables carry every value, the arguments the ones a one-line script wants.
+// when Claude finishes a turn or stops on an error (`desktopNotice` says what it reads;
+// `src/main/index.ts` shows it, only while the window is in the background, where the tab's own
+// mark goes unseen), and when it waits for a permission if the settings ask for that too
+// (`heardEvent`). Beyond that there is the notification program: one the person configured (app
+// settings), run every time a terminal tab changes state, so a sound, a lamp or a push to a phone
+// can say it too. Corkboard runs it with the event as arguments and as CORKBOARD_* variables
+// rather than through a shell line, so a tab title with quotes reaches it intact; the variables
+// carry every value, the arguments the ones a one-line script wants.
 //
 // On Windows a `.ps1`, `.cmd` or `.bat` cannot be started as a process by itself, so those go
 // through PowerShell and cmd.exe; everything else, and everything on Unix, runs as it is.
@@ -18,12 +20,28 @@ import { powershell, WINDOWS } from './shell'
 const TIMEOUT_MS = 30_000
 
 /**
- * The desktop notification for an event, or null for none: only a turn that ended (working, then
- * waiting) asks for one, since that is when the session needs the person back.
+ * The event as the notifications hear it, or null for none. A permission ask reaches them only
+ * when the settings chose it (`NotifyConfig.permission`): otherwise the turn is as if it went on
+ * working through it, so nothing told before the setting existed is told differently.
+ */
+export function heardEvent(e: TerminalEvent, permission: boolean): TerminalEvent | null {
+  if (permission || (e.event !== 'permission' && e.previous !== 'permission')) return e
+  if (e.event === 'permission' || e.event === 'working') return null
+  return { ...e, previous: 'working' }
+}
+
+/**
+ * The desktop notification for an event, or null for none: a turn that ended (working, then
+ * waiting or an error), and a permission ask, since that is when the session needs the person
+ * back.
  */
 export function desktopNotice(e: TerminalEvent): { title: string; body: string } | null {
-  if (e.event !== 'waiting' || e.previous !== 'working') return null
-  return { title: 'Claude is waiting for you', body: e.terminal.title }
+  const body = e.terminal.title
+  if (e.event === 'permission') return { title: 'Claude asks for a permission', body }
+  if (e.previous !== 'working') return null
+  if (e.event === 'waiting') return { title: 'Claude is waiting for you', body }
+  if (e.event === 'error') return { title: 'Claude stopped on an error', body }
+  return null
 }
 
 /** The arguments (`<event> <previous status> <tab title>`) and variables the program gets. */
