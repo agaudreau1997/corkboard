@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { listColorAt, sortCards } from '@shared/cardfile'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
-import { pruneSelection, selectRange as withRange } from '@shared/selection'
+import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
 import { foldTabs, hasPlace, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
@@ -543,6 +543,14 @@ export const actions = {
       const next = withRange(current, order, anchor, id)
       return { selected: { ...s.selected, [boardPath]: next }, anchor: { ...s.anchor, [boardPath]: id } }
     })
+  },
+
+  /** Links every two of the cards to each other, or with `unlink` takes every link between them away. */
+  async linkSelected(boardPath: string, ids: string[], unlink = false) {
+    const board = get().boards[boardPath]
+    if (!board) return
+    const patches = (unlink ? unlinkSelection : linkSelection)(board.cards, ids)
+    await Promise.all(patches.map(p => actions.updateCard(boardPath, p.id, { links: p.links })))
   },
 
   clearSelection(boardPath: string) {
