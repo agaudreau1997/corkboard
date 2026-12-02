@@ -1938,19 +1938,21 @@ try {
     !!(await until(async () => (await page.locator('.drawer .card-id').textContent())?.trim() === tackleId)),
     'and the window opens its drawer',
   )
-  await page.keyboard.press('Escape')
+  // Its button, not Escape: the drawer leaves the focus in the terminal, and xterm hands the shell
+  // the Escape too, which then reads the next key typed into it as a Meta chord.
+  await page.locator('.drawer').getByRole('button', { name: 'Close', exact: true }).click()
 
   // Middle-clicking a tab closes it, asking first while something runs in it.
   const tabCount = () => page.locator('.terminal-tab').count()
   if (process.platform !== 'win32') {
     // Windows has no foreground job to ask the shell about: only a working Claude asks there.
     const tabs = await tabCount()
-    // show_card's drawer took the focus and the Escape that closed it handed it to no one, so
-    // the keys below would reach no shell. Ctrl+` folds the panel and opens it again, which is
-    // how the app gives the tab in front its focus: on a frame, which an offscreen window is
-    // slow to draw, so this waits for the terminal to hold it rather than count on one. (A
-    // click on the terminal would focus it at once, but collapse the selection the check below
-    // reads, and its menu's Paste arrives bracketed, which the shell here takes literally.)
+    // The drawer's Close button took the focus and went with the drawer, so the keys below would
+    // reach no shell. Ctrl+` folds the panel and opens it again, which is how the app gives the
+    // tab in front its focus: on a frame, which an offscreen window is slow to draw, so this
+    // waits for the terminal to hold it rather than count on one. (A click on the terminal would
+    // focus it at once, but collapse the selection the check below reads, and its menu's Paste
+    // arrives bracketed, which the shell here takes literally.)
     await page.keyboard.press('Control+Backquote')
     await page.keyboard.press('Control+Backquote')
     const shellFocused = () =>
@@ -1958,9 +1960,13 @@ try {
     check(!!(await until(shellFocused, 10000)), 'the panel gives the terminal in front its focus back')
     await page.keyboard.type('sleep 60\n')
     await sleep(800)
+    // What the shell showed before the click says, if no question comes, whether `sleep` reached it.
+    const busyShell = (await page.locator('.xterm-host:visible .xterm-rows').textContent()) ?? ''
     await shellTab.click({ button: 'middle' })
     const closeButton = page.getByRole('dialog').getByRole('button', { name: 'Close terminal' })
-    check(!!(await until(async () => (await closeButton.count()) === 1, 5000)), 'middle-clicking a busy tab asks first')
+    const asked = !!(await until(async () => (await closeButton.count()) === 1, 5000))
+    check(asked, `middle-clicking a busy tab asks first${asked ? '' : ` (the terminal: ${busyShell.trim()})`}`)
+    if (!asked) throw new Error('the busy tab closed without asking')
     const busyText = (await page.getByRole('dialog').textContent()) ?? ''
     check(busyText.includes('sleep'), `and names what runs in it (${busyText})`)
     // Copy › Identifier left a card id in the selection that a middle click pastes on Linux.
