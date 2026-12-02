@@ -1929,6 +1929,7 @@ try {
   await page.keyboard.type('echo docked-$((3*3))\n')
   check(!!(await until(async () => ((await dockedRows.textContent()) ?? '').includes('docked-9'), 10000)), 'and its shell runs on')
 
+
   // Each tab's icon follows the title Claude Code sets; a turn that ends out of sight stands out.
   const shellTab = page.locator('.terminal-tab').last()
   const shellIcon = () => shellTab.locator('.term-status').getAttribute('class')
@@ -2058,6 +2059,26 @@ try {
   }
   const terminalOrder = () => page.locator('.terminal-tab .term-title').allTextContents()
   const terminalIds = () => page.evaluate(() => [...document.querySelectorAll('.xterm-host')].map(el => el.dataset.pty))
+  // The last tab dragged on past the strip's end (the pointer still in the bar, over +) stays drawn
+  // in it: a transform counts towards the strip's overflow, and it would widen the strip, which the
+  // drag's autoscroll then follows.
+  const strip = page.locator('.terminal-tab-scroll')
+  await strip.evaluate(el => (el.scrollLeft = el.scrollWidth))
+  const stripWidth = await strip.evaluate(el => el.scrollWidth)
+  const lastBox = await page.locator('.terminal-tab').last().boundingBox()
+  const stripBox = await strip.boundingBox()
+  const barBox = await page.locator('.terminal-tabs').boundingBox()
+  await page.mouse.move(lastBox.x + 12, lastBox.y + lastBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(Math.min(stripBox.x + stripBox.width + 40, barBox.x + barBox.width - 4), lastBox.y + lastBox.height / 2, { steps: 15 })
+  await sleep(300) // time for an autoscroll to follow a wider strip
+  const pastEnd = await strip.evaluate(el => ({
+    width: el.scrollWidth,
+    inside: [...el.querySelectorAll('.terminal-tab')].at(-1).getBoundingClientRect().right <= el.getBoundingClientRect().right + 0.5,
+  }))
+  check(pastEnd.width === stripWidth && pastEnd.inside, `a terminal tab dragged past the strip's end stays in it (${stripWidth} → ${pastEnd.width}, inside: ${pastEnd.inside})`)
+  await page.mouse.up()
+  await sleep(150)
   // Ten or so terminals overflow the strip: the first two, with the strip scrolled to its start.
   await page.locator('.terminal-tab-scroll').evaluate(el => (el.scrollLeft = 0))
   const terminalsBefore = await terminalOrder()

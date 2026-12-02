@@ -9,7 +9,7 @@ import {
 } from '@dnd-kit/core'
 import { arrayMove, horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import type { CSSProperties, ReactNode, RefObject } from 'react'
+import { useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
 // The tabs of a bar (the boards', the terminals'), reordered by dragging them sideways. The drag
 // starts only past a few pixels, so a click, a middle click and a right click stay what they were;
@@ -54,9 +54,23 @@ export function TabStrip({
  * drag. The listeners alone, not dnd-kit's attributes: the tab keeps its own role.
  */
 export function useTabDrag(id: string) {
-  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id })
+  const { setNodeRef, node, listeners, transform, transition, isDragging } = useSortable({ id })
+  // The dragged tab is drawn within its strip's content. A transform counts towards a scroll
+  // container's overflow: let it past the last tab and the strip grows a scrollbar, and the drag's
+  // autoscroll then scrolls it away from the other tabs. Measured in the first render of a drag,
+  // while the tab is still untransformed, in the strip's content coordinates, so a scroll during
+  // the drag doesn't move the bounds. Only the drawing is held: the drop still goes by the pointer.
+  const span = useRef<{ min: number; max: number } | null>(null)
+  if (!isDragging) span.current = null
+  else if (!span.current && node.current?.parentElement) {
+    const strip = node.current.parentElement
+    const tab = node.current.getBoundingClientRect()
+    const left = tab.left - strip.getBoundingClientRect().left - strip.clientLeft + strip.scrollLeft
+    span.current = { min: -left, max: strip.scrollWidth - left - tab.width }
+  }
+  const x = transform && span.current ? Math.min(Math.max(transform.x, span.current.min), span.current.max) : transform?.x
   const style: CSSProperties = {
-    transform: CSS.Translate.toString(transform && { ...transform, y: 0 }),
+    transform: CSS.Translate.toString(transform && { ...transform, x: x ?? 0, y: 0 }),
     transition,
     position: 'relative',
     zIndex: isDragging ? 2 : undefined,
