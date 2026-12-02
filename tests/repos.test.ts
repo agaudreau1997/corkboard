@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { repoMeta, repoName, sessionRepos } from '@shared/repos'
+import { repoMeta, repoName, rowName, sessionRepos } from '@shared/repos'
 import type { CodeRepo } from '@shared/types'
 import { BoardStore } from '../src/main/store'
 
@@ -32,6 +32,21 @@ describe('repoMeta', () => {
     expect(repoMeta([{ name: 'client', path: '../web' }])).toEqual({ codeRepo: '../web', repos: [{ name: 'client', path: '../web' }] })
     // A repo named and not placed yet is kept: another machine may have its path.
     expect(repoMeta([{ name: 'engine' }, { name: '', path: '' }])).toEqual({ codeRepo: undefined, repos: [{ name: 'engine' }] })
+  })
+
+  it("names a repo placed on this machine alone after its folder, so the main one isn't lost", () => {
+    // A board whose repo is set here only, and an engine added beside it with no name typed for the
+    // game: the game stays the main repo, named after its folder.
+    expect(
+      repoMeta([
+        { name: '', path: '', local: '/home/me/game' },
+        { name: 'engine', path: '', local: '/home/me/godot' },
+      ]),
+    ).toEqual({ codeRepo: undefined, repos: [{ name: 'game' }, { name: 'engine' }] })
+    expect(rowName({ name: '', path: '', local: 'C:\\code\\game\\' })).toBe('game')
+    expect(rowName({ name: '', path: '../web', local: '/home/me/site' })).toBe('web')
+    // One repo with only this machine's path stays out of board.json, as before there were several.
+    expect(repoMeta([{ name: '', path: '', local: '/home/me/game' }])).toEqual({ codeRepo: undefined, repos: undefined })
   })
 
   it('names a repo after its folder', () => {
@@ -112,6 +127,24 @@ describe('the store', () => {
     store.setLocalRepos({}, '/project/code')
     expect(store.board(game).repos?.map(r => r.path)).toEqual(['/project/code', path.join(code, 'godot')])
     expect(store.board(game).codeRepoFrom).toBe('project')
+  })
+
+  it('keeps a main repo set on this machine only as the main one once another is added', async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const game = await store.createBoard('', 'Game', 'G')
+    // What the settings save: board.json from repoMeta, this machine's paths beside it.
+    const rows = [
+      { name: '', path: '', local: path.join(code, 'game') },
+      { name: 'engine', path: '', local: path.join(code, 'godot') },
+    ]
+    await store.updateMeta(game, repoMeta(rows))
+    store.setLocalRepos({ [game]: path.join(code, 'game'), [`${game}#engine`]: path.join(code, 'godot') })
+    expect(store.board(game).repos).toMatchObject([
+      { name: 'game', path: path.join(code, 'game'), local: true },
+      { name: 'engine', path: path.join(code, 'godot'), local: true },
+    ])
+    expect(store.board(game).codeRepo).toBe(path.join(code, 'game'))
   })
 
   it('a board naming one repo has it as its only one, named after its folder', async () => {

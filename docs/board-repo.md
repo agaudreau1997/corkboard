@@ -74,7 +74,7 @@ A board's cards may span several code repos: a game and the fork of the engine i
 ]
 ```
 
-`path` is found as `codeRepo` is (below), and `codeRepo` repeats the main one's, so an older build still finds it. Child boards inherit the whole list; a board that names its own (`repos` or `codeRepo`) replaces it. A card's `repos:` names those its work touches, all of them when it names none. Board settings write both: *Add a code repo* under *Code repo* gives each repo a name, what it is, its shared path and its path on this machine, and *Make main* picks the one sessions start in. A board left with one repo, named after its folder and with nothing said about it, goes back to a plain `codeRepo`.
+`path` is found as `codeRepo` is (below), and `codeRepo` repeats the main one's, so an older build still finds it. An older build changing the shared path in its board settings changes `codeRepo` alone, and this one reads `repos` first: set the main repo's `path` to match. A repo with no name typed is named after its folder, the shared one's or, failing that, this machine's. Child boards inherit the whole list; a board that names its own (`repos` or `codeRepo`) replaces it. A card's `repos:` names those its work touches, all of them when it names none. Board settings write both: *Add a code repo* under *Code repo* gives each repo a name, what it is, its shared path and its path on this machine, and *Make main* picks the one sessions start in. A board left with one repo, named after its folder and with nothing said about it, goes back to a plain `codeRepo`.
 
 ## Per-machine code repo
 

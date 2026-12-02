@@ -25,19 +25,32 @@ export function repoDefs(meta: Pick<BoardMeta, 'repos'>): RepoDef[] | undefined 
   return defs.length ? defs : undefined
 }
 
+/** A repo as the board settings edit it: board.json's fields, and this machine's path for it. */
+export type RepoRow = RepoDef & { local?: string }
+
+/**
+ * The name a settings row goes by: the one typed, else the last part of its shared path, else of
+ * this machine's. A row placed on this machine alone still needs one when there are several, or
+ * board.json would name only the others and one of them would become the main repo.
+ */
+export function rowName(row: RepoRow): string {
+  const placed = row.path?.trim() || row.local?.trim()
+  return row.name.trim() || (placed ? repoName(placed) : '')
+}
+
 /**
  * The board.json keys for the repos a board's settings hold, main first: one repo with nothing
- * but a path is the plain `codeRepo` older builds know; more, or one with a name or a word on what
- * it is, are `repos`, with `codeRepo` the main one's path beside them.
+ * but a path is the plain `codeRepo` older builds know (or nothing at all, when its only path is
+ * this machine's); more, or one with a name or a word on what it is, are `repos`, with `codeRepo`
+ * the main one's path beside them.
  */
-export function repoMeta(defs: RepoDef[]): Pick<BoardMeta, 'codeRepo' | 'repos'> {
-  const clean = defs
-    .map(d => ({ name: d.name.trim(), path: d.path?.trim() || undefined, about: d.about?.trim() || undefined }))
-    .filter(d => d.name || d.path)
-    .map(d => ({ ...d, name: d.name || (d.path ? repoName(d.path) : '') }))
+export function repoMeta(rows: RepoRow[]): Pick<BoardMeta, 'codeRepo' | 'repos'> {
+  const clean = rows
+    .map(d => ({ typed: d.name.trim(), name: rowName(d), path: d.path?.trim() || undefined, about: d.about?.trim() || undefined }))
+    .filter(d => d.name)
   if (!clean.length) return { codeRepo: undefined, repos: undefined }
   const [main] = clean
-  if (clean.length === 1 && !main.about && main.path && main.name === repoName(main.path)) {
+  if (clean.length === 1 && !main.about && (main.path ? main.name === repoName(main.path) : !main.typed)) {
     return { codeRepo: main.path, repos: undefined }
   }
   const repos = clean.map(d => {

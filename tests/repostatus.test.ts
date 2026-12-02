@@ -55,7 +55,9 @@ describe('push and pull', () => {
     run(path.join(dir, 'code'), 'remote', 'add', 'origin', path.join(dir, 'remote.git'))
   })
 
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  // A watch stopped mid-read can leave a `git status` running in the folder for a moment, and
+  // Windows refuses to remove a folder a process still has open (EPERM): try again until it ends.
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
   it('a missing folder or one that is not a repo has no status', async () => {
     expect(await repoStatus(path.join(dir, 'nowhere'))).toBeNull()

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { savedLists } from '@shared/boardmeta'
 import { freezeListColors } from '@shared/cardfile'
 import { freeBoardKey } from '@shared/project'
-import { localRepoKey, repoDefs, repoMeta, repoName } from '@shared/repos'
+import { localRepoKey, repoDefs, repoMeta, repoName, rowName } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
 import type { BoardMeta, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
 import { actions, api, findNode, flatten, oneTabPerProject, projectIdOf, useStore } from '../state'
@@ -248,7 +248,7 @@ function RepoFields({
                 <span>Name</span>
                 <input
                   value={row.name}
-                  placeholder={row.path ? repoName(row.path) : i === 0 ? 'game' : 'engine'}
+                  placeholder={rowName({ ...row, name: '' }) || (i === 0 ? 'game' : 'engine')}
                   onChange={e => set(i, { name: e.target.value })}
                 />
               </label>
@@ -389,7 +389,7 @@ function Settings({ path }: { path: string }) {
       // of a repo removed or renamed go.
       const local: Record<string, string> = {}
       repoRows.forEach((row, i) => {
-        const name = row.name.trim() || (row.path.trim() ? repoName(row.path.trim()) : '')
+        const name = rowName(row)
         if (row.local.trim() && (name || i === 0)) local[localRepoKey(path, name, i === 0)] = row.local.trim()
       })
       const saved = Object.entries(savedLocal ?? {}).filter(([k]) => k === path || k.startsWith(`${path}#`))
