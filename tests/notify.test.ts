@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { TerminalEvent } from '../src/shared/types'
-import { desktopNotice, notify, notifyArgs, notifyLaunch } from '../src/main/notify'
+import { desktopNotice, heardEvent, notify, notifyArgs, notifyLaunch } from '../src/main/notify'
 
 const WINDOWS = process.platform === 'win32'
 const terminal = { id: 'tab-1', title: 'CORK-35 Add notifications', cwd: '/work/corkboard', cardIds: ['CORK-35', 'CORK-36'], kind: 'local' as const }
@@ -46,12 +46,35 @@ describe('desktopNotice', () => {
     })
   })
 
+  it('asks for one when a turn died on an error, and for a permission ask', () => {
+    expect(desktopNotice({ event: 'error', previous: 'working', terminal })?.title).toBe('Claude stopped on an error')
+    expect(desktopNotice({ event: 'permission', previous: 'working', terminal })?.title).toBe('Claude asks for a permission')
+  })
+
   it('stays quiet for every other change', () => {
     expect(desktopNotice({ event: 'waiting', previous: 'shell', terminal })).toBeNull()
     expect(desktopNotice({ event: 'working', previous: 'waiting', terminal })).toBeNull()
     expect(desktopNotice({ event: 'shell', previous: 'waiting', terminal })).toBeNull()
     expect(desktopNotice({ event: 'exit', previous: 'working', terminal, exitCode: 1 })).toBeNull()
     expect(desktopNotice({ event: 'test', previous: 'shell', terminal })).toBeNull()
+  })
+})
+
+describe('heardEvent', () => {
+  it('passes every event on when permission asks were chosen', () => {
+    const ask: TerminalEvent = { event: 'permission', previous: 'working', terminal }
+    expect(heardEvent(ask, true)).toBe(ask)
+    const after: TerminalEvent = { event: 'working', previous: 'permission', terminal }
+    expect(heardEvent(after, true)).toBe(after)
+  })
+
+  it('otherwise hears a turn as if it worked through the ask', () => {
+    expect(heardEvent({ event: 'permission', previous: 'working', terminal }, false)).toBeNull()
+    expect(heardEvent({ event: 'working', previous: 'permission', terminal }, false)).toBeNull()
+    expect(heardEvent({ event: 'waiting', previous: 'permission', terminal }, false)).toEqual({ event: 'waiting', previous: 'working', terminal })
+    expect(heardEvent({ event: 'exit', previous: 'permission', terminal, exitCode: 0 }, false)?.previous).toBe('working')
+    const plain: TerminalEvent = { event: 'waiting', previous: 'working', terminal }
+    expect(heardEvent(plain, false)).toBe(plain)
   })
 })
 

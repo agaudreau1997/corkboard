@@ -2,7 +2,7 @@
 // with it, and the pure half of the mod itself (the environment it reads back).
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -10,10 +10,20 @@ import { modDir } from '../src/main/mod'
 import { localCommand, resumeCommand, sessionEnv } from '../src/main/tackle'
 import { newCard, serializeCard } from '@shared/cardfile'
 import type { Card } from '@shared/types'
-import { cardFile, cardFromFile, cardFromTool, fileCommands, type PaneCard, toolJson } from '../mod/src/card'
+import {
+  boardCommands,
+  cardFile,
+  cardFromFile,
+  cardFromTool,
+  fileCommands,
+  type PaneCard,
+  parseBoardCards,
+  toolJson,
+} from '../mod/src/card'
 import { CARD_USAGE, NO_APP, parseCardCommand, showCards } from '../mod/src/command'
 import { commitArgv, commitsNaming, namesNeedle, parseCommits } from '../mod/src/commits'
 import {
+  type BoardCards,
   boardIds,
   guard,
   guardFiles,
@@ -24,6 +34,8 @@ import {
   segments,
 } from '../mod/src/guard'
 import { bodyLines, paneRows } from '../mod/src/pane'
+import { asksPerson, REPORTED as MOD_REPORTED, reportArgs, turnStatus } from '../mod/src/status'
+import { REPORTED } from '../src/main/termstatus'
 import {
   CARDS_VAR,
   describeSession,
@@ -31,6 +43,7 @@ import {
   parseEnv,
   SESSION_VARS,
   sessionFromEnv,
+  withCards,
 } from '../mod/src/session'
 
 const scratch: string[] = []
@@ -162,12 +175,17 @@ describe('the environment a session gets', () => {
     expect(sessionEnv({ ...personal, work: true }).CORKBOARD_WORK).toBe('1')
   })
 
+  it('names the session id its tab knows it by, when it has one', () => {
+    expect(sessionEnv({ ...personal, sessionId: 'abc-123' }).CORKBOARD_SESSION).toBe('abc-123')
+    expect(sessionEnv(personal)).not.toHaveProperty('CORKBOARD_SESSION')
+  })
+
   it('turns the plugin API on only for a session that gets the mod', () => {
     expect(sessionEnv({ ...personal, mod: false })).not.toHaveProperty('CLAUDE_CODE_ENABLE_FUNCTION_HOOKS')
   })
 
   it('round-trips through what the mod reads back', () => {
-    const env = sessionEnv({ ...personal, work: true, repos: ['/c/godot', 'C:\\code\\web'] })
+    const env = sessionEnv({ ...personal, work: true, sessionId: 'abc-123', repos: ['/c/godot', 'C:\\code\\web'] })
     const printed = SESSION_VARS.map(name => env[name]).join('\n')
     const session = sessionFromEnv(parseEnv(printed))
     expect(session).toEqual({
@@ -176,6 +194,7 @@ describe('the environment a session gets', () => {
       boardDir: '/boards/cork',
       prefix: 'CORK',
       work: true,
+      session: 'abc-123',
       repos: ['/c/godot', 'C:\\code\\web'],
     })
     expect(describeSession(session)).toBe('CORK-142, CORK-101 on cork-board:cork (work mode)')
@@ -203,6 +222,63 @@ describe('the environment the mod reads', () => {
     const printed = SESSION_VARS.map(name => `%${name}%`).join('\r\n')
     expect(sessionFromEnv(parseEnv(printed)).cards).toEqual([])
     expect(sessionFromEnv(parseEnv(printed)).board).toBe('')
+  })
+})
+
+describe('the cards a session holds, read again from the app', () => {
+  const started = { cards: ['CORK-104', 'CORK-155'], board: 'cork-board:cork', boardDir: '/boards/cork', prefix: 'CORK', work: false, session: 'abc', repos: ['/engine'] }
+  // What session_cards answers, as toolJson reads it.
+  const answer = (cards: unknown) => toolJson({ content: [{ type: 'text', text: JSON.stringify({ session: 'abc', board: 'cork-board:cork', cards }) }] })
+
+  it('takes the cards the app names now: one adopted, one let go of', () => {
+    expect(withCards(started, answer(['CORK-104', 'CORK-155', 'CORK-160'])).cards).toEqual(['CORK-104', 'CORK-155', 'CORK-160'])
+    expect(withCards(started, answer(['CORK-155']))).toEqual({ ...started, cards: ['CORK-155'] })
+    expect(withCards(started, answer([])).cards).toEqual([])
+  })
+
+  it('keeps the session as it is for the same cards, a refusal, or the app closed', () => {
+    expect(withCards(started, answer(['CORK-104', 'CORK-155']))).toBe(started)
+    expect(withCards(started, toolJson({ isError: true, content: [{ type: 'text', text: 'Corkboard knows no session abc' }] }))).toBe(started)
+    expect(withCards(started, toolJson(undefined))).toBe(started)
+    expect(withCards(started, answer([1, 2]))).toBe(started)
+  })
+})
+
+describe("the session's status, told to the app", () => {
+  it('says working at the start of a main-loop turn, and what its end leaves', () => {
+    expect(turnStatus('start', {})).toBe('working')
+    expect(turnStatus('complete', { reason: 'answer' })).toBe('waiting')
+    expect(turnStatus('complete', { reason: 'aborted' })).toBe('waiting')
+    expect(turnStatus('complete', { reason: 'refusal' })).toBe('waiting')
+    expect(turnStatus('complete', { reason: 'error' })).toBe('error')
+  })
+
+  it("leaves a subagent's turns out: they run inside the main loop's", () => {
+    expect(turnStatus('start', { agentId: 'a1' })).toBeUndefined()
+    expect(turnStatus('complete', { reason: 'error', agentId: 'a1' })).toBeUndefined()
+  })
+
+  it('takes an ask put to the person, on a real call, for a permission dialog', () => {
+    const call = { tool_use_id: 'tu_1', approver: 'person' }
+    expect(asksPerson(call, { decision: 'ask' })).toBe(true)
+    expect(asksPerson(call, { decision: 'allow' })).toBe(false)
+    expect(asksPerson(call, { decision: 'deny' })).toBe(false)
+    expect(asksPerson({ approver: 'person' }, { decision: 'ask' })).toBe(false)
+    expect(asksPerson({ tool_use_id: 'tu_1', approver: 'host' }, { decision: 'ask' })).toBe(false)
+    expect(asksPerson({ tool_use_id: 'tu_1' }, { decision: 'ask' })).toBe(false)
+    expect(asksPerson(call, undefined)).toBe(false)
+  })
+
+  it('reports a change only, and only for a session with an id', () => {
+    expect(reportArgs('abc', 'working')).toEqual({ session: 'abc', status: 'working' })
+    expect(reportArgs('abc', 'permission', 'working')).toEqual({ session: 'abc', status: 'permission' })
+    expect(reportArgs('abc', 'working', 'working')).toBeUndefined()
+    expect(reportArgs('abc', undefined)).toBeUndefined()
+    expect(reportArgs('', 'working')).toBeUndefined()
+  })
+
+  it("says the statuses the app's tool takes", () => {
+    expect([...MOD_REPORTED]).toEqual([...REPORTED])
   })
 })
 
@@ -610,6 +686,90 @@ describe('the card-id rule on a session\'s commands', () => {
 
     it('names the rule when it knows no Jira key yet', () => {
       expect(denied(guard('git commit -m "SPDI-7 fix"', { ...work, keys: [] }))).toContain('Jira key')
+    })
+  })
+
+  // A board named after the client takes the Jira project's prefix, so its cards' Jira keys look
+  // like card ids. The board's card files decide which is which.
+  describe('a work board whose prefix is the Jira project\'s', () => {
+    const board: BoardCards = { ids: ['OGC-1', 'OGC-39', 'OGC-620'], jira: ['OGC-620', 'OGC-548'] }
+    const ogc = { cards: ['OGC-1'], prefix: 'OGC', work: true, keys: [], repo: '/code', board }
+
+    it('lets a card\'s Jira key through in a commit, a branch name and a pull request', () => {
+      for (const command of [
+        'git commit -m "OGC-548 Fix the cart drawer"',
+        'git checkout -b feature/OGC-548-cart-drawer',
+        'git switch -c OGC-548',
+        'gh pr create --title "OGC-548 Fix the cart drawer" --body "Closes OGC-548"',
+      ]) {
+        expect({ command, verdict: guard(command, ogc) }).toEqual({ command, verdict: undefined })
+      }
+    })
+
+    it('still refuses a card id that is no card\'s Jira key', () => {
+      const verdict = denied(guard('git commit -m "OGC-548 and OGC-39"', ogc))
+      expect(verdict).toContain('OGC-39 is a card id')
+      expect(denied(guard('git checkout -b OGC-39-fix', ogc))).toContain('OGC-39 is a card id')
+    })
+
+    it('refuses a key no card has yet, asking for it to be set on the card first', () => {
+      const verdict = denied(guard('git commit -m "OGC-700 Fix the header"', ogc))
+      expect(verdict).toContain('OGC-700')
+      expect(verdict).toContain('update_card')
+      expect(verdict).toContain('jira: OGC-700')
+      expect(verdict).not.toContain('is a card id')
+    })
+
+    it('lets a string that is both a card id and a Jira key through, as the Jira key', () => {
+      expect(guard('git commit -m "OGC-620 Fix the footer"', ogc)).toBeUndefined()
+    })
+
+    it('takes the session\'s own keys as Jira keys before the board is read', () => {
+      expect(guard('git commit -m "OGC-548 Fix it"', { ...ogc, board: undefined, keys: ['OGC-548'] })).toBeUndefined()
+      expect(denied(guard('git commit -m "OGC-700 Fix it"', { ...ogc, board: undefined }))).toContain('is a card id')
+    })
+
+    it('behaves as before on a board whose prefix differs', () => {
+      const spdi = { ...work, board: { ids: ['SPDI-1', 'SPDI-7'], jira: ['SPDI-42'] } }
+      expect(denied(guard('git commit -m "SPDI-7 fix"', spdi))).toContain('SPDI-7 is a card id')
+      expect(guard('git commit -m "SPDI-42 fix"', spdi)).toBeUndefined()
+      expect(guard('git commit -m "ABCD-7 fix"', spdi)).toBeUndefined()
+    })
+
+    it('reads the board\'s ids and keys out of what the host commands print', () => {
+      const unix = 'cards/OGC-1.md:id: OGC-1\ncards/OGC-1.md:jira: ogc-548\ncards/OGC-2.md:id: "OGC-2"\n'
+      expect(parseBoardCards(unix)).toEqual({ ids: ['OGC-1', 'OGC-2'], jira: ['OGC-548'] })
+      const windows = 'D:\\boards\\my cork\\cards\\OGC-1.md:id: OGC-1\r\nD:\\boards\\my cork\\cards\\OGC-1.md:jira: OGC-548\r\n'
+      expect(parseBoardCards(windows)).toEqual({ ids: ['OGC-1'], jira: ['OGC-548'] })
+      const [sh, cmd] = boardCommands('D:\\boards\\my cork')
+      expect(sh.at(-1)).toBe('D:\\boards\\my cork\\cards')
+      expect(cmd.at(-1)).toBe('D:\\boards\\my cork\\cards\\*.md')
+    })
+
+    it('allows a key set on the card after the session started, on the next command', () => {
+      const dir = temp()
+      mkdirSync(path.join(dir, 'cards'))
+      const write = (id: string, jira?: string) => {
+        const card = newCard([], { id, uid: id, created: '2026-11-01T00:00:00.000Z', title: 'A card', list: 'todo' })
+        writeFileSync(path.join(dir, 'cards', `${id}.md`), serializeCard({ ...card, jira }))
+      }
+      write('OGC-1')
+      write('OGC-39', 'OGC-548')
+      const read = (): BoardCards | undefined => {
+        for (const [program, ...args] of boardCommands(dir)) {
+          try {
+            return parseBoardCards(execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
+          } catch {
+            // That shell is not on this machine; the next one is tried, as the hook does.
+          }
+        }
+        return undefined
+      }
+      const command = 'git commit -m "OGC-700 Fix the header"'
+      expect(read()?.ids.sort()).toEqual(['OGC-1', 'OGC-39'])
+      expect(denied(guard(command, { ...ogc, board: read() }))).toContain('update_card')
+      write('OGC-1', 'OGC-700')
+      expect(guard(command, { ...ogc, board: read() })).toBeUndefined()
     })
   })
 

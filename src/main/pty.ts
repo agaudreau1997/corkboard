@@ -8,26 +8,37 @@ import { readFileSync } from 'node:fs'
 import * as pty from 'node-pty'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { shellLaunch } from './shell'
-import { foregroundGroup, scanTitles, statusFromTitle } from './termstatus'
+import { afterReport, afterTitle, foregroundGroup, type ReportedStatus, scanTitles, type TabStatus } from './termstatus'
 
 type Entry = {
   proc: pty.IPty
   info: PtyInfo
   listeners: ((data: string) => void)[]
   status: TerminalStatus
+  /** The session reports its status (the companion mod): its titles no longer decide it. */
+  reported: boolean
   /** The end of the last chunk when it cut a title sequence in two. */
   titleCarry: string
+  /** What it printed lately, for a window that starts drawing it part-way (a tab popped out). */
+  scrollback: string[]
+  scrollbackSize: number
 }
+
+// About what the panel's 10,000 lines hold. Cut by whole chunks, so the replay may start mid-line.
+const SCROLLBACK_MAX = 2_000_000
 
 export type PtyEvents = {
   created: (info: PtyInfo) => void
   data: (id: string, data: string) => void
   exit: (id: string, code: number, info: PtyInfo, status: TerminalStatus) => void
   status: (id: string, status: TerminalStatus, previous: TerminalStatus, info: PtyInfo) => void
+  updated: (info: PtyInfo) => void
 }
 
 export class PtyManager {
   private ptys = new Map<string, Entry>()
+  /** The output of terminals that ended, kept until their tab closes (`kill`), to dock them back. */
+  private ended = new Map<string, string[]>()
 
   constructor(private events: PtyEvents) {}
 
@@ -41,16 +52,19 @@ export class PtyManager {
     const { file, args, env } = shellLaunch(command, extra)
     const proc = pty.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 30, cwd: opts.cwd, env })
     const info: PtyInfo = { id: randomUUID(), ...rest }
-    const entry: Entry = { proc, info, listeners: [], status: 'shell', titleCarry: '' }
+    const entry: Entry = { proc, info, listeners: [], status: 'shell', reported: false, titleCarry: '', scrollback: [], scrollbackSize: 0 }
     this.ptys.set(info.id, entry)
     proc.onData(data => {
+      keep(entry, data)
       this.events.data(info.id, data)
       for (const listener of entry.listeners) listener(data)
       this.readStatus(entry, data)
     })
     proc.onExit(({ exitCode }) => {
+      // A kill took it out already: its tab is closed, and nothing will ask for its output.
+      if (this.ptys.get(info.id) === entry) this.ended.set(info.id, entry.scrollback)
       this.ptys.delete(info.id)
-      this.events.exit(info.id, exitCode, info, entry.status)
+      this.events.exit(info.id, exitCode, entry.info, entry.status)
     })
     this.events.created(info)
     return info
@@ -61,11 +75,39 @@ export class PtyManager {
     const { titles, carry } = scanTitles(entry.titleCarry, data)
     entry.titleCarry = carry
     if (!titles.length) return
-    const status = statusFromTitle(titles[titles.length - 1])
-    if (status === entry.status) return
+    this.setStatus(entry, afterTitle(entry, titles[titles.length - 1]))
+  }
+
+  /**
+   * A status the companion mod reported for its session, put on the tab that runs it. False when
+   * no tab here does (a session of another machine's, or one whose tab was closed).
+   */
+  report(sessionId: string, report: ReportedStatus): boolean {
+    const entry = [...this.ptys.values()].find(e => e.info.sessionId === sessionId)
+    if (!entry) return false
+    this.setStatus(entry, afterReport(report))
+    return true
+  }
+
+  /** The tab that runs a session, by the id it was started or resumed with. */
+  tab(sessionId: string): PtyInfo | undefined {
+    return [...this.ptys.values()].find(e => e.info.sessionId === sessionId)?.info
+  }
+
+  /** A session took or let go of a card: its tab names the cards it holds now. */
+  retitle(sessionId: string, cardIds: string[], title: string): void {
+    const entry = [...this.ptys.values()].find(e => e.info.sessionId === sessionId)
+    if (!entry) return
+    entry.info = { ...entry.info, cardIds, title }
+    this.events.updated(entry.info)
+  }
+
+  private setStatus(entry: Entry, next: TabStatus): void {
+    entry.reported = next.reported
+    if (next.status === entry.status) return
     const previous = entry.status
-    entry.status = status
-    this.events.status(entry.info.id, status, previous, entry.info)
+    entry.status = next.status
+    this.events.status(entry.info.id, next.status, previous, entry.info)
   }
 
   /** Extra reader of a terminal's output (a cloud tackle watching for its session URL). */
@@ -76,6 +118,17 @@ export class PtyManager {
     return () => {
       entry.listeners = entry.listeners.filter(l => l !== listener)
     }
+  }
+
+  /** Everything kept of a terminal's output, oldest first, its program running or ended. */
+  scrollback(id: string): string {
+    return (this.ptys.get(id)?.scrollback ?? this.ended.get(id) ?? []).join('')
+  }
+
+  /** A running terminal's tab, and its status. */
+  info(id: string): { info: PtyInfo; status: TerminalStatus } | undefined {
+    const entry = this.ptys.get(id)
+    return entry && { info: entry.info, status: entry.status }
   }
 
   write(id: string, data: string): void {
@@ -110,6 +163,7 @@ export class PtyManager {
   }
 
   kill(id: string): void {
+    this.ended.delete(id)
     const entry = this.ptys.get(id)
     if (!entry) return
     this.ptys.delete(id)
@@ -122,5 +176,13 @@ export class PtyManager {
 
   killAll(): void {
     for (const id of [...this.ptys.keys()]) this.kill(id)
+  }
+}
+
+function keep(entry: Entry, data: string): void {
+  entry.scrollback.push(data)
+  entry.scrollbackSize += data.length
+  while (entry.scrollbackSize > SCROLLBACK_MAX && entry.scrollback.length > 1) {
+    entry.scrollbackSize -= entry.scrollback.shift()!.length
   }
 }

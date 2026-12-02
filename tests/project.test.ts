@@ -3,13 +3,16 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  freeBoardKey,
   isIcon,
+  jiraPrefixes,
   mainBoardOf,
   sideBoards,
   mergeProjectSettings,
   namesKey,
   normalizeKey,
   parseProjectSettings,
+  sharedPrefixKeys,
   patchSettings,
   projectSettingsText,
 } from '@shared/project'
@@ -108,6 +111,20 @@ describe('Jira keys', () => {
     expect(normalizeKey('')).toBeUndefined()
     expect(normalizeKey('   ')).toBeUndefined()
     expect(normalizeKey(undefined)).toBeUndefined()
+  })
+
+  it('name their Jira project, and tell when it is the board\'s card prefix', () => {
+    expect(jiraPrefixes(['OGC-620', 'ogc-548', undefined, 'BATO-1025', 'not a key', 'MY_PROJ-3'])).toEqual(['OGC', 'BATO', 'MY_PROJ'])
+    expect(sharedPrefixKeys('OGC', ['OGC-620', 'OGCB-4', 'SPDI-1', 'ogc-548'])).toEqual(['OGC-620', 'OGC-548'])
+    expect(sharedPrefixKeys('RS', ['RSX-1'])).toEqual([])
+    expect(sharedPrefixKeys('', ['OGC-620'])).toEqual([])
+  })
+
+  it('leave a work board a card prefix of its own', () => {
+    expect(freeBoardKey('OGC', ['OGC', 'BATO'])).toBe('OGCB')
+    expect(freeBoardKey('SPDI', ['OGC'])).toBe('SPDI')
+    expect(freeBoardKey('OGC', ['OGC', 'OGCB'])).toBe('OGCB2')
+    expect(freeBoardKey('ABCDEFGH', ['ABCDEFGH'])).toBe('ABCDEFGB')
   })
 })
 

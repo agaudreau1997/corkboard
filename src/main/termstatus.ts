@@ -3,6 +3,11 @@
 // the two, and "✳ <topic>" when it stops: at its prompt, or asking something. On exit it clears
 // the title (`ESC ] 0 ; BEL`), and a shell prompt may set its own. Being in-band, this works for
 // a `claude` typed by hand in a shell tab too, and on every platform.
+//
+// A session that has the companion mod reports its status itself (`report_status`, on the app's
+// MCP server), finer than a title can say: waiting for a permission and stopped on an error apart
+// from waiting for you. From its first report on, the tab follows the reports and not the titles,
+// all but the one that says Claude left: a session that crashes never reports its end.
 
 import type { TerminalStatus } from '@shared/types'
 
@@ -20,6 +25,25 @@ export function scanTitles(carry: string, chunk: string): { titles: string[]; ca
   const titles = [...text.matchAll(TITLE)].map(m => m[1])
   const tail = OPEN_TAIL.exec(text)?.[0] ?? ''
   return { titles, carry: tail.length <= MAX_CARRY ? tail : '' }
+}
+
+/** What the companion mod reports of its session: a status, or that the session is ending. */
+export const REPORTED = ['working', 'waiting', 'permission', 'error', 'ended'] as const
+export type ReportedStatus = (typeof REPORTED)[number]
+
+/** A tab's status, and whether its session reports it (then the titles no longer decide it). */
+export type TabStatus = { status: TerminalStatus; reported: boolean }
+
+/** The tab's status once its output set `title`. */
+export function afterTitle(tab: TabStatus, title: string): TabStatus {
+  const status = statusFromTitle(title)
+  if (tab.reported && status !== 'shell') return tab
+  return { status, reported: false }
+}
+
+/** The tab's status once its session reported `report`. */
+export function afterReport(report: ReportedStatus): TabStatus {
+  return report === 'ended' ? { status: 'shell', reported: false } : { status: report, reported: true }
 }
 
 export function statusFromTitle(title: string): TerminalStatus {

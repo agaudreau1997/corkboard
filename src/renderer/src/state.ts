@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { listColorAt, sortCards } from '@shared/cardfile'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
-import { pruneSelection, selectRange as withRange } from '@shared/selection'
-import { reordered } from '@shared/sideorder'
+import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelection } from '@shared/selection'
+import { inOrder, reordered } from '@shared/sideorder'
 import { foldTabs, hasPlace, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
 import type {
@@ -107,6 +107,8 @@ type State = UiPrefs & {
   attention: string[]
   activeTerminal: string | null
   terminalOpen: boolean
+  /** Terminals in windows of their own: still the panel's for their status, out of its tab strip. */
+  poppedOut: string[]
   modal: Modal | null
   toast: { text: string; tone: 'info' | 'error' } | null
   lastCommit: { projectId: string; summary: string; at: number } | null
@@ -143,6 +145,7 @@ export const useStore = create<State>(() => ({
   attention: [],
   activeTerminal: null,
   terminalOpen: false,
+  poppedOut: [],
   modal: null,
   toast: null,
   lastCommit: null,
@@ -158,7 +161,12 @@ export const useStore = create<State>(() => ({
 const set = useStore.setState
 const get = useStore.getState
 
+/** The terminal this window shows alone, when it is a tab's pop-out rather than the main window. */
+export const POPOUT = new URLSearchParams(location.search).get('popout')
+
 useStore.subscribe(state => {
+  // A pop-out shares the main window's storage, and has none of its layout to keep.
+  if (POPOUT) return
   const prefs: UiPrefs = {
     tabs: state.tabs,
     activeTab: state.activeTab,
@@ -203,6 +211,11 @@ useStore.subscribe(state => {
 export const oneTabPerProject = (state: Pick<State, 'config'>) => state.config?.oneTabPerProject !== false
 
 /** The tabs and the tab in front once `path` is shown (`showBoard`), in `view` when given. */
+/** Claude is in the middle of a turn: working, or holding a tool call for a permission. */
+function midTurn(status: TerminalStatus | undefined): boolean {
+  return status === 'working' || status === 'permission'
+}
+
 function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab'> {
   const tabs = showBoard(s.tabs, path, { view, views: s.views, perProject: oneTabPerProject(s), fallback: 'board' })
   return { tabs, activeTab: path }
@@ -238,13 +251,45 @@ function navButtons(e: MouseEvent) {
 const ptyBuffers = new Map<string, string[]>()
 const ptySinks = new Map<string, (data: string) => void>()
 
+/**
+ * Terminals this window takes over part-way (a pop-out's, or one docked back in the panel): their
+ * xterm starts from what main kept of the output, and main sends the rest once it has asked.
+ */
+const reattach = new Set<string>()
+
 export function attachTerminalSink(id: string, sink: (data: string) => void): () => void {
-  for (const chunk of ptyBuffers.get(id) ?? []) sink(chunk)
-  ptyBuffers.delete(id)
-  ptySinks.set(id, sink)
+  let attached = true
+  const start = () => {
+    for (const chunk of ptyBuffers.get(id) ?? []) sink(chunk)
+    ptyBuffers.delete(id)
+    ptySinks.set(id, sink)
+  }
+  if (reattach.delete(id)) {
+    void api.pty.attach(id).then(({ scrollback }) => {
+      if (!attached) return
+      // What came in before the answer is in the scrollback; what comes after, it was sent first.
+      ptyBuffers.delete(id)
+      sink(scrollback)
+      start()
+    })
+  } else start()
   return () => {
+    attached = false
     if (ptySinks.get(id) === sink) ptySinks.delete(id)
   }
+}
+
+/** Every terminal's output, to its xterm, or held until that mounts. */
+function followTerminalOutput() {
+  api.on.ptyData((id, data) => {
+    const sink = ptySinks.get(id)
+    if (sink) sink(data)
+    else {
+      const buffer = ptyBuffers.get(id) ?? []
+      buffer.push(data)
+      ptyBuffers.set(id, buffer)
+    }
+  })
 }
 
 /** A main process error as it reads on screen: Electron prefixes it with where it came from. */
@@ -266,18 +311,13 @@ export const actions = {
         terminalOpen: true,
       }))
     })
-    api.on.ptyData((id, data) => {
-      const sink = ptySinks.get(id)
-      if (sink) sink(data)
-      else {
-        const buffer = ptyBuffers.get(id) ?? []
-        buffer.push(data)
-        ptyBuffers.set(id, buffer)
-      }
+    api.on.ptyUpdated(info => {
+      set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) }))
     })
+    followTerminalOutput()
     api.on.ptyStatus((id, status) => {
       set(s => {
-        const finished = s.terminalStatus[id] === 'working' && status === 'waiting'
+        const finished = s.terminalStatus[id] === 'working' && (status === 'waiting' || status === 'error')
         const unseen = !(s.terminalOpen && s.activeTerminal === id)
         const attention = s.attention.filter(t => t !== id)
         if (finished && unseen) attention.push(id)
@@ -286,6 +326,22 @@ export const actions = {
     })
     api.on.ptyShow(id => {
       if (get().terminals.some(t => t.id === id)) set({ activeTerminal: id, terminalOpen: true })
+    })
+    api.on.ptySeen(id => set(s => ({ attention: s.attention.filter(t => t !== id) })))
+    api.on.ptyDocked(id => {
+      // Output that was on its way before it left is in main's scrollback, which the xterm starts from.
+      ptyBuffers.delete(id)
+      reattach.add(id)
+      set(s => {
+        const info = s.terminals.find(t => t.id === id)
+        if (!info) return s
+        return {
+          terminals: [...s.terminals.filter(t => t.id !== id), info],
+          poppedOut: s.poppedOut.filter(t => t !== id),
+          activeTerminal: id,
+          terminalOpen: true,
+        }
+      })
     })
     api.on.showCard(async (boardPath, id) => {
       await actions.openBoard(boardPath)
@@ -344,8 +400,8 @@ export const actions = {
   },
 
   /** Desktop notifications, and the program run when a terminal tab changes state (app settings). */
-  async setNotify(notify: { desktop: boolean; command: string }) {
-    await api.config.setNotify({ desktop: notify.desktop, command: notify.command.trim() || undefined })
+  async setNotify(notify: { desktop: boolean; command: string; permission: boolean }) {
+    await api.config.setNotify({ desktop: notify.desktop, command: notify.command.trim() || undefined, permission: notify.permission })
     set({ config: await api.config.get() })
   },
 
@@ -433,6 +489,11 @@ export const actions = {
     })
   },
 
+  /** Puts the board tabs in the order of `paths` (a tab dragged along the bar). */
+  reorderTabs(paths: string[]) {
+    set(s => ({ tabs: inOrder(s.tabs, t => t.path, paths) }))
+  },
+
   setView(path: string, view: ViewMode) {
     set(s => ({ tabs: s.tabs.map(t => (t.path === path ? { ...t, view } : t)) }))
   },
@@ -485,6 +546,14 @@ export const actions = {
       const next = withRange(current, order, anchor, id)
       return { selected: { ...s.selected, [boardPath]: next }, anchor: { ...s.anchor, [boardPath]: id } }
     })
+  },
+
+  /** Links every two of the cards to each other, or with `unlink` takes every link between them away. */
+  async linkSelected(boardPath: string, ids: string[], unlink = false) {
+    const board = get().boards[boardPath]
+    if (!board) return
+    const patches = (unlink ? unlinkSelection : linkSelection)(board.cards, ids)
+    await Promise.all(patches.map(p => actions.updateCard(boardPath, p.id, { links: p.links })))
   },
 
   clearSelection(boardPath: string) {
@@ -548,7 +617,7 @@ export const actions = {
     const s = get()
     const running = s.terminals.filter(t => s.exited[t.id] === undefined)
     if (running.length) {
-      const working = running.filter(t => s.terminalStatus[t.id] === 'working').length
+      const working = running.filter(t => midTurn(s.terminalStatus[t.id])).length
       const ok = await actions.confirm(
         'Restart to update?',
         `${running.length === 1 ? 'A terminal is' : `${running.length} terminals are`} still running${working ? `, Claude working in ${working}` : ''}. Restarting stops ${running.length === 1 ? 'it' : 'them'}: a Claude session can be resumed from its card afterwards.`,
@@ -724,6 +793,11 @@ export const actions = {
     await api.pty.create({ title: 'shell', boardPath })
   },
 
+  /** Puts the terminal tabs in the order of `ids`; the window keeps it, a restart doesn't. */
+  reorderTerminals(ids: string[]) {
+    set(s => ({ terminals: inOrder(s.terminals, t => t.id, ids) }))
+  },
+
   /** Closes a terminal from its tab, asking first when closing would stop something running in it. */
   async requestCloseTerminal(id: string) {
     const s = get()
@@ -732,8 +806,8 @@ export const actions = {
     if (s.exited[id] === undefined) {
       const status = s.terminalStatus[id]
       // Claude at its prompt is not stopped mid-way: its session resumes later.
-      if (status === 'working') busy = 'Claude is working in it. Closing stops its turn part-way.'
-      else if (status !== 'waiting') {
+      if (midTurn(status)) busy = 'Claude is working in it. Closing stops its turn part-way.'
+      else if (status !== 'waiting' && status !== 'error') {
         const running = await api.pty.running(id)
         if (running) busy = `${running} is still running in it. Closing stops it.`
       }
@@ -746,17 +820,60 @@ export const actions = {
     api.pty.kill(id)
     set(s => {
       const terminals = s.terminals.filter(t => t.id !== id)
+      const poppedOut = s.poppedOut.filter(t => t !== id)
+      const inPanel = terminals.filter(t => !poppedOut.includes(t.id))
       const { [id]: _, ...terminalStatus } = s.terminalStatus
       return {
         terminals,
         terminalStatus,
+        poppedOut,
         attention: s.attention.filter(t => t !== id),
-        activeTerminal: s.activeTerminal === id ? (terminals.at(-1)?.id ?? null) : s.activeTerminal,
-        terminalOpen: terminals.length ? s.terminalOpen : false,
+        activeTerminal: s.activeTerminal === id ? (inPanel.at(-1)?.id ?? null) : s.activeTerminal,
+        terminalOpen: inPanel.length ? s.terminalOpen : false,
       }
     })
     ptyBuffers.delete(id)
     ptySinks.delete(id)
+    reattach.delete(id)
+  },
+
+  /**
+   * Moves a tab into a window of its own; its program runs on. Closing that window docks it back
+   * at the end of the strip. A tab already out has its window brought up.
+   */
+  popOutTerminal(id: string) {
+    const info = get().terminals.find(t => t.id === id)
+    if (!info) return
+    set(s => {
+      const poppedOut = s.poppedOut.includes(id) ? s.poppedOut : [...s.poppedOut, id]
+      const inPanel = s.terminals.filter(t => !poppedOut.includes(t.id))
+      return {
+        poppedOut,
+        attention: s.attention.filter(t => t !== id),
+        activeTerminal: s.activeTerminal === id ? (inPanel.at(-1)?.id ?? null) : s.activeTerminal,
+        terminalOpen: inPanel.length ? s.terminalOpen : false,
+      }
+    })
+    void api.pty.popOut(info)
+  },
+
+  /** A pop-out's window: the one terminal it shows, and the projects for that terminal's colours. */
+  async bootPopout(id: string) {
+    followTerminalOutput()
+    api.on.ptyStatus((t, status) => t === id && set(s => ({ terminalStatus: { ...s.terminalStatus, [t]: status } })))
+    api.on.ptyExit((t, code) => t === id && set(s => ({ exited: { ...s.exited, [t]: code } })))
+    void api.projects.list().then(projects => set({ projects }))
+    // The xterm mounts once the tab is known, and attaching answers it: so the attach is its own.
+    const { info, status } = await api.pty.attach(id)
+    if (!info) return
+    reattach.add(id)
+    document.title = info.title
+    set(s => ({
+      terminals: [info],
+      activeTerminal: id,
+      terminalOpen: true,
+      terminalStatus: status ? { ...s.terminalStatus, [id]: status } : s.terminalStatus,
+    }))
   },
 }
 

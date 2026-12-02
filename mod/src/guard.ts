@@ -20,7 +20,16 @@ export type GuardSession = {
   repo?: string
   /** The other code repos it works in (or worktrees of them): commands there are judged too. */
   repos?: string[]
+  /**
+   * The board's cards as their files were just read (`boardCommands` in `card.ts`). Without it
+   * every id-like string of the prefix counts as a card id; with it, a card's Jira key that shares
+   * the prefix gets through, and one no card has yet is told apart from a card id.
+   */
+  board?: BoardCards
 }
+
+/** The ids of a board's cards and the Jira keys they carry. */
+export type BoardCards = { ids: string[]; jira: string[] }
 
 /** A path as this comparison needs it: one separator, one case, no trailing one. */
 export function normalizePath(path: string): string {
@@ -108,10 +117,24 @@ function judgeTrailer(
 /** A work project: no card id of the board reaches the code repo, in any of the ways it could. */
 function judgeWork(tokens: string[], bodies: string[], files: Record<string, string>, session: GuardSession): Verdict {
   if (!session.prefix) return undefined
-  const named = (text: string): string | undefined => boardIds(text, session.prefix)[0]
-  const refuse = (id: string, what: string): Verdict => ({
-    deny: `Corkboard: ${id} is a card id of the task board and must not reach this repo (${what}). ${instead(session)}`,
-  })
+  // When the board's prefix is the Jira project's too, a Jira key looks just like a card id, and
+  // once the card numbers reach the Jira numbers the same string can be both. No text rule tells
+  // them apart, so the board decides: the Jira key of any of its cards is a Jira key, even when a
+  // card has that id as well. The board is read live, because a session sets a missing key on its
+  // card mid-session.
+  const upper = (keys: string[] = []) => keys.map(key => key.trim().toUpperCase())
+  const known = new Set([...upper(session.keys), ...upper(session.board?.jira)])
+  const named = (text: string): string | undefined => boardIds(text, session.prefix).find(id => !known.has(id))
+  const refuse = (id: string, what: string): Verdict => {
+    if (session.board && !upper(session.board.ids).includes(id)) {
+      return {
+        deny:
+          `Corkboard: ${id} has the task board's prefix but is no card's Jira key, so it cannot be told from a card id (${what}). ` +
+          `If it is the Jira key of this work, set it on the card first (update_card with jira: ${id}) and run the command again.`,
+      }
+    }
+    return { deny: `Corkboard: ${id} is a card id of the task board and must not reach this repo (${what}). ${instead(session)}` }
+  }
 
   if (isGit(tokens, 'commit')) {
     const message = commitMessage(tokens, bodies, files)

@@ -56,7 +56,19 @@ describe('BoardStore', () => {
     const tree = fresh.tree()
     expect(tree.map(n => n.path)).toEqual(['robot-shooter', 'robot-shooter-2'])
     expect(tree[0].children.map(n => n.path)).toEqual(['robot-shooter/ideas'])
+    expect(tree[0].jiraPrefixes).toEqual([])
     expect(fresh.board('robot-shooter/ideas').codeRepo).toBe(code)
+  })
+
+  it("lists the Jira projects of a board's cards in the tree, archived cards included", async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const board = await store.createBoard('', 'Client', 'OGC')
+    const one = await store.createCard(board, { title: 'Cart', list: 'todo' })
+    const two = await store.createCard(board, { title: 'Footer', list: 'todo' })
+    await store.updateCard(board, one.id, { jira: 'OGC-620' })
+    await store.updateCard(board, two.id, { jira: 'BATO-3', archived: true })
+    expect(store.tree()[0].jiraPrefixes).toEqual(['OGC', 'BATO'])
   })
 
   it('resolves code repos: this machine first, then board.json, relative to the repo', async () => {
