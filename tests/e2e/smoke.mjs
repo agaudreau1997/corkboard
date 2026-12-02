@@ -1808,6 +1808,57 @@ try {
   const closedIdle = await until(async () => (await tabCount()) === tabs, 5000)
   check(!!closedIdle && (await page.getByRole('dialog').count()) === 0, 'middle-clicking an idle shell closes it without asking')
 
+  // ---- the tabs of either bar reorder by dragging them; leaving the bar cancels ----
+  // Drags a tab sideways to the left edge of another and drops it there; with `leave`, it goes on
+  // out of its bar by that many pixels down (up when negative) before the drop.
+  const dragTab = async (from, to, leave = 0) => {
+    const fb = await from.boundingBox()
+    const tb = await to.boundingBox()
+    const y = fb.y + fb.height / 2
+    await page.mouse.move(fb.x + fb.width / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(fb.x + fb.width / 2 - 10, y, { steps: 3 })
+    await page.mouse.move(tb.x + 4, y, { steps: 15 })
+    if (leave) await page.mouse.move(tb.x + 4, y + leave, { steps: 6 })
+    await page.mouse.up()
+    // dnd-kit swallows clicks for 50 ms after a drop (the one a drop would otherwise make).
+    await sleep(150)
+  }
+  if ((await page.locator('.tab').count()) < 2) await page.locator('.tree-row', { hasText: SPARE.title }).first().click()
+  const boardTabOrder = () => page.locator('.tab').evaluateAll(els => els.map(el => el.getAttribute('title')))
+  const boardTabsBefore = await boardTabOrder()
+  check(boardTabsBefore.length >= 2, `two board tabs to reorder (${boardTabsBefore.join(', ')})`)
+  const boardActive = await page.locator('.tab.active').getAttribute('title')
+  await dragTab(page.locator('.tab').last(), page.locator('.tab').first(), 120)
+  check(JSON.stringify(await boardTabOrder()) === JSON.stringify(boardTabsBefore), 'a board tab dragged out of the bar goes back to its place')
+  await dragTab(page.locator('.tab').last(), page.locator('.tab').first())
+  const boardTabsAfter = [boardTabsBefore.at(-1), ...boardTabsBefore.slice(0, -1)]
+  check(!!(await until(async () => JSON.stringify(await boardTabOrder()) === JSON.stringify(boardTabsAfter))), `dragging the last board tab onto the first puts it first (${(await boardTabOrder()).join(', ')})`)
+  check((await page.locator('.tab.active').getAttribute('title')) === boardActive, 'a drag of a board tab clicks nothing')
+  await page.locator('.tab').first().click()
+  check((await page.locator('.tab.active').getAttribute('title')) === boardTabsAfter[0], 'and a click on a tab still shows its board')
+
+  if ((await tabCount()) < 2) {
+    const count = await tabCount()
+    await page.locator('.terminal-tabs').getByTitle('New shell').click()
+    await until(async () => (await tabCount()) === count + 1, 10000)
+  }
+  const terminalOrder = () => page.locator('.terminal-tab .term-title').allTextContents()
+  const terminalIds = () => page.evaluate(() => [...document.querySelectorAll('.xterm-host')].map(el => el.dataset.pty))
+  // Ten or so terminals overflow the strip: the first two, with the strip scrolled to its start.
+  await page.locator('.terminal-tab-scroll').evaluate(el => (el.scrollLeft = 0))
+  const terminalsBefore = await terminalOrder()
+  check(terminalsBefore.length >= 2, `two terminal tabs to reorder (${terminalsBefore.join(', ')})`)
+  // Two tabs can share a title: the order is told by the sessions, whose terminals follow the tabs.
+  const ptysBefore = await terminalIds()
+  const firstTerminal = () => page.locator('.terminal-tab').first()
+  const secondTerminal = () => page.locator('.terminal-tab').nth(1)
+  await dragTab(secondTerminal(), firstTerminal(), -120)
+  check(JSON.stringify(await terminalIds()) === JSON.stringify(ptysBefore), 'a terminal tab dragged out of the bar goes back to its place')
+  await dragTab(secondTerminal(), firstTerminal())
+  const swapped = [ptysBefore[1], ptysBefore[0], ...ptysBefore.slice(2)]
+  check(!!(await until(async () => JSON.stringify(await terminalIds()) === JSON.stringify(swapped))), `dragging the second terminal tab onto the first puts it first (${(await terminalOrder()).join(', ')})`)
+
   // ---- a finished card shows no session badge; an open one does ----
   await page.locator(`.tab[title$=":${MAIN.path}"]`).first().click()
   await page.getByRole('tab', { name: 'Board', exact: true }).click()

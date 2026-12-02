@@ -9,6 +9,7 @@ import { repaint } from '../theme'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
+import { TabStrip, useTabDrag } from './TabStrip'
 
 export function TerminalPanel() {
   const terminals = useStore(s => s.terminals)
@@ -26,6 +27,7 @@ export function TerminalPanel() {
   // Bringing another terminal in view swaps it at once, as it swaps the canvas.
   const body = useRef<HTMLDivElement>(null)
   const bodyTerminal = useRef<string | null | undefined>(null)
+  const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = body.current!
     const sameTerminal = bodyTerminal.current === shown?.id
@@ -36,7 +38,7 @@ export function TerminalPanel() {
   return (
     <div className={`terminal-panel${open ? ' open' : ''}`} style={{ height: open ? height : 34 }}>
       {open && <ResizeHandle />}
-      <div className="terminal-tabs">
+      <div className="terminal-tabs" ref={bar}>
         <button
           className={`terminal-toggle${open ? ' open' : ''}`}
           aria-expanded={open}
@@ -61,9 +63,11 @@ export function TerminalPanel() {
           </button>
         )}
         <div className="terminal-tab-scroll">
-          {terminals.map(t => (
-            <TerminalTab key={t.id} info={t} active={t.id === active} />
-          ))}
+          <TabStrip ids={terminals.map(t => t.id)} bar={bar} onReorder={actions.reorderTerminals}>
+            {terminals.map(t => (
+              <TerminalTab key={t.id} info={t} active={t.id === active} />
+            ))}
+          </TabStrip>
         </div>
         <button className="ghost small" onClick={() => void actions.newTerminal(activeTab ?? undefined)} title="New shell">
           +
@@ -91,13 +95,19 @@ function TerminalTab({ info, active }: { info: PtyInfo; active: boolean }) {
   const project = useTerminalProject(info.boardKey)
   const kind = tabKind(info)
   const tab = useRef<HTMLDivElement>(null)
+  const drag = useTabDrag(info.id)
   // The strip scrolls sideways: bring a tab into view when it becomes the one shown.
   useEffect(() => {
     if (active) tab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active])
   return (
     <div
-      ref={tab}
+      ref={el => {
+        tab.current = el
+        drag.ref(el)
+      }}
+      style={drag.style}
+      {...drag.listeners}
       className={`terminal-tab${active ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' ? ' attention' : ''}`}
       onClick={() => useStore.setState({ activeTerminal: info.id, terminalOpen: true })}
       // A middle click closes the tab, as in a browser. Otherwise the press would start autoscroll,
