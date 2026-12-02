@@ -11,6 +11,7 @@ import { metaText, patchMeta, uniqueListId } from '@shared/boardmeta'
 import { between, cardNumber, newCard, nextCardId, parseCard, serializeCard, slugify, sortCards, tryParseCard } from '@shared/cardfile'
 import { MAX_IMAGE_BYTES, sniffImage } from '@shared/images'
 import { jiraPrefixes, parseProjectSettings, PROJECT_FILE, projectSettingsText } from '@shared/project'
+import { localRepoKey, repoDefs, repoName } from '@shared/repos'
 import { isEmptyTheme, parseTheme, THEME_FILE, themeText } from '@shared/theme'
 import type {
   BoardDelta,
@@ -19,9 +20,11 @@ import type {
   BoardNode,
   Card,
   CardPatch,
+  CodeRepo,
   LoadedBoard,
   ProjectSettings,
   ProjectTheme,
+  RepoDef,
 } from '@shared/types'
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'cards'])
@@ -159,10 +162,12 @@ export class BoardStore {
   }
 
   /**
-   * A board's code repo, from the nearest board that names one: this machine's own path for it
-   * first (the same repo sits at different paths on different machines), then board.json's
-   * (relative to the board repo, or absolute) when that folder exists here. Failing both, the
-   * project's code folder on this machine.
+   * A board's code repos, from the nearest board that names any: the whole list a board.json's
+   * `repos` names, each found by this machine's own path for it first (the same repo sits at
+   * different paths on different machines), then the shared one (relative to the board repo, or
+   * absolute) when that folder exists here; or the one `codeRepo` names, found the same way, where
+   * a board without `repos` only counts when its repo is found. The main repo missing, the
+   * project's code folder on this machine stands in for it.
    */
   private resolveInheritance(): void {
     for (const board of this.boards.values()) {
@@ -170,14 +175,28 @@ export class BoardStore {
       board.codeRepo = undefined
       board.codeRepoLocal = undefined
       board.codeRepoFrom = undefined
+      board.repos = undefined
       while (at !== undefined) {
+        const from = at === board.path ? '' : 'parent-'
+        const defs = repoDefs(this.boards.get(at)?.meta ?? {})
+        if (defs) {
+          board.repos = defs.map((def, i) => this.findRepo(at!, def, i === 0))
+          const main = board.repos[0]
+          if (main.path) {
+            board.codeRepo = main.path
+            board.codeRepoLocal = !!main.local
+            board.codeRepoFrom = `${from}${main.local ? 'local' : 'shared'}`
+          }
+          break
+        }
         const local = this.localRepos[at]
         const sharedRaw = this.boards.get(at)?.meta.codeRepo
         const shared = sharedRaw ? path.resolve(this.root, sharedRaw) : undefined
         if (local || (shared && existsSync(shared))) {
           board.codeRepo = local || shared
           board.codeRepoLocal = !!local
-          board.codeRepoFrom = `${at === board.path ? '' : 'parent-'}${local ? 'local' : 'shared'}`
+          board.codeRepoFrom = `${from}${local ? 'local' : 'shared'}`
+          board.repos = [{ name: repoName(board.codeRepo!), path: board.codeRepo, ...(local ? { local: true } : {}) }]
           break
         }
         at = parentPath(at)
@@ -185,6 +204,9 @@ export class BoardStore {
       if (!board.codeRepo && this.projectRepo) {
         board.codeRepo = this.projectRepo
         board.codeRepoFrom = 'project'
+        const main = board.repos?.[0]
+        if (main) board.repos![0] = { ...main, path: this.projectRepo }
+        else board.repos = [{ name: repoName(this.projectRepo), path: this.projectRepo }]
       }
       // The run command comes from the nearest board that names one, wherever its repo is.
       board.run = undefined
@@ -193,6 +215,21 @@ export class BoardStore {
         if (typeof run?.command === 'string' && run.command.trim()) board.run = run
       }
     }
+  }
+
+  /** One repo a board names, as this machine finds it. */
+  private findRepo(at: string, def: RepoDef, main: boolean): CodeRepo {
+    const local = this.localRepos[localRepoKey(at, def.name, false)] ?? (main ? this.localRepos[at] : undefined)
+    const shared = def.path ? path.resolve(this.root, def.path) : undefined
+    const repo: CodeRepo = { name: def.name }
+    if (def.about) repo.about = def.about
+    if (local) {
+      repo.path = local
+      repo.local = true
+    } else if (shared && existsSync(shared)) {
+      repo.path = shared
+    }
+    return repo
   }
 
   tree(): BoardNode[] {

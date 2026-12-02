@@ -1,9 +1,10 @@
 // Git, both ways: the board repo is committed by the app after every quiet spell, and a board's
-// code repo is read for the commits whose `Card:` trailers name its cards or, for a work project,
-// whose message names a card's Jira key (teammates' commits on the same issue included). The code
-// repo panel reads the code repo's branch and where it stands against its upstream, pushes and
-// pulls it (fast-forward only), and watches its git folder so what it shows follows commits made
-// in a terminal. Nothing here commits in the code repo.
+// code repos are read for the commits whose `Card:` trailers name its cards or, for a work
+// project, whose message names a card's Jira key (teammates' commits on the same issue included).
+// The code repo panel reads each code repo's branch and where it stands against its upstream,
+// pushes and pulls it (fast-forward only), and watches its git folder so what it shows follows
+// commits made in a terminal. Nothing here commits in a code repo; a session spanning several
+// gets a worktree of each but the one it starts in (`addWorktree`).
 
 import { execFile } from 'node:child_process'
 import { existsSync, type FSWatcher, promises as fs, watch } from 'node:fs'
@@ -108,8 +109,8 @@ const NETWORK_TIMEOUT_MS = 60_000
  * upstream with no `branch.ab` line is one whose branch is gone from the remote: left out, as
  * though none were set, so Push sets it again.
  */
-export function parseStatus(out: string): Omit<RepoStatus, 'repo' | 'remote'> {
-  const status: Omit<RepoStatus, 'repo' | 'remote'> = { ahead: 0, behind: 0, changed: 0 }
+export function parseStatus(out: string): Omit<RepoStatus, 'repo' | 'name' | 'remote'> {
+  const status: Omit<RepoStatus, 'repo' | 'name' | 'remote'> = { ahead: 0, behind: 0, changed: 0 }
   let upstream: string | undefined
   let counted = false
   const fields = out.split('\0')
@@ -141,13 +142,16 @@ export function parseStatus(out: string): Omit<RepoStatus, 'repo' | 'remote'> {
 
 const config = (repo: string, key: string) => git(repo, ['config', '--get', key]).then(out => out.trim(), () => '')
 
-/** Where the repo stands, or null when the folder is missing or not a git repo. */
-export async function repoStatus(repo: string): Promise<RepoStatus | null> {
+/**
+ * Where the repo stands, or null when the folder is missing or not a git repo; `name` is what the
+ * board calls it.
+ */
+export async function repoStatus(repo: string, name = path.basename(repo)): Promise<RepoStatus | null> {
   if (!existsSync(repo) || !(await isRepo(repo))) return null
   // No optional locks: a status that refreshed the index would wake the watch below, which reads
   // the status again.
   const out = await git(repo, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z'])
-  const status: RepoStatus = { repo, ...parseStatus(out) }
+  const status: RepoStatus = { repo, name, ...parseStatus(out) }
   let remote = status.upstream && status.branch ? await config(repo, `branch.${status.branch}.remote`) : ''
   if (!remote) {
     const remotes = (await git(repo, ['remote'])).split('\n').filter(Boolean)
@@ -214,10 +218,10 @@ export function diverged(status: Pick<RepoStatus, 'branch' | 'upstream' | 'ahead
 }
 
 /**
- * The code repo of the board in the active tab, watched: its git folder (HEAD, the index, the
- * packed refs) and its refs, so a commit, a checkout or a fetch made anywhere shows within a
+ * The code repos of the board in the active tab, watched: each one's git folder (HEAD, the index,
+ * the packed refs) and its refs, so a commit, a checkout or a fetch made anywhere shows within a
  * moment, with no polling. In a worktree `.git` is a file: HEAD lives in the worktree's own git
- * folder and the refs in the common one, so both are watched. One repo at a time: a new tab
+ * folder and the refs in the common one, so both are watched. One board at a time: a new tab
  * replaces it. A fetch now and then (when the tab opens and on focus, never more than every few
  * minutes) keeps *behind* meaningful; one that fails (offline, a credential the helper lacks) is
  * not tried again in the background, where it could only fail quietly or prompt.
@@ -225,7 +229,7 @@ export function diverged(status: Pick<RepoStatus, 'branch' | 'upstream' | 'ahead
 export class CodeRepoWatch {
   private watchers: FSWatcher[] = []
   private key?: string
-  private repo?: string
+  private repos: WatchedRepo[] = []
   private last = ''
   private timer?: NodeJS.Timeout
   private generation = 0
@@ -233,23 +237,23 @@ export class CodeRepoWatch {
   private fetchFailed = new Set<string>()
 
   constructor(
-    private onStatus: (key: string, status: RepoStatus | null) => void,
+    private onStatus: (key: string, statuses: RepoStatus[]) => void,
     private fetchEveryMs = 5 * 60_000,
     private debounceMs = 250,
   ) {}
 
-  /** Watches a board's code repo (none: stops watching); answers its status. */
-  async watch(key: string | null, repo: string | undefined): Promise<RepoStatus | null> {
+  /** Watches a board's code repos (none: stops watching); answers where those that are git repos stand. */
+  async watch(key: string | null, repos: WatchedRepo[]): Promise<RepoStatus[]> {
     const generation = ++this.generation
-    if (!key || !repo) {
+    if (!key || !repos.length) {
       this.stop()
-      return null
+      return []
     }
-    if (repo !== this.repo) {
+    if (JSON.stringify(repos) !== JSON.stringify(this.repos)) {
       this.stop()
-      this.repo = repo
-      const dirs = await gitDirs(repo)
-      if (generation !== this.generation) return null
+      this.repos = repos
+      const dirs = (await Promise.all(repos.map(r => gitDirs(r.path)))).flat()
+      if (generation !== this.generation) return []
       for (const [dir, recursive] of dirs) {
         try {
           const watcher = watch(dir, { recursive }, () => this.changed())
@@ -261,14 +265,14 @@ export class CodeRepoWatch {
       }
     }
     this.key = key
-    const status = await repoStatus(repo).catch(() => null)
-    if (generation !== this.generation) return null
-    this.last = JSON.stringify(status)
+    const statuses = await statusesOf(repos)
+    if (generation !== this.generation) return []
+    this.last = JSON.stringify(statuses)
     this.fetchIfStale()
-    return status
+    return statuses
   }
 
-  /** Reads the status again and sends it when it changed; `fetch` first fetches when that's due. */
+  /** Reads the statuses again and sends them when they changed; `fetch` first fetches when that's due. */
   refresh(fetch = false): void {
     if (fetch) this.fetchIfStale()
     this.changed()
@@ -279,7 +283,7 @@ export class CodeRepoWatch {
     for (const watcher of this.watchers) watcher.close()
     this.watchers = []
     this.key = undefined
-    this.repo = undefined
+    this.repos = []
     this.last = ''
   }
 
@@ -289,28 +293,64 @@ export class CodeRepoWatch {
   }
 
   private async send(): Promise<void> {
-    const { key, repo } = this
-    if (!key || !repo) return
-    const status = await repoStatus(repo).catch(() => null)
-    if (key !== this.key || repo !== this.repo) return
-    const text = JSON.stringify(status)
+    const { key, repos } = this
+    if (!key || !repos.length) return
+    const statuses = await statusesOf(repos)
+    if (key !== this.key || repos !== this.repos) return
+    const text = JSON.stringify(statuses)
     if (text === this.last) return
     this.last = text
-    this.onStatus(key, status)
+    this.onStatus(key, statuses)
   }
 
   private fetchIfStale(): void {
-    const repo = this.repo
-    if (!repo || this.fetchFailed.has(repo)) return
-    if (Date.now() - (this.fetchedAt.get(repo) ?? 0) < this.fetchEveryMs) return
-    this.fetchedAt.set(repo, Date.now())
-    void (async () => {
-      const status = await repoStatus(repo).catch(() => null)
-      if (!status?.upstream || !status.remote) return
-      // The refs it brings wake the watch, which sends the status.
-      await git(repo, ['fetch', '--quiet', status.remote], NETWORK_TIMEOUT_MS).catch(() => this.fetchFailed.add(repo))
-    })()
+    for (const { path: repo } of this.repos) {
+      if (this.fetchFailed.has(repo)) continue
+      if (Date.now() - (this.fetchedAt.get(repo) ?? 0) < this.fetchEveryMs) continue
+      this.fetchedAt.set(repo, Date.now())
+      void (async () => {
+        const status = await repoStatus(repo).catch(() => null)
+        if (!status?.upstream || !status.remote) return
+        // The refs it brings wake the watch, which sends the statuses.
+        await git(repo, ['fetch', '--quiet', status.remote], NETWORK_TIMEOUT_MS).catch(() => this.fetchFailed.add(repo))
+      })()
+    }
   }
+}
+
+/** A code repo the panel follows: its name on the board and its folder here. */
+export type WatchedRepo = { name: string; path: string }
+
+/** Where the repos that are git repos stand, in their order. */
+async function statusesOf(repos: WatchedRepo[]): Promise<RepoStatus[]> {
+  const statuses = await Promise.all(repos.map(r => repoStatus(r.path, r.name).catch(() => null)))
+  return statuses.filter((s): s is RepoStatus => !!s)
+}
+
+/**
+ * A worktree of `repo` for a session that spans several repos, at the place and on the branch
+ * Claude Code gives the repo it starts in (`claude -w <name>`): `.claude/worktrees/<name>`, on
+ * `worktree-<name>`, so the session's repos share one branch name. An existing one is reused, as
+ * is an existing branch; a new branch starts at HEAD. Git is told to ignore the folder, which sits
+ * inside the repo's own checkout. Answers the worktree's folder.
+ */
+export async function addWorktree(repo: string, name: string): Promise<string> {
+  const dir = path.join(repo, '.claude', 'worktrees', name)
+  if (existsSync(dir)) return dir
+  const branch = `worktree-${name}`
+  const exists = await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).then(
+    () => true,
+    () => false,
+  )
+  await git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir])
+  const common = (await git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim()
+  const exclude = path.join(common, 'info', 'exclude')
+  const text = await fs.readFile(exclude, 'utf8').catch(() => '')
+  if (!text.split('\n').includes('.claude/worktrees/')) {
+    await fs.mkdir(path.dirname(exclude), { recursive: true })
+    await fs.appendFile(exclude, `${text && !text.endsWith('\n') ? '\n' : ''}.claude/worktrees/\n`)
+  }
+  return dir
 }
 
 /** The folders a repo's HEAD and refs live in, each with whether it is watched recursively. */

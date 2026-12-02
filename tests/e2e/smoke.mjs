@@ -2559,6 +2559,71 @@ try {
   await page.locator('.sidebar-head').getByRole('button', { name: 'Collapse the side panel' }).click()
   await page.locator('.sidebar.rail').waitFor()
 
+  // ---- several code repos: the engine fork beside the game ----
+  const engineRepo = path.join(scratch, 'engine')
+  mkdirSync(engineRepo)
+  execFileSync('git', ['init', '-q', '-b', 'master'], { cwd: engineRepo })
+  execFileSync('git', ['-c', 'user.email=e@x', '-c', 'user.name=E', 'commit', '-q', '--allow-empty', '-m', `Louder drills in the engine\n\nCard: ${COMMITTED}`], { cwd: engineRepo })
+  await page.locator(`.tab[title$=":${MAIN.path}"]`).first().click()
+  await page.getByRole('tab', { name: 'Board', exact: true }).click().catch(() => {})
+  await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Add a code repo' }).click()
+  const firstRepo = dialog.getByRole('group', { name: 'Code repo 1' })
+  const secondRepo = dialog.getByRole('group', { name: 'Code repo 2' })
+  check((await firstRepo.getByLabel('Shared path').inputValue()) === codeRepo, 'a second repo keeps the first as the main one')
+  await firstRepo.getByLabel(/^Name/).fill('game')
+  await firstRepo.getByLabel('What it is').fill('the game')
+  await secondRepo.getByLabel(/^Name/).fill('engine')
+  await secondRepo.getByLabel('What it is').fill('the engine fork the game runs on')
+  await secondRepo.getByLabel('Shared path').fill(engineRepo)
+  await shot('22-several-repos-settings')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  const savedMeta = JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8'))
+  check(
+    savedMeta.codeRepo === codeRepo && JSON.stringify(savedMeta.repos?.map(r => [r.name, r.path])) === JSON.stringify([['game', codeRepo], ['engine', engineRepo]]),
+    `board.json names both repos, the main one also as codeRepo (${JSON.stringify(savedMeta.repos)})`,
+  )
+  const repoNames = () => repoPanel.locator('.repo-name').allTextContents()
+  check(!!(await until(async () => (await repoNames()).join() === 'game,engine')), `the code repo panel has a line per repo, named (${(await repoNames()).join()})`)
+  check((await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-branch').textContent()) === 'master', "each line shows its own repo's branch")
+  await page.locator('.filter').fill(COMMITTED)
+  await page.locator('.card', { hasText: COMMITTED }).first().click()
+  check(!!(await until(async () => (await page.locator('.drawer .commits li').count()) === 2)), `${COMMITTED} lists its commits in both repos`)
+  check((await page.locator('.drawer .commits .commit-repo').allTextContents()).sort().join() === 'engine,game', 'each marked with its repo')
+  await page.locator('.drawer .commits li', { hasText: 'Louder drills' }).locator('.commit-line').click()
+  check(!!(await until(async () => (await page.locator('.drawer .commits .files').count()) === 1)), "a commit of the other repo opens its files from that repo")
+  const repoChips = page.locator('.drawer .card-repos .chip')
+  check((await repoChips.allTextContents()).join() === 'game,engine', "the drawer has the board's repos, the card on all of them")
+  await shot('23-several-repos-drawer')
+  // Tackled in a worktree: it starts in the main repo and gets a worktree of the engine, on the
+  // same branch.
+  const callsBeforeRepos = sessionCalls().length
+  await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  const reposArgs = (await until(() => sessionCalls()[callsBeforeRepos], 15000)).split('\0')
+  const reposTree = reposArgs[reposArgs.indexOf('-w') + 1]
+  const engineTree = path.join(engineRepo, '.claude', 'worktrees', reposTree)
+  check(reposArgs[0] === '--add-dir' && reposArgs[1] === root && reposArgs[2] === engineTree, `the session gets the engine's worktree with --add-dir (${reposArgs.slice(0, 5).join(' ')})`)
+  check(existsSync(engineTree) && execFileSync('git', ['branch', '--show-current'], { cwd: engineTree }).toString().trim() === `worktree-${reposTree}`, `a worktree of the engine on worktree-${reposTree}`)
+  const reposPrompt = reposArgs.at(-2) ?? ''
+  check(reposPrompt.includes(`This work spans 2 code repos:\n- game (${path.join(codeRepo, '.claude', 'worktrees', reposTree)}; you start here): the game\n- engine (${engineTree}): the engine fork the game runs on`), 'the prompt names each repo, its worktree and what it is')
+  check(reposPrompt.includes(`trailer on every commit you make for this card, in every one of the code repos above`), 'and puts the trailer in every one of them')
+  check((sessionEnvs()[callsBeforeRepos] ?? {}).CORKBOARD_REPOS === engineTree, "the mod's environment names the other repo")
+  check(!!(await until(() => readFileSync(cardFileOf(COMMITTED), 'utf8').includes(`- ${engineTree}`))), 'the card records the folder for a resume')
+  // Kept to the engine: its session starts there, alone.
+  await repoChips.filter({ hasText: 'engine' }).click()
+  check(!!(await until(() => readFileSync(cardFileOf(COMMITTED), 'utf8').includes('repos:\n  - engine'))), 'picking a repo writes repos: on the card')
+  check((await page.locator('.drawer .card-repos .chip[aria-pressed="true"]').allTextContents()).join() === 'engine', 'and the drawer shows it alone picked')
+  const enginePrompt = await page.evaluate(async ([key, id]) => window.corkboard.tackle.prompt({ boardPath: key, cardIds: [id], mode: 'local' }), [await page.locator(`.tab[title$=":${MAIN.path}"]`).first().getAttribute('title'), COMMITTED])
+  check(enginePrompt.includes(`this work is in one of them:\n- engine (${engineRepo}; you start here)`), 'its prompt starts in the engine alone')
+  await page.locator('.filter').fill('')
+  // Back to the one repo the rest of the test knows.
+  await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
+  await dialog.getByRole('group', { name: 'Code repo 2' }).getByRole('button', { name: 'Remove' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  check(!!(await until(async () => (await repoPanel.locator('.repo-row').count()) === 1 && (await repoPanel.locator('.repo-name').count()) === 0)), 'removing the engine leaves one unnamed line')
+
   // Table view.
   await page.locator(`.tab[title$=":${MAIN.path}"]`).click()
   await page.getByRole('tab', { name: 'Table', exact: true }).click()

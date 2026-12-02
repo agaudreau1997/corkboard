@@ -154,18 +154,21 @@ describe('the environment a session gets', () => {
     cards: ['CORK-142', 'CORK-101'],
     boardKey: 'cork-board:cork',
     boardDir: '/boards/cork',
+    boardRoot: '/boards',
     prefix: 'CORK',
     work: false,
     mod: true,
   }
 
-  it('names the cards, the board, its folder and its card prefix', () => {
+  it('names the cards, the board, its folder, its repo and its card prefix', () => {
     expect(sessionEnv(personal)).toEqual({
       CORKBOARD_CARDS: 'CORK-142,CORK-101',
       CORKBOARD_BOARD: 'cork-board:cork',
       CORKBOARD_BOARD_DIR: '/boards/cork',
+      CORKBOARD_BOARD_ROOT: '/boards',
       CORKBOARD_CARD_PREFIX: 'CORK',
       CORKBOARD_WORK: '0',
+      CORKBOARD_REPOS: '',
       CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1',
     })
   })
@@ -184,7 +187,7 @@ describe('the environment a session gets', () => {
   })
 
   it('round-trips through what the mod reads back', () => {
-    const env = sessionEnv({ ...personal, work: true, sessionId: 'abc-123' })
+    const env = sessionEnv({ ...personal, work: true, sessionId: 'abc-123', repos: ['/c/godot', 'C:\\code\\web'] })
     const printed = SESSION_VARS.map(name => env[name]).join('\n')
     const session = sessionFromEnv(parseEnv(printed))
     expect(session).toEqual({
@@ -194,6 +197,8 @@ describe('the environment a session gets', () => {
       prefix: 'CORK',
       work: true,
       session: 'abc-123',
+      boardRoot: '/boards',
+      repos: ['/c/godot', 'C:\\code\\web'],
     })
     expect(describeSession(session)).toBe('CORK-142, CORK-101 on cork-board:cork (work mode)')
   })
@@ -224,7 +229,7 @@ describe('the environment the mod reads', () => {
 })
 
 describe('the cards a session holds, read again from the app', () => {
-  const started = { cards: ['CORK-104', 'CORK-155'], board: 'cork-board:cork', boardDir: '/boards/cork', prefix: 'CORK', work: false, session: 'abc' }
+  const started = { cards: ['CORK-104', 'CORK-155'], board: 'cork-board:cork', boardDir: '/boards/cork', prefix: 'CORK', work: false, session: 'abc', boardRoot: '/boards', repos: ['/engine'] }
   // What session_cards answers, as toolJson reads it.
   const answer = (cards: unknown) => toolJson({ content: [{ type: 'text', text: JSON.stringify({ session: 'abc', board: 'cork-board:cork', cards }) }] })
 
@@ -620,6 +625,12 @@ describe('the card-id rule on a session\'s commands', () => {
       expect(denied(guard('git -C . commit -m "Draw it"', personal))).toContain('Card: CORK-101')
     })
 
+    it("judges the session's other code repos too, a card spanning several", () => {
+      const spanning = { ...personal, repos: ['/engine/.claude/worktrees/card-cork-101'] }
+      expect(denied(guard('git -C /engine/.claude/worktrees/card-cork-101 commit -m "Fix it"', spanning))).toContain('Card: CORK-101')
+      expect(guard('git -C /engine commit -m "Fix it"', spanning)).toBeUndefined()
+    })
+
     it('says nothing about a session that holds no cards', () => {
       expect(guard('git commit -m "Draw it"', { ...personal, cards: [] })).toBeUndefined()
     })
@@ -681,6 +692,18 @@ describe('the card-id rule on a session\'s commands', () => {
     })
   })
 
+  /** The board repo's cards, read by the host commands as the hook runs them: the first that works. */
+  const readBoardCards = (root: string): BoardCards | undefined => {
+    for (const [program, ...args] of boardCommands(root)) {
+      try {
+        return parseBoardCards(execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
+      } catch {
+        // That shell is not on this machine; the next one is tried, as the hook does.
+      }
+    }
+    return undefined
+  }
+
   // A board named after the client takes the Jira project's prefix, so its cards' Jira keys look
   // like card ids. The board's card files decide which is which.
   describe('a work board whose prefix is the Jira project\'s', () => {
@@ -728,14 +751,41 @@ describe('the card-id rule on a session\'s commands', () => {
       expect(guard('git commit -m "ABCD-7 fix"', spdi)).toBeUndefined()
     })
 
-    it('reads the board\'s ids and keys out of what the host commands print', () => {
-      const unix = 'cards/OGC-1.md:id: OGC-1\ncards/OGC-1.md:jira: ogc-548\ncards/OGC-2.md:id: "OGC-2"\n'
+    it('reads the board repo\'s ids and keys out of what the host commands print', () => {
+      const unix = [
+        '/b/ogc/cards/OGC-1.md:1:---',
+        '/b/ogc/cards/OGC-1.md:2:id: OGC-1',
+        '/b/ogc/cards/OGC-1.md:5:jira: ogc-548',
+        '/b/ogc/cards/OGC-1.md:7:---',
+        '/b/ogc/child/cards/OGC-2.md:1:---',
+        '/b/ogc/child/cards/OGC-2.md:2:id: "OGC-2"',
+        '/b/ogc/child/cards/OGC-2.md:6:---',
+        '/b/README.md:1:---',
+        '/b/README.md:2:jira: OGC-9',
+      ].join('\n')
       expect(parseBoardCards(unix)).toEqual({ ids: ['OGC-1', 'OGC-2'], jira: ['OGC-548'] })
-      const windows = 'D:\\boards\\my cork\\cards\\OGC-1.md:id: OGC-1\r\nD:\\boards\\my cork\\cards\\OGC-1.md:jira: OGC-548\r\n'
+      const windows =
+        'D:\\boards\\my cork\\cards\\OGC-1.md:1:---\r\nD:\\boards\\my cork\\cards\\OGC-1.md:2:id: OGC-1\r\n' +
+        'D:\\boards\\my cork\\cards\\OGC-1.md:3:jira: OGC-548\r\nD:\\boards\\my cork\\cards\\OGC-1.md:4:---\r\n'
       expect(parseBoardCards(windows)).toEqual({ ids: ['OGC-1'], jira: ['OGC-548'] })
-      const [sh, cmd] = boardCommands('D:\\boards\\my cork')
-      expect(sh.at(-1)).toBe('D:\\boards\\my cork\\cards')
-      expect(cmd.at(-1)).toBe('D:\\boards\\my cork\\cards\\*.md')
+      const [sh, cmd] = boardCommands('D:\\boards\\my cork\\')
+      expect(sh.at(-1)).toBe('D:\\boards\\my cork')
+      expect(cmd.at(-1)).toBe('D:\\boards\\my cork\\*.md')
+      expect(cmd).toContain('/s')
+    })
+
+    it('reads a jira: line only in the front matter, never in the description', () => {
+      const printed = [
+        'cards/OGC-39.md:1:---',
+        'cards/OGC-39.md:2:id: OGC-39',
+        'cards/OGC-39.md:6:---',
+        'cards/OGC-39.md:9:jira: OGC-39',
+        'cards/OGC-39.md:10:---',
+        'cards/OGC-39.md:11:jira: OGC-40',
+        // A file with no front matter at all is still a card, and its lines are description.
+        'cards/OGC-41.md:3:jira: OGC-41',
+      ].join('\n')
+      expect(parseBoardCards(printed)).toEqual({ ids: ['OGC-39', 'OGC-41'], jira: [] })
     })
 
     it('allows a key set on the card after the session started, on the next command', () => {
@@ -747,21 +797,37 @@ describe('the card-id rule on a session\'s commands', () => {
       }
       write('OGC-1')
       write('OGC-39', 'OGC-548')
-      const read = (): BoardCards | undefined => {
-        for (const [program, ...args] of boardCommands(dir)) {
-          try {
-            return parseBoardCards(execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
-          } catch {
-            // That shell is not on this machine; the next one is tried, as the hook does.
-          }
-        }
-        return undefined
-      }
+      const read = () => readBoardCards(dir)
       const command = 'git commit -m "OGC-700 Fix the header"'
       expect(read()?.ids.sort()).toEqual(['OGC-1', 'OGC-39'])
       expect(denied(guard(command, { ...ogc, board: read() }))).toContain('update_card')
       write('OGC-1', 'OGC-700')
       expect(guard(command, { ...ogc, board: read() })).toBeUndefined()
+    })
+
+    // A card moved to another board keeps its id (`moveCard` in the store), so the board the
+    // session was started on no longer has its file. It is still a card id.
+    it('refuses the id of a card moved to another board, rather than asking for it as a Jira key', () => {
+      const root = temp()
+      const write = (board: string, id: string, jira?: string, body = '') => {
+        mkdirSync(path.join(root, board, 'cards'), { recursive: true })
+        const card = newCard([], { id, uid: id, created: '2026-11-01T00:00:00.000Z', title: 'A card', list: 'todo' })
+        writeFileSync(path.join(root, board, 'cards', `${id}.md`), serializeCard({ ...card, jira, body }))
+      }
+      write('ogc', 'OGC-1')
+      write(path.join('ogc', 'child'), 'OGC-45')
+      write('other', 'OGC-46', undefined, 'Moved here from OGC.\n\njira: OGC-1\n')
+      writeFileSync(path.join(root, 'README.md'), '---\njira: OGC-45\n---\n')
+      const board = readBoardCards(root)
+      expect(board?.ids.sort()).toEqual(['OGC-1', 'OGC-45', 'OGC-46'])
+      expect(board?.jira).toEqual([])
+      for (const id of ['OGC-45', 'OGC-46']) {
+        const verdict = denied(guard(`git commit -m "${id} Fix the header"`, { ...ogc, board }))
+        expect(verdict).toContain(`${id} is a card id`)
+        expect(verdict).not.toContain('update_card')
+      }
+      // The description's `jira: OGC-1` makes no Jira key of the card id OGC-1.
+      expect(denied(guard('git commit -m "OGC-1 Fix it"', { ...ogc, board }))).toContain('OGC-1 is a card id')
     })
   })
 

@@ -126,9 +126,22 @@ describe('the board tools', () => {
     await expect(tools.updateCard({ id: 'G-1', board: 'game:game', title: ' ' })).rejects.toThrow('needs a title')
     await expect(tools.updateCard({ id: 'G-1', board: 'game:game', due: 'next week' })).rejects.toThrow('Not a date')
     await expect(tools.updateCard({ id: 'G-1', board: 'game:game', jira: 'not a key' })).rejects.toThrow('Not a Jira key')
+    await expect(tools.updateCard({ id: 'G-1', board: 'game:game', repos: ['engine'] })).rejects.toThrow('has no code repo engine')
     await expect(tools.updateCard({ id: 'G-1', board: 'game:game', links: ['XX-9'] })).rejects.toThrow('No card XX-9')
     await expect(tools.updateCard({ id: 'G-1', board: 'game:game', links: ['G-1'] })).rejects.toThrow('cannot link to itself')
     await expect(tools.updateCard({ id: 'G-1', board: 'game:game' })).rejects.toThrow('Nothing to change')
+  })
+
+  it("sets the code repos a card touches: the board's, each once; none is all of them", async () => {
+    const { tools, store, game } = await setup()
+    await store.updateMeta(game, { repos: [{ name: 'game' }, { name: 'engine' }] })
+    const out = await tools.updateCard({ id: 'G-1', board: 'game:game', repos: ['engine', ' engine '] })
+    expect(out.repos).toEqual(['engine'])
+    expect(fileOf(store, game, 'G-1').repos).toEqual(['engine'])
+    expect((await tools.getCard('G-1', 'game:game')).repos).toEqual(['engine'])
+    await expect(tools.updateCard({ id: 'G-1', board: 'game:game', repos: ['docs'] })).rejects.toThrow('(its repos: game, engine)')
+    expect((await tools.updateCard({ id: 'G-1', board: 'game:game', repos: [] })).repos).toBeUndefined()
+    expect(fileOf(store, game, 'G-1').repos).toBeUndefined()
   })
 
   it('creates a card in a list, its flow or the first list, and refuses a bad one before writing', async () => {

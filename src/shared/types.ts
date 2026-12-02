@@ -24,8 +24,16 @@ export type BoardMeta = {
   key: string
   title: string
   lists: ListDef[]
-  /** Absolute path of the code repo the cards' commits live in; inherited by child boards. */
+  /**
+   * Path of the code repo the cards' commits live in (relative to the board repo, or absolute);
+   * inherited by child boards. With `repos`, the main one's path, kept for older builds.
+   */
   codeRepo?: string
+  /**
+   * The board's code repos, when its cards span several (a game and its engine, a backend and a
+   * frontend), the main one first: sessions start there. Inherited by child boards, whole.
+   */
+  repos?: RepoDef[]
   /** Lists the tackle buttons move cards to; unset means "leave the card where it is". */
   flow?: { doing?: string; done?: string }
   /** Extra instructions appended to every prompt a tackle button sends. */
@@ -38,10 +46,20 @@ export type BoardMeta = {
 
 /** The command that starts a board's project, or a preview of it (`npm run dev`, a Godot run). */
 export type BoardRun = {
-  /** A command line, run by the shell of the machine it runs on, in the code repo's main checkout. */
+  /** A command line, run by the shell of the machine it runs on, in the main code repo's checkout. */
   command: string
   /** Close its terminal tab when it ends; unset, the tab stays so its output can be read. */
   close?: boolean
+}
+
+/** One of a board's code repos, as `board.json` names it. */
+export type RepoDef = {
+  /** What cards and prompts call it (`game`, `engine`): unique on the board. */
+  name: string
+  /** Its path for every machine, relative to the board repo or absolute. */
+  path?: string
+  /** What it is, for the prompts: "the Godot engine fork the game builds on". */
+  about?: string
 }
 
 export type SessionRef = {
@@ -55,6 +73,11 @@ export type SessionRef = {
   url?: string
   /** Every card the session was given (a list tackle shares one session). */
   cards?: string[]
+  /**
+   * The other code repos' folders it was given (`--add-dir`), worktrees of them for a worktree
+   * session: a resume gives them again.
+   */
+  dirs?: string[]
   /** The name it was started under (`claude -n`), shown on the card. */
   name?: string
   /** The Claude desktop app's own id for the session (`local_…`), once found in its index. */
@@ -97,6 +120,8 @@ export type Card = {
   uid?: string
   /** The ids it had before a sync renumbered it, oldest first. */
   renumbered?: Renumbered[]
+  /** The names of the board's code repos its work touches (`repos` in board.json); none, all of them. */
+  repos?: string[]
   /** Markdown body: the description. */
   body: string
   /** Front-matter keys this app does not know, kept verbatim on write. */
@@ -141,11 +166,26 @@ export type BoardNode = {
  */
 export type CodeRepoFrom = 'local' | 'shared' | 'parent-local' | 'parent-shared' | 'project'
 
+/** A board's code repo as this machine finds it. */
+export type CodeRepo = {
+  name: string
+  about?: string
+  /** Its folder here, absolute; none when neither this machine's path nor the shared one exists. */
+  path?: string
+  /** True when the path is this machine's own setting rather than board.json's. */
+  local?: boolean
+}
+
 export type LoadedBoard = {
   path: string
   meta: BoardMeta
-  /** codeRepo after this machine's override and inheritance from parent boards, absolute. */
+  /** The main code repo's folder after this machine's override and inheritance, absolute. */
   codeRepo?: string
+  /**
+   * Every code repo of the board after inheritance, the main one first (its path is codeRepo).
+   * One, named after its folder, for a board that names a single repo; none without any.
+   */
+  repos?: CodeRepo[]
   /** True when codeRepo is this machine's own setting rather than board.json's. */
   codeRepoLocal?: boolean
   /** Where codeRepo came from, for the board settings to say why it is the one in use. */
@@ -164,6 +204,8 @@ export type CodeCommit = {
   subject: string
   /** Card ids from the commit's `Card:` trailers. */
   cards: string[]
+  /** The code repo it is in, by name, when the board has several. */
+  repo?: string
   /** The Jira keys of the board the message names, for a work project's cards. */
   keys: string[]
 }
@@ -172,6 +214,8 @@ export type CodeCommit = {
 export type RepoStatus = {
   /** The code repo's folder. */
   repo: string
+  /** Its name on the board. */
+  name: string
   /** The branch checked out; none when HEAD is detached. */
   branch?: string
   /** HEAD's short commit; none before the first commit. */
@@ -268,7 +312,10 @@ export type ProjectConfig = {
 
 export type AppConfig = {
   projects: ProjectConfig[]
-  /** This machine's code repo for a board (by board key), overriding board.json's codeRepo. */
+  /**
+   * This machine's code repo paths, overriding board.json's: a board's main repo by its board key,
+   * its other repos by `<board key>#<repo name>`.
+   */
   codeRepos?: Record<string, string>
   /** Before projects: the one board repo. Read once, as the first project. */
   boardRoot?: string
