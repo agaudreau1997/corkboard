@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import * as pty from 'node-pty'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
-import { shellLaunch } from './shell'
+import { shellLaunch, shellLine } from './shell'
 import { afterReport, afterTitle, foregroundGroup, type ReportedStatus, scanTitles, type TabStatus } from './termstatus'
 
 type Entry = {
@@ -19,6 +19,8 @@ type Entry = {
   reported: boolean
   /** The end of the last chunk when it cut a title sequence in two. */
   titleCarry: string
+  /** Called once it has ended. */
+  exited: (() => void)[]
   /** What it printed lately, for a window that starts drawing it part-way (a tab popped out). */
   scrollback: string[]
   scrollbackSize: number
@@ -44,15 +46,26 @@ export class PtyManager {
 
   /**
    * Opens a terminal in `cwd`. With `command`, the shell runs it first (argv, never re-parsed
-   * by a shell, so a prompt needs no quoting) and then stays open. `env` is added to the app's
-   * own environment, for what the tab holds (the companion mod reads it).
+   * by a shell, so a prompt needs no quoting) and then stays open. With `line`, the shell runs that
+   * command line instead and the terminal ends with it. `env` is added to the app's own
+   * environment, for what the tab holds (the companion mod reads it).
    */
-  create(opts: Omit<PtyInfo, 'id'> & { command?: string[]; env?: Record<string, string> }): PtyInfo {
-    const { command, env: extra, ...rest } = opts
-    const { file, args, env } = shellLaunch(command, extra)
+  create(opts: Omit<PtyInfo, 'id'> & { command?: string[]; line?: string; env?: Record<string, string> }): PtyInfo {
+    const { command, line, env: extra, ...rest } = opts
+    const { file, args, env } = line !== undefined ? shellLine(line, extra) : shellLaunch(command, extra)
     const proc = pty.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 30, cwd: opts.cwd, env })
     const info: PtyInfo = { id: randomUUID(), ...rest }
-    const entry: Entry = { proc, info, listeners: [], status: 'shell', reported: false, titleCarry: '', scrollback: [], scrollbackSize: 0 }
+    const entry: Entry = {
+      proc,
+      info,
+      listeners: [],
+      status: 'shell',
+      reported: false,
+      titleCarry: '',
+      exited: [],
+      scrollback: [],
+      scrollbackSize: 0,
+    }
     this.ptys.set(info.id, entry)
     proc.onData(data => {
       keep(entry, data)
@@ -65,6 +78,7 @@ export class PtyManager {
       if (this.ptys.get(info.id) === entry) this.ended.set(info.id, entry.scrollback)
       this.ptys.delete(info.id)
       this.events.exit(info.id, exitCode, entry.info, entry.status)
+      for (const done of entry.exited) done()
     })
     this.events.created(info)
     return info
@@ -160,6 +174,33 @@ export class PtyManager {
     }
     if (group === null || group === shell) return null
     return entry.proc.process || 'a command'
+  }
+
+  /**
+   * Stops what runs in a terminal the way a person would, with Ctrl+C, so a dev server can tidy up;
+   * whatever is still there after `graceMs` is killed. Resolves once the terminal has ended and the
+   * window was told (its `exit` event), so a restart finds the old run ended and replaces its tab.
+   * The kill keeps the entry, unlike `kill`, for that event to come; a process that outlives even
+   * the kill by `graceMs` is let go of, and the window told it ended all the same.
+   */
+  stop(id: string, graceMs = 4000): Promise<void> {
+    const entry = this.ptys.get(id)
+    if (!entry) return Promise.resolve()
+    return new Promise(resolve => {
+      let timer = setTimeout(() => {
+        entry.proc.kill()
+        timer = setTimeout(() => {
+          this.kill(id)
+          this.events.exit(id, -1, entry.info, entry.status)
+          resolve()
+        }, graceMs)
+      }, graceMs)
+      entry.exited.push(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+      entry.proc.write('\x03')
+    })
   }
 
   kill(id: string): void {

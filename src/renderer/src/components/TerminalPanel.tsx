@@ -213,7 +213,9 @@ function tabKind(info: PtyInfo): { glyph: string; label: string } | null {
         ? { glyph: '⌥', label: 'Worktree session' }
         : info.kind === 'cloud'
           ? { glyph: '☁', label: 'Cloud session' }
-          : null
+          : info.kind === 'run'
+            ? { glyph: '▶', label: "The board's run command, in the code repo" }
+            : null
   if (!kind || !info.resumed) return kind
   return { glyph: `${kind.glyph}↻`, label: `${kind.label}, resumed` }
 }

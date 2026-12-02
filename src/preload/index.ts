@@ -92,6 +92,10 @@ const api: CorkboardApi = {
     popOut: info => invoke('pty:popOut', info),
     attach: id => invoke('pty:attach', id),
   },
+  run: {
+    start: boardPath => invoke('run:start', boardPath),
+    stop: boardPath => invoke('run:stop', boardPath),
+  },
   tackle: {
     start: req => invoke('tackle:start', req),
     prompt: req => invoke('tackle:prompt', req),

@@ -4,7 +4,7 @@ import { freezeListColors, listCompletes } from '@shared/cardfile'
 import { freeBoardKey } from '@shared/project'
 import { localRepoKey, repoDefs, repoMeta, repoName, rowName } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
-import type { BoardMeta, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
+import type { BoardMeta, BoardRun, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
 import { actions, api, findNode, flatten, oneTabPerProject, projectIdOf, useStore } from '../state'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
@@ -192,6 +192,12 @@ function codeRepoWhy(from: CodeRepoFrom | undefined): string {
   }
 }
 
+/** A board's run as the dialog edits it, from what board.json holds, which may be hand-written. */
+function runObject(run: unknown): BoardRun {
+  const kept = run && typeof run === 'object' ? (run as Record<string, unknown>) : {}
+  return { ...kept, command: typeof kept.command === 'string' ? kept.command : '', close: kept.close === true || undefined }
+}
+
 /** A code repo as the board settings edit it: its board.json fields and this machine's path. */
 type RepoRow = { name: string; path: string; about: string; local: string }
 
@@ -352,6 +358,7 @@ function Settings({ path }: { path: string }) {
   const [meta, setMeta] = useState<BoardMeta | undefined>(board?.meta)
   const savedLocal = useStore(s => s.config?.codeRepos)
   const [repoRows, setRepoRows] = useState<RepoRow[]>(() => (board ? repoRowsOf(board, savedLocal ?? {}) : []))
+  const [runInherited] = useState(board?.run && !board.meta.run ? board.run.command : undefined)
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
   if (!board || !meta) return <p>Loading…</p>
   const counts = new Map<string, number>()
@@ -380,6 +387,7 @@ function Settings({ path }: { path: string }) {
     // Each list keeps every key but the ones this dialog edits: a colour or a sort it never shows
     // is not a colour or a sort to drop. A list added here is named from its title as saved.
     const lists = savedLists(meta.lists, board.meta.lists)
+    const runCommand = typeof meta.run?.command === 'string' ? meta.run.command.trim() : ''
     try {
       const repos = repoMeta(repoRows)
       const names = (repos.repos ?? []).map(r => r.name)
@@ -405,6 +413,13 @@ function Settings({ path }: { path: string }) {
         ...repos,
         flow: meta.flow?.doing || meta.flow?.done ? meta.flow : undefined,
         promptNotes: meta.promptNotes || undefined,
+        // Without a command there is no run, whatever its flag says. A run hand-written in a shape
+        // this dialog can't show (a bare string) is left as it was, unless the dialog changed it.
+        run: runCommand
+          ? { ...meta.run, command: runCommand, close: meta.run?.close || undefined }
+          : meta.run === board.meta.run
+            ? meta.run
+            : undefined,
       })
       await actions.loadBoard(path)
       await actions.refreshTree()
@@ -449,6 +464,33 @@ function Settings({ path }: { path: string }) {
         <input value={meta.title} onChange={e => setMeta({ ...meta, title: e.target.value })} />
       </label>
       <RepoFields board={board} rows={repoRows} setRows={setRepoRows} work={!!project?.work} />
+      <section className="field-group" aria-labelledby="run-heading">
+        <h3 id="run-heading">Run</h3>
+        <p className="muted small">
+          What the code repo panel's Run button starts, in a terminal tab, in the main code repo's checkout
+          (never a session's worktree): the project, or a preview of it. Child boards inherit it.
+        </p>
+        <label className="field">
+          <span>Command</span>
+          <input
+            value={runObject(meta.run).command}
+            placeholder={runInherited ? `${runInherited} (inherited)` : 'npm run dev'}
+            onChange={e => setMeta({ ...meta, run: { ...runObject(meta.run), command: e.target.value } })}
+          />
+          <small className="muted">A command line for the shell of the machine it runs on.</small>
+        </label>
+        <div className="field">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!meta.run?.close}
+              onChange={e => setMeta({ ...meta, run: { ...runObject(meta.run), close: e.target.checked } })}
+            />
+            Close the tab when it ends
+          </label>
+          <small className="muted">Unset, the tab stays once the command ends, so its output can be read.</small>
+        </div>
+      </section>
       <div className="field-grid">
         <label className="field">
           <span>Tackling moves cards to</span>

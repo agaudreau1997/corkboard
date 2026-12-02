@@ -167,6 +167,12 @@ export type CorkboardApi = {
      */
     attach(id: string): Promise<{ info?: PtyInfo; status?: TerminalStatus; scrollback: string }>
   }
+  run: {
+    /** Starts the board's run command in a terminal tab of its own; the one running, if it is. */
+    start(boardPath: string): Promise<PtyInfo>
+    /** Stops the board's run (Ctrl+C, then a kill), resolving once its terminal has ended. */
+    stop(boardPath: string): Promise<void>
+  }
   tackle: {
     start(req: TackleRequest): Promise<PtyInfo[]>
     /** The prompt `start` would hand Claude, for copying; nothing is started or recorded. */

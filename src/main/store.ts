@@ -220,6 +220,12 @@ export class BoardStore {
         if (main) board.repos![0] = { ...main, path: this.projectRepo }
         else board.repos = [{ name: repoName(this.projectRepo), path: this.projectRepo }]
       }
+      // The run command comes from the nearest board that names one, wherever its repo is.
+      board.run = undefined
+      for (let at: string | undefined = board.path; at !== undefined && !board.run; at = parentPath(at)) {
+        const run = this.boards.get(at)?.meta.run
+        if (typeof run?.command === 'string' && run.command.trim()) board.run = run
+      }
     }
   }
 

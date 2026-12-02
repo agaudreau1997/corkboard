@@ -162,6 +162,20 @@ export async function repoStatus(repo: string, name = path.basename(repo)): Prom
 }
 
 /**
+ * The repo's main checkout: the folder of its first worktree, which is `repo` itself unless `repo`
+ * is a worktree added to another. A board's run starts there, not in a session's worktree.
+ */
+export async function mainCheckout(repo: string): Promise<string> {
+  try {
+    const first = (await git(repo, ['worktree', 'list', '--porcelain'])).split('\n')[0]
+    const dir = first.startsWith('worktree ') ? first.slice('worktree '.length) : ''
+    return dir && existsSync(dir) ? path.normalize(dir) : repo
+  } catch {
+    return repo
+  }
+}
+
+/**
  * Pushes the branch: to its upstream, or, with none, to the remote, setting it as the upstream
  * (`-u`). The window asks first.
  */

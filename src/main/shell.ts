@@ -78,6 +78,27 @@ export function shellLaunch(command?: string[], extra?: Record<string, string>):
 }
 
 /**
+ * The terminals' shell running a command line someone wrote (a board's run command), as if typed at
+ * its prompt, and ending with it: the tab's end is the command's, so the window can tell it stopped.
+ * The line is meant for the shell to read, so it goes in whole: as the script of `-c` on Unix, and
+ * to PowerShell in an environment variable, for the same reason argv does.
+ */
+export function shellLine(line: string, extra?: Record<string, string>): ShellLaunch {
+  const env: Record<string, string> = {
+    ...(process.env as Record<string, string>),
+    ...extra,
+    TERM: 'xterm-256color',
+    COLORTERM: 'truecolor',
+  }
+  if (WINDOWS) {
+    env.CORKBOARD_LINE = line
+    const script = '$l = $env:CORKBOARD_LINE; Remove-Item Env:CORKBOARD_LINE; Invoke-Expression $l; exit $LASTEXITCODE'
+    return { file: powershell(), args: ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-Command', script], env }
+  }
+  return { file: process.env.SHELL || '/bin/bash', args: ['-l', '-i', '-c', line], env }
+}
+
+/**
  * The same shell, running `command` (argv) once and exiting, for a `claude -p` the app reads the
  * output of: its prompt holds quotes and newlines, so it goes through the same env the terminals
  * use rather than a shell line, and a login shell still finds an nvm `claude` on the PATH.

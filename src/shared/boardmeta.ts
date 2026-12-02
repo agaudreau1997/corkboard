@@ -82,6 +82,10 @@ export function describeBoardChange(dir: string, before: BoardMeta | undefined, 
     if (role === 'doing') lines.push(to ? `Tackling moves cards to ${title}${on}` : `Tackling leaves cards where they are${on}`)
     else lines.push(to ? `Finished cards go to ${title}${on}` : `Finished cards stay where they are${on}`)
   }
+  const run = { before: before.run?.command ?? '', now: now.run?.command ?? '' }
+  if (run.before !== run.now) lines.push(run.now ? `Run ${run.now}${on}` : `Remove the run command${on}`)
+  else if (run.now && !before.run?.close !== !now.run?.close)
+    lines.push(`${now.run?.close ? 'Close' : 'Keep'} the run's tab when it ends${on}`)
   return lines.length ? lines : [`Edit board ${dir}`]
 }
 

@@ -12,7 +12,7 @@
 // e.g. dist/linux-unpacked/corkboard after `npm run dist:linux`.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -76,6 +76,15 @@ execFileSync('git', ['add', '-A'], { cwd: workRoot })
 execFileSync('git', ['commit', '-q', '-m', 'The client boards'], { cwd: workRoot, env: { ...process.env, ...gitIdentity } })
 const mainMeta = JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8'))
 mainMeta.codeRepo = codeRepo
+// The board's run command: a stand-in dev server that notes each start and where it ran, then
+// waits to be stopped.
+const runLog = path.join(scratch, 'runs.txt')
+const runScript = path.join(scratch, 'dev-server.mjs')
+writeFileSync(
+  runScript,
+  `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(runLog)}, process.cwd() + '\\n')\nconsole.log('serving')\nsetInterval(() => {}, 1000)\n`,
+)
+mainMeta.run = { command: `${process.platform === 'win32' ? '& ' : ''}"${process.execPath}" "${runScript}"` }
 writeFileSync(path.join(root, MAIN.path, 'board.json'), `${JSON.stringify(mainMeta, null, 2)}\n`)
 // No CLAUDE.md, as in a board repo made before the app wrote one, so the side panel offers it.
 if (existsSync(path.join(root, 'CLAUDE.md'))) execFileSync('git', ['rm', '-q', 'CLAUDE.md'], { cwd: root })
@@ -1008,6 +1017,30 @@ try {
   check(!!(await until(async () => (await page.locator('.toast').textContent().catch(() => '')) === 'Pulled 1 commit')), 'Pull brought in the other clone\'s commit')
   check(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: codeRepo }).toString().trim() === 'From the other machine', 'fast-forwarding the branch')
   check((await readFileSync(path.join(codeRepo, 'notes.txt'), 'utf8')) === 'not committed\n', 'and leaving the uncommitted file alone')
+
+  // ---- the board's run command: Run, Restart, Stop ----
+  const runs = () => (existsSync(runLog) ? readFileSync(runLog, 'utf8').split('\n').filter(Boolean) : [])
+  const runTabs = page.locator('.terminal-tab', { hasText: `Run: ${MAIN.title}` })
+  await repoPanel.getByRole('button', { name: 'Run' }).click()
+  check(await until(() => runs().length === 1, 15000), 'Run starts the board\'s command')
+  // The app's folder comes from git, in long names; a Windows runner's temp folder is an 8.3 short
+  // name (RUNNER~1), which only the native realpath expands, and Windows paths ignore case.
+  const samePath = (a, b) => {
+    const [x, y] = [a, b].map(p => realpathSync.native(p))
+    return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
+  }
+  check(samePath(runs()[0], codeRepo), 'in the code repo\'s main checkout')
+  check((await runTabs.count()) === 1, `in a tab of its own, named after the board (Run: ${MAIN.title})`)
+  check(await until(async () => (await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1), 'while it runs, Run is Stop')
+  await repoPanel.getByRole('button', { name: 'Restart' }).click()
+  check(await until(() => runs().length === 2, 15000), 'Restart stops it and starts it again')
+  check(await until(async () => (await runTabs.count()) === 1), 'in one tab, the one before replaced')
+  await repoPanel.getByRole('button', { name: 'Stop' }).click()
+  check(await until(async () => (await repoPanel.getByRole('button', { name: 'Run' }).count()) === 1, 10000), 'Stop ends it, and the button is Run again')
+  check((await runTabs.count()) === 1 && (await runTabs.first().getAttribute('class')).includes('exited'), 'its tab stays, ended, for its output')
+  await runTabs.first().click({ button: 'middle' })
+  check(await until(async () => (await runTabs.count()) === 0), 'and closes as any tab does')
+
   await page.locator('.tree-row', { hasText: SPARE.title }).first().click()
   check(await until(async () => (await repoPanel.count()) === 0), 'a board with no code repo shows no panel')
   await page.locator(`.tab[title$=":${SPARE.path}"] .tab-close`).click()

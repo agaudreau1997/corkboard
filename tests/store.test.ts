@@ -96,6 +96,22 @@ describe('BoardStore', () => {
     expect(store.board(parent).codeRepoLocal).toBeFalsy()
   })
 
+  it('gives child boards the nearest run command', async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const parent = await store.createBoard('', 'Game', 'G')
+    const child = await store.createBoard(parent, 'Ideas', 'I')
+    expect(store.board(child).run).toBeUndefined()
+    await store.updateMeta(parent, { run: { command: 'npm run dev', close: true } })
+    expect(store.board(child).run).toEqual({ command: 'npm run dev', close: true })
+    await store.updateMeta(child, { run: { command: 'npm run preview' } })
+    expect(store.board(child).run).toEqual({ command: 'npm run preview' })
+    expect(store.board(parent).run?.command).toBe('npm run dev')
+    const fresh = new BoardStore(root)
+    await fresh.init()
+    expect(fresh.board(child).run).toEqual({ command: 'npm run preview' })
+  })
+
   it('numbers cards per board and writes them as files', async () => {
     const store = new BoardStore(root)
     await store.init()
