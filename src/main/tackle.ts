@@ -74,7 +74,9 @@ export async function tackle(
     const here = req.mode === 'local' || req.mode === 'local-worktree'
     const mcp = here ? mcpConfig : undefined
     const mod = here ? pluginDir : undefined
-    const prompt = buildPrompt(store, req, group, !!mcp)
+    // Minted before the prompt, which names it for the tools about the session's own cards.
+    const sessionId = here ? randomUUID() : undefined
+    const prompt = buildPrompt(store, req, group, !!mcp, sessionId)
     const name = sessionName(group, groupTitle, purpose)
     const recorded = purpose === 'tackle' ? {} : { purpose }
     const started = new Date().toISOString()
@@ -98,15 +100,15 @@ export async function tackle(
       ref = { kind: 'cloud', started, cwd, cards: ids, name }
       command = [CLAUDE, '--cloud', prompt]
     } else {
-      const id = randomUUID()
+      const id = sessionId ?? randomUUID()
       const worktree = req.mode === 'local-worktree' ? worktreeName(group, groupTitle && req.listTitle, !!store.settings.work) : undefined
       command = localCommand({ claude: CLAUDE, boardRoot: store.root, name, sessionId: id, worktree, mcpConfig: mcp, pluginDir: mod, prompt })
       worktreeDir = worktree ? path.join(cwd, '.claude', 'worktrees', worktree) : undefined
       ref = { id, kind: req.mode, started, cwd: worktreeDir ?? cwd, cards: ids, name, ...recorded }
     }
 
-    const env = envFor(store, req.boardPath, ids, boardKey, !!mod)
-    const info = ptys.create({ title: name, cwd, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey })
+    const env = envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId)
+    const info = ptys.create({ title: name, cwd, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId })
     opened.push(info)
     await recordSession(store, req.boardPath, group, ref)
 
@@ -138,7 +140,7 @@ export function promptFor(req: TackleRequest, store: BoardStore): string {
   return buildPrompt(store, req, req.purpose === 'discuss' || req.purpose === 'untangle' ? cards : tackleGroups(cards)[0])
 }
 
-function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp = false): string {
+function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp = false, sessionId?: string): string {
   const build = req.purpose === 'discuss' ? discussPrompt : req.purpose === 'untangle' ? untanglePrompt : tacklePrompt
   const codeRepo = store.board(req.boardPath).codeRepo
   return build(cards, {
@@ -155,6 +157,7 @@ function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp =
     boardTitle: req.boardTitle,
     workDir: req.mode === 'desktop' ? sessionDir(store, req.boardPath) : undefined,
     mcp,
+    sessionId,
     findCard: id => store.findCard(id)?.card,
     codeRepo: codeRepo && existsSync(codeRepo) ? codeRepo : undefined,
   })
@@ -210,7 +213,8 @@ export function resumeCommand(opts: {
 /**
  * The environment a session's terminal gets on top of the app's own: the cards it was started
  * for, the board they are on (the key the board tools take), that board's folder, the prefix
- * every card id of the board carries, and whether the project is a work one. The companion mod
+ * every card id of the board carries, whether the project is a work one, and the session's id
+ * (the one its tab knows it by, for the status it reports). The companion mod
  * reads these (`mod/src/session.ts`); nothing else does, and a session started without the mod
  * gets them all the same.
  *
@@ -226,6 +230,8 @@ export function sessionEnv(opts: {
   work: boolean
   /** The mod is being handed to this session. */
   mod: boolean
+  /** The id the session was started or resumed with; none for a cloud session. */
+  sessionId?: string
 }): Record<string, string> {
   const env: Record<string, string> = {
     CORKBOARD_CARDS: opts.cards.join(','),
@@ -234,6 +240,7 @@ export function sessionEnv(opts: {
     CORKBOARD_CARD_PREFIX: opts.prefix,
     CORKBOARD_WORK: opts.work ? '1' : '0',
   }
+  if (opts.sessionId) env.CORKBOARD_SESSION = opts.sessionId
   if (opts.mod) env.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS = '1'
   return env
 }
@@ -245,8 +252,10 @@ function envFor(
   cards: string[],
   boardKey: string | undefined,
   mod: boolean,
+  sessionId?: string,
 ): Record<string, string> {
   return sessionEnv({
+    sessionId,
     cards,
     boardKey,
     boardDir: path.join(store.root, boardPath),
@@ -290,9 +299,9 @@ export async function resume(
   }
   if (!ref.id) throw new Error('No session id recorded.')
   const worktree = ref.kind === 'local-worktree' ? ref.cwd : undefined
-  const env = envFor(store, boardPath, cards, boardKey, !!pluginDir)
+  const env = envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id)
   const command = resumeCommand({ claude: CLAUDE, sessionId: ref.id, mcpConfig, pluginDir })
-  return ptys.create({ ...tab, worktree, env, command })
+  return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }
 
 /** Opens a terminal session in the Claude desktop app (it imports the CLI session by id). */

@@ -119,7 +119,7 @@ function TerminalTab({ info, active }: { info: PtyInfo; active: boolean }) {
       }}
       style={drag.style}
       {...drag.listeners}
-      className={`terminal-tab${active ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' ? ' attention' : ''}`}
+      className={`terminal-tab${active ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}`}
       onClick={() => useStore.setState({ activeTerminal: info.id, terminalOpen: true })}
       // A middle click closes the tab, as in a browser. Otherwise the press would start autoscroll,
       // and the release on Linux would paste the selection into the focused terminal.
@@ -139,7 +139,7 @@ function TerminalTab({ info, active }: { info: PtyInfo; active: boolean }) {
       }
       title={[info.title, kind?.label, state.label, project?.name, info.worktree ?? info.cwd].filter(Boolean).join('\n')}
     >
-      <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
+      <i className={`term-status ${state.kind}${state.attention ? ' attention' : ''}`} role="img" aria-label={state.label} />
       {kind && (
         <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
           {kind.glyph}
@@ -218,13 +218,17 @@ function tabKind(info: PtyInfo): { glyph: string; label: string } | null {
   return { glyph: `${kind.glyph}↻`, label: `${kind.label}, resumed` }
 }
 
-type TabState = { kind: TerminalStatus | 'finished' | 'exited' | 'failed'; label: string }
+/** `attention`: the turn ended out of sight, so the tab stands out until it is looked at. */
+type TabState = { kind: TerminalStatus | 'finished' | 'exited' | 'failed'; label: string; attention?: boolean }
 
 /** What a tab's icon shows: an ended shell first, then Claude's state, a fresh finish standing out. */
 function tabState(status: TerminalStatus | undefined, exitCode: number | undefined, attention: boolean): TabState {
   if (exitCode !== undefined)
     return { kind: exitCode === 0 ? 'exited' : 'failed', label: `Ended (exit code ${exitCode})` }
   if (status === 'working') return { kind: 'working', label: 'Claude is working' }
+  if (status === 'permission') return { kind: 'permission', label: 'Claude asks for a permission' }
+  if (status === 'error')
+    return { kind: 'error', label: 'Claude stopped on an error', attention }
   if (status === 'waiting')
     return attention
       ? { kind: 'finished', label: 'Claude finished: your turn' }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foregroundGroup, scanTitles, statusFromTitle } from '../src/main/termstatus'
+import { afterReport, afterTitle, foregroundGroup, scanTitles, statusFromTitle } from '../src/main/termstatus'
 
 const title = (text: string, end = '\x07') => `\x1b]0;${text}${end}`
 
@@ -46,6 +46,28 @@ describe('statusFromTitle', () => {
     expect(statusFromTitle('')).toBe('shell')
     expect(statusFromTitle('alex@host:~/corkboard')).toBe('shell')
     expect(statusFromTitle('vim notes.md')).toBe('shell')
+  })
+})
+
+describe('a tab whose session reports its status', () => {
+  const titled = { status: 'shell' as const, reported: false }
+
+  it('follows the titles until the first report', () => {
+    expect(afterTitle(titled, '◐ Fix it')).toEqual({ status: 'working', reported: false })
+    expect(afterReport('permission')).toEqual({ status: 'permission', reported: true })
+    expect(afterReport('error')).toEqual({ status: 'error', reported: true })
+  })
+
+  it('then leaves the titles out, but for the one that says Claude left', () => {
+    const asking = afterReport('permission')
+    expect(afterTitle(asking, '◑ Fix it')).toBe(asking)
+    expect(afterTitle(asking, '✳ Fix it')).toBe(asking)
+    expect(afterTitle(asking, '')).toEqual({ status: 'shell', reported: false })
+  })
+
+  it('goes back to the titles when the session says it ends', () => {
+    expect(afterReport('ended')).toEqual({ status: 'shell', reported: false })
+    expect(afterTitle(afterReport('ended'), '✳ Fix it')).toEqual({ status: 'waiting', reported: false })
   })
 })
 
