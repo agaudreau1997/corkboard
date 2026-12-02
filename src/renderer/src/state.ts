@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { listColorAt, sortCards } from '@shared/cardfile'
+import { listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
@@ -599,7 +599,8 @@ export const actions = {
   async updateCard(boardPath: string, id: string, patch: Partial<Card>) {
     const board = get().boards[boardPath]
     const current = board?.cards.find(c => c.id === id)
-    if (current) actions.patchLocal(boardPath, { ...current, ...patch })
+    // The store ticks or unticks a card moved in or out of a complete list; shown here at once.
+    if (current) actions.patchLocal(boardPath, { ...current, ...withMoveComplete(board.meta, current, patch) })
     try {
       return await api.cards.update(boardPath, id, patch)
     } catch (error) {

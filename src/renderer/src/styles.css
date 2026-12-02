@@ -2561,9 +2561,17 @@ button.copy-id:hover {
 
 .list-editor li {
   display: grid;
-  grid-template-columns: 1fr 150px 36px 22px 22px 22px;
+  grid-template-columns: 1fr 150px auto 36px 22px 22px 22px;
   align-items: center;
   gap: 6px;
+}
+
+.list-editor .list-complete {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .list-editor .mono {

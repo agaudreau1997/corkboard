@@ -3,7 +3,7 @@
 // *Do after*). Each change is one card file written through the Contents API, one commit named the
 // way the desktop's auto-commit names it, and it stamps `updated:` (a sync between desktops keeps
 // the side changed last). The card goes through `serializeCard`, so its unknown keys and sessions
-// survive and a move is a one-line diff.
+// survive and a move is a one-line diff (two when it ticks or unticks the card: a complete list).
 //
 // The file is written against the sha the card was read at. If it changed since (a desktop pushed),
 // GitHub refuses, and the card is read again: a move, an archive or a complete is applied again on
@@ -13,10 +13,10 @@
 // description or due date that was also changed elsewhere is not overwritten without asking: it
 // ends in a Conflict, and `overwrite` then writes it over the newer card.
 
-import { between, describeCardChange, serializeCard, sortCards } from '@shared/cardfile'
+import { between, completeAfterMove, describeCardChange, serializeCard, sortCards } from '@shared/cardfile'
 import { pickDue } from '@shared/due'
 import { findCycle } from '@shared/tackleorder'
-import type { Card, ListDef } from '@shared/types'
+import type { BoardMeta, Card, ListDef } from '@shared/types'
 import { answerJson } from '../github/answer'
 import type { RepoCache } from './cache'
 import { openBoard, refresh } from './reader'
@@ -57,7 +57,7 @@ type Target = { repo: string; board: string }
 
 const TRIES = 5
 
-type BoardNow = { cards: Card[]; lists: ListDef[] }
+type BoardNow = { cards: Card[]; lists: ListDef[]; flow?: BoardMeta['flow'] }
 
 /** The card with the change made, stamped, and placed at the end of a new list. */
 export function applyChange(card: Card, change: CardChange, board: BoardNow, now: string): Card {
@@ -86,6 +86,8 @@ export function applyChange(card: Card, change: CardChange, board: BoardNow, now
   if (change.list !== undefined && change.list !== card.list) {
     next.list = change.list
     next.pos = endOf(change.list)
+    // Into a complete list ticks it, out of one unticks it, as the desktop's move does.
+    if (change.complete === undefined) next.complete = completeAfterMove(card, change.list, board)
   }
   return next
 }
@@ -151,7 +153,7 @@ export async function changeCard(
     if (!options.overwrite && overlaps(read, theirs, change)) throw new Conflict(theirs)
     base = theirs
     baseSha = board.shas[read.id]
-    boardNow = { cards: board.cards, lists: board.meta.lists }
+    boardNow = { cards: board.cards, lists: board.meta.lists, flow: board.meta.flow }
   }
   throw new Error(`${read.id} kept changing while it was being saved: try again.`)
 }
@@ -159,5 +161,5 @@ export async function changeCard(
 async function boardOf(api: Api, cache: RepoCache, at: Target): Promise<BoardNow> {
   const snapshot = cache.snapshot(at.repo) ?? (await refresh(api, cache, at.repo))
   const board = await openBoard(undefined, cache, snapshot, at.board)
-  return { cards: board?.cards ?? [], lists: board?.meta.lists ?? [] }
+  return { cards: board?.cards ?? [], lists: board?.meta.lists ?? [], flow: board?.meta.flow }
 }

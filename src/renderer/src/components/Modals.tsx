@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { savedLists } from '@shared/boardmeta'
-import { freezeListColors } from '@shared/cardfile'
+import { savedLists, setListComplete } from '@shared/boardmeta'
+import { freezeListColors, listCompletes } from '@shared/cardfile'
 import { freeBoardKey } from '@shared/project'
 import { localRepoKey, repoDefs, repoMeta, repoName, rowName } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
@@ -549,6 +549,14 @@ function Settings({ path }: { path: string }) {
                   {list.id}
                 </span>
               )}
+              <label className="list-complete small" title="Moving a card in ticks it complete; moving it out unticks it">
+                <input
+                  type="checkbox"
+                  checked={listCompletes(meta, list.id)}
+                  onChange={e => setMeta({ ...meta, lists: setListComplete(meta, list.id, e.target.checked) })}
+                />
+                complete
+              </label>
               <span className="muted small">{counts.get(list.id) ?? 0}</span>
               <button className="icon-button small" disabled={i === 0} onClick={() => moveList(i, -1)} aria-label="Move up">
                 ↑

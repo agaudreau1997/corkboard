@@ -39,6 +39,7 @@ import { boardKey, hasBoards, prepareBoardRepo, Project, projectId, splitKey } f
 import { Popouts } from './popout'
 import { PtyManager } from './pty'
 import { shellProbe } from './shell'
+import { moveCardBetween, moveListBetween } from './store'
 import { suggestTheme } from './suggest'
 import { CLAUDE, openInDesktop, promptFor, resume, stopDesktopWatches, tackle } from './tackle'
 import { releasesPage, updateMode, Updates } from './updates'
@@ -296,33 +297,23 @@ async function pickFile(title: string): Promise<string | null> {
 
 // ---- moves between projects --------------------------------------------------------------------
 
+/** Moves a card to a board of any open project (`moveCardBetween` across two). */
 async function moveCard(fromKey: string, id: string, toKey: string, list: string | null, pos?: number): Promise<Card> {
   const from = projectOf(fromKey)
   const to = projectOf(toKey)
   if (from.project === to.project) return from.project.store.moveCard(from.rel, id, to.rel, list, pos)
-  const card = from.project.store.board(from.rel).cards.find(c => c.id === id)
-  if (!card) throw new Error(`No card ${id}`)
   if (to.project.store.findCard(id)) throw new Error(`${to.project.name} already has a card ${id}.`)
-  const images = from.project.store.imagesDir(from.rel, id)
-  const adopted = await to.project.store.adoptCard(to.rel, { ...card, list, ...(pos === undefined ? {} : { pos }) }, images)
-  await from.project.store.dropCard(from.rel, id)
-  return adopted
+  return moveCardBetween(from.project.store, from.rel, id, to.project.store, to.rel, list, pos)
 }
 
 async function moveList(fromKey: string, listId: string, toKey: string): Promise<string> {
   const from = projectOf(fromKey)
   const to = projectOf(toKey)
   if (from.project === to.project) return from.project.store.moveList(from.rel, listId, to.rel)
-  const source = from.project.store.board(from.rel)
-  const list = source.meta.lists.find(l => l.id === listId)
-  if (!list) throw new Error(`No list ${listId}`)
-  const target = to.project.store.board(to.rel)
-  let id = list.id
-  for (let n = 2; target.meta.lists.some(l => l.id === id); n++) id = `${list.id}-${n}`
-  await to.project.store.updateMeta(to.rel, { lists: [...target.meta.lists, { ...list, id }] })
-  for (const card of source.cards.filter(c => c.list === listId)) await moveCard(fromKey, card.id, toKey, id, card.pos)
-  await from.project.store.updateMeta(from.rel, { lists: source.meta.lists.filter(l => l.id !== listId) })
-  return id
+  for (const card of from.project.store.board(from.rel).cards.filter(c => c.list === listId)) {
+    if (to.project.store.findCard(card.id)) throw new Error(`${to.project.name} already has a card ${card.id}.`)
+  }
+  return moveListBetween(from.project.store, from.rel, listId, to.project.store, to.rel)
 }
 
 /**

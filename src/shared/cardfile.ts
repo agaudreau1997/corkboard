@@ -249,6 +249,41 @@ export function listSort(meta: Pick<BoardMeta, 'flow'>, list: Pick<ListDef, 'id'
 }
 
 /**
+ * Whether a list's cards are complete: its own `complete` flag or, while no list of the board has
+ * one, its being the board's done list, so a board that picked its done list needs nothing more.
+ * A flag set to false counts as one: it is how the done list is told not to complete its cards.
+ */
+export function listCompletes(meta: Pick<BoardMeta, 'lists' | 'flow'>, list: string | null): boolean {
+  if (list === null) return false
+  if (meta.lists.some(l => l.complete !== undefined)) return !!meta.lists.find(l => l.id === list)?.complete
+  return list === meta.flow?.done
+}
+
+/**
+ * A card's `complete` once it moves to `list` (of the board `to`, its own unless given): ticked
+ * into a complete list, cleared out of one, and kept between two others, where a tick is by hand.
+ */
+export function completeAfterMove(
+  card: Pick<Card, 'list' | 'complete'>,
+  list: string | null,
+  from: Pick<BoardMeta, 'lists' | 'flow'>,
+  to: Pick<BoardMeta, 'lists' | 'flow'> = from,
+): true | undefined {
+  if (listCompletes(to, list)) return true
+  if (listCompletes(from, card.list)) return undefined
+  return card.complete || undefined
+}
+
+/**
+ * A patch to a card with the `complete` its move gives: when the patch changes the card's list and
+ * doesn't set `complete` itself. Any other patch comes back as it is.
+ */
+export function withMoveComplete<P extends Partial<Card>>(meta: Pick<BoardMeta, 'lists' | 'flow'>, card: Card, patch: P): P {
+  if (patch.list === undefined || patch.list === card.list || 'complete' in patch) return patch
+  return { ...patch, complete: completeAfterMove(card, patch.list, meta) }
+}
+
+/**
  * A list's cards in the order it shows them. The order is worked out each time rather than
  * written into `pos`, so a card that lands or changes takes its place without a write, and
  * `pos` keeps the manual order for when the list goes back to it. Dividers stay where `pos`
