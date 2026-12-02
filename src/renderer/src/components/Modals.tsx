@@ -3,7 +3,7 @@ import { savedLists } from '@shared/boardmeta'
 import { freezeListColors } from '@shared/cardfile'
 import { freeBoardKey } from '@shared/project'
 import { isEmptyTheme } from '@shared/theme'
-import type { BoardMeta, CodeRepoFrom, DiscussIn, ListDef, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
+import type { BoardMeta, BoardRun, CodeRepoFrom, DiscussIn, ListDef, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
 import { actions, api, findNode, flatten, oneTabPerProject, projectIdOf, useStore } from '../state'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
@@ -191,6 +191,12 @@ function codeRepoWhy(from: CodeRepoFrom | undefined): string {
   }
 }
 
+/** A board's run as the dialog edits it, from what board.json holds, which may be hand-written. */
+function runObject(run: unknown): BoardRun {
+  const kept = run && typeof run === 'object' ? (run as Record<string, unknown>) : {}
+  return { ...kept, command: typeof kept.command === 'string' ? kept.command : '', close: kept.close === true || undefined }
+}
+
 function Settings({ path }: { path: string }) {
   const board = useStore(s => s.boards[path])
   const [meta, setMeta] = useState<BoardMeta | undefined>(board?.meta)
@@ -226,6 +232,7 @@ function Settings({ path }: { path: string }) {
     // Each list keeps every key but the ones this dialog edits: a colour or a sort it never shows
     // is not a colour or a sort to drop. A list added here is named from its title as saved.
     const lists = savedLists(meta.lists, board.meta.lists)
+    const runCommand = typeof meta.run?.command === 'string' ? meta.run.command.trim() : ''
     try {
       if (localRepo.trim() !== savedLocal) {
         await api.config.setCodeRepo(path, localRepo.trim() || null)
@@ -237,8 +244,13 @@ function Settings({ path }: { path: string }) {
         codeRepo: meta.codeRepo || undefined,
         flow: meta.flow?.doing || meta.flow?.done ? meta.flow : undefined,
         promptNotes: meta.promptNotes || undefined,
-        // Without a command there is no run, whatever its flag says.
-        run: meta.run?.command.trim() ? { ...meta.run, command: meta.run.command.trim(), close: meta.run.close || undefined } : undefined,
+        // Without a command there is no run, whatever its flag says. A run hand-written in a shape
+        // this dialog can't show (a bare string) is left as it was, unless the dialog changed it.
+        run: runCommand
+          ? { ...meta.run, command: runCommand, close: meta.run?.close || undefined }
+          : meta.run === board.meta.run
+            ? meta.run
+            : undefined,
       })
       await actions.loadBoard(path)
       await actions.refreshTree()
@@ -346,9 +358,9 @@ function Settings({ path }: { path: string }) {
         <label className="field">
           <span>Command</span>
           <input
-            value={meta.run?.command ?? ''}
+            value={runObject(meta.run).command}
             placeholder={runInherited ? `${runInherited} (inherited)` : 'npm run dev'}
-            onChange={e => setMeta({ ...meta, run: { ...meta.run, command: e.target.value } })}
+            onChange={e => setMeta({ ...meta, run: { ...runObject(meta.run), command: e.target.value } })}
           />
           <small className="muted">A command line for the shell of the machine it runs on.</small>
         </label>
@@ -357,7 +369,7 @@ function Settings({ path }: { path: string }) {
             <input
               type="checkbox"
               checked={!!meta.run?.close}
-              onChange={e => setMeta({ ...meta, run: { command: meta.run?.command ?? '', close: e.target.checked } })}
+              onChange={e => setMeta({ ...meta, run: { ...runObject(meta.run), close: e.target.checked } })}
             />
             Close the tab when it ends
           </label>

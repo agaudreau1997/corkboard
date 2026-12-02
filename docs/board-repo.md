@@ -22,7 +22,7 @@ moon-base/                  the board repo
         └── cards/
 ```
 
-- **`board.json`**: `key` (the card id prefix, unique in the repo), `title`, `lists` (in order, each `{ id, title }` with an optional `color`, `sort` and `archived`), `codeRepo` (the code repo its cards' commits live in, inherited by child boards), `flow.doing` / `flow.done` (the lists a tackle moves a card to, and the one a session moves it to once it's verified), `promptNotes` (added to every prompt the board sends), `run` (`{ command, close }`: the command line the code repo panel's *Run* starts, and whether its tab closes when it ends; inherited by child boards).
+- **`board.json`**: `key` (the card id prefix, unique in the repo), `title`, `lists` (in order, each `{ id, title }` with an optional `color`, `sort` and `archived`), `codeRepo` (the code repo its cards' commits live in, inherited by child boards), `flow.doing` / `flow.done` (the lists a tackle moves a card to, and the one a session moves it to once it's verified), `promptNotes` (added to every prompt the board sends), `run` (`{ command, close }`: the command line the code repo panel's *Run* starts, and whether its tab closes when it ends; inherited by child boards, which run it in their own code repo).
 - **`cards/<ID>.md`**: one card per file, YAML front matter, then the description in Markdown:
 
   ```markdown

@@ -1023,7 +1023,13 @@ try {
   const runTabs = page.locator('.terminal-tab', { hasText: `Run: ${MAIN.title}` })
   await repoPanel.getByRole('button', { name: 'Run' }).click()
   check(await until(() => runs().length === 1, 15000), 'Run starts the board\'s command')
-  check(realpathSync(runs()[0]) === realpathSync(codeRepo), 'in the code repo\'s main checkout')
+  // The app's folder comes from git, in long names; a Windows runner's temp folder is an 8.3 short
+  // name (RUNNER~1), which only the native realpath expands, and Windows paths ignore case.
+  const samePath = (a, b) => {
+    const [x, y] = [a, b].map(p => realpathSync.native(p))
+    return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
+  }
+  check(samePath(runs()[0], codeRepo), 'in the code repo\'s main checkout')
   check((await runTabs.count()) === 1, `in a tab of its own, named after the board (Run: ${MAIN.title})`)
   check(await until(async () => (await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1), 'while it runs, Run is Stop')
   await repoPanel.getByRole('button', { name: 'Restart' }).click()

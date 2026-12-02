@@ -349,8 +349,11 @@ export const actions = {
     })
     api.on.ptyExit((id, code) => {
       set(s => ({ exited: { ...s.exited, [id]: code }, attention: s.attention.filter(t => t !== id) }))
-      // A board's run that was set to close when it ends.
-      if (get().terminals.find(t => t.id === id)?.closeOnExit) actions.closeTerminal(id)
+      // A board's run that was set to close when it ends, or one a newer run of its board replaced
+      // already (its end came late): a board keeps one run tab.
+      const ended = get().terminals.find(t => t.id === id)
+      const replaced = (t: PtyInfo) => t.kind === 'run' && t.boardKey === ended?.boardKey && t.id !== id
+      if (ended?.closeOnExit || (ended?.kind === 'run' && get().terminals.some(replaced))) actions.closeTerminal(id)
       // `claude update` finished: show the version it left.
       if (get().terminals.find(t => t.id === id)?.title === 'claude update') void actions.refreshClaude()
     })

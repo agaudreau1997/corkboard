@@ -178,15 +178,22 @@ export class PtyManager {
 
   /**
    * Stops what runs in a terminal the way a person would, with Ctrl+C, so a dev server can tidy up;
-   * whatever is still there after `graceMs` is killed. Resolves once the terminal has ended.
+   * whatever is still there after `graceMs` is killed. Resolves once the terminal has ended and the
+   * window was told (its `exit` event), so a restart finds the old run ended and replaces its tab.
+   * The kill keeps the entry, unlike `kill`, for that event to come; a process that outlives even
+   * the kill by `graceMs` is let go of, and the window told it ended all the same.
    */
   stop(id: string, graceMs = 4000): Promise<void> {
     const entry = this.ptys.get(id)
     if (!entry) return Promise.resolve()
     return new Promise(resolve => {
-      const timer = setTimeout(() => {
-        this.kill(id)
-        resolve()
+      let timer = setTimeout(() => {
+        entry.proc.kill()
+        timer = setTimeout(() => {
+          this.kill(id)
+          this.events.exit(id, -1, entry.info, entry.status)
+          resolve()
+        }, graceMs)
       }, graceMs)
       entry.exited.push(() => {
         clearTimeout(timer)

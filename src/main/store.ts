@@ -190,7 +190,7 @@ export class BoardStore {
       board.run = undefined
       for (let at: string | undefined = board.path; at !== undefined && !board.run; at = parentPath(at)) {
         const run = this.boards.get(at)?.meta.run
-        if (run?.command?.trim()) board.run = run
+        if (typeof run?.command === 'string' && run.command.trim()) board.run = run
       }
     }
   }
