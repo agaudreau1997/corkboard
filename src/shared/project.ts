@@ -118,6 +118,39 @@ export function normalizeKey(value: string | undefined): string | undefined {
   return key || undefined
 }
 
+/** The Jira project of a key: `OGC` for `OGC-620`. */
+export function jiraPrefix(key: string | undefined): string | undefined {
+  return normalizeKey(key)?.match(/^(.+)-\d+$/)?.[1]
+}
+
+/** The distinct Jira projects of some keys, in the order they first come. */
+export function jiraPrefixes(keys: (string | undefined)[]): string[] {
+  return [...new Set(keys.map(jiraPrefix).filter((prefix): prefix is string => !!prefix))]
+}
+
+/**
+ * The Jira keys among `keys` whose project prefix is the board's card prefix (`OGC-620` on a board
+ * of `OGC-…` cards): then a card id and a Jira key look alike, and once the card numbers reach the
+ * Jira numbers the same string can be both.
+ */
+export function sharedPrefixKeys(boardKey: string, keys: (string | undefined)[]): string[] {
+  const prefix = boardKey.trim().toUpperCase()
+  if (!prefix) return []
+  return [...new Set(keys.map(normalizeKey).filter((key): key is string => !!key && jiraPrefix(key) === prefix))]
+}
+
+/**
+ * A card prefix for a work board that no Jira project of the project uses: the one asked for when
+ * it is free, else it with a `B` (for board) added, `OGCB` for `OGC`, then a number, within the
+ * eight characters a key may have.
+ */
+export function freeBoardKey(key: string, jira: string[]): string {
+  const taken = new Set(jira.map(prefix => prefix.toUpperCase()))
+  const wanted = key.trim().toUpperCase()
+  const fitted = (suffix: string) => `${wanted.slice(0, 8 - suffix.length)}${suffix}`
+  return ['', 'B', 'B2', 'B3', 'B4'].map(fitted).find(candidate => !taken.has(candidate)) ?? fitted('B')
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

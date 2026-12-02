@@ -5,7 +5,7 @@ import { ProjectMark } from './ProjectMark'
 import { KanbanView } from './KanbanView'
 import { MapView } from './MapView'
 import { TableView } from './TableView'
-import { discussItems, tackleAllItems } from '../menus'
+import { discussItems, linkItems, tackleAllItems } from '../menus'
 import { openContextMenu } from './ContextMenu'
 import { RepoPanel } from './RepoPanel'
 
@@ -71,7 +71,7 @@ export function BoardPane({ path }: { path: string }) {
         {selected.length > 0 && (
           <div className="selection-bar">
             <span>{selected.length} selected</span>
-            {/* One card is tackled or discussed from its own menu; these are for several. */}
+            {/* One card is tackled, discussed or linked from its own menu; these are for several. */}
             {selected.length > 1 && (
               <>
                 <button
@@ -96,6 +96,17 @@ export function BoardPane({ path }: { path: string }) {
                   }}
                 >
                   Discuss ▾
+                </button>
+                <button
+                  onClick={e => {
+                    const r = e.currentTarget.getBoundingClientRect()
+                    openContextMenu(
+                      { clientX: r.left, clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} },
+                      linkItems(board, selected),
+                    )
+                  }}
+                >
+                  Link ▾
                 </button>
               </>
             )}

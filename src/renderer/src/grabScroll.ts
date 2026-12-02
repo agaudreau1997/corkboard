@@ -6,9 +6,10 @@ const INTERACTIVE = '.card, .divider-card, .column-head, button, input, textarea
 /**
  * Drag the empty parts of a scroller to pan it, with a little momentum on release: sideways
  * across the board, and up and down inside the column under the pointer. Cards and controls keep
- * their own pointer handling (dnd-kit owns a card's drag).
+ * their own pointer handling (dnd-kit owns a card's drag). A press on empty space released
+ * without moving is a click on it, handed to `onTap`; the end of a pan is not.
  */
-export function useGrabScroll(ref: RefObject<HTMLElement | null>) {
+export function useGrabScroll(ref: RefObject<HTMLElement | null>, onTap?: (target: HTMLElement) => void) {
   const [grabbing, setGrabbing] = useState(false)
   const state = useRef<{
     id: number
@@ -17,6 +18,7 @@ export function useGrabScroll(ref: RefObject<HTMLElement | null>) {
     left: number
     top: number
     column: HTMLElement | null
+    target: HTMLElement
     vx: number
     vy: number
     t: number
@@ -38,6 +40,7 @@ export function useGrabScroll(ref: RefObject<HTMLElement | null>) {
       left: el.scrollLeft,
       top: column?.scrollTop ?? 0,
       column,
+      target: e.target as HTMLElement,
       vx: 0,
       vy: 0,
       t: performance.now(),
@@ -72,6 +75,7 @@ export function useGrabScroll(ref: RefObject<HTMLElement | null>) {
     const s = state.current
     const el = ref.current
     state.current = null
+    if (s && !s.moved && e.type === 'pointerup') onTap?.(s.target)
     if (!s || !el || !s.moved) return
     setGrabbing(false)
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)

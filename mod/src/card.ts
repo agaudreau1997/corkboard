@@ -6,6 +6,8 @@
 // four keys and the body. A card file is `---`, front matter, `---`, then the description, written
 // by the app's `serializeCard`, so the keys it reads are one per line.
 
+import type { BoardCards } from './guard'
+
 export type Commit = { sha: string; subject: string }
 
 /** A card as the pane draws it. */
@@ -61,6 +63,35 @@ export function fileCommands(file: string): string[][] {
     ['sh', '-c', 'cat -- "$1"', 'sh', file],
     ['cmd', '/c', 'type', file],
   ]
+}
+
+/**
+ * The host commands that print every card file's `id:` and `jira:` lines, each after its file's
+ * path, for the guard of a work project (`BoardCards` in `guard.ts`). They are read live from the
+ * files rather than asked of the app, so a key set a moment ago counts and a closed app does not
+ * matter. A POSIX shell first, then `cmd.exe`; `findstr` names the file the way `grep -H` does.
+ */
+export function boardCommands(boardDir: string): string[][] {
+  const separator = boardDir.includes('\\') && !boardDir.includes('/') ? '\\' : '/'
+  const cards = `${boardDir.replace(/[\\/]$/, '')}${separator}cards`
+  return [
+    ['sh', '-c', 'grep -H -e "^id:" -e "^jira:" -- "$1"/*.md', 'sh', cards],
+    ['cmd', '/c', 'findstr', '/b', '/c:id:', '/c:jira:', `${cards}${separator}*.md`],
+  ]
+}
+
+/** The card ids (the names of the files) and Jira keys out of what `boardCommands` printed. */
+export function parseBoardCards(stdout: string): BoardCards {
+  const ids = new Set<string>()
+  const jira = new Set<string>()
+  for (const line of stdout.replace(/\r/g, '').split('\n')) {
+    const found = /(?:^|[\\/])([^\\/:]+)\.md:(id|jira):[ \t]*(.*)$/.exec(line)
+    if (!found) continue
+    ids.add(found[1].toUpperCase())
+    const value = unquote(found[3].trim()).toUpperCase()
+    if (found[2] === 'jira' && value) jira.add(value)
+  }
+  return { ids: [...ids], jira: [...jira] }
 }
 
 /** A card out of what `get_card` answered. */

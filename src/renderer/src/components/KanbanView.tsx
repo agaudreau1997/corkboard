@@ -93,7 +93,9 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
   const [adding, setAdding] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  const grab = useGrabScroll(scroller)
+  // A click on the board's empty space, between lists or below their cards, clears the
+  // selection; a collapsed list is a header, and expands instead.
+  const grab = useGrabScroll(scroller, target => target.closest('.column.collapsed') || actions.clearSelection(board.path))
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
   const byId = useMemo(() => new Map(board.cards.map(c => [c.id, c])), [board.cards])
