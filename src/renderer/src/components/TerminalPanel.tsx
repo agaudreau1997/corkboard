@@ -5,14 +5,17 @@ import { useEffect, useMemo, useRef } from 'react'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
 import type { ProjectNode, ProjectTheme, PtyInfo, TerminalStatus } from '@shared/types'
 import { actions, api, attachTerminalSink, projectIdOf, useStore } from '../state'
-import { repaint } from '../theme'
+import { repaint, useProjectTheme } from '../theme'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
 import { TabStrip, useTabDrag } from './TabStrip'
 
 export function TerminalPanel() {
-  const terminals = useStore(s => s.terminals)
+  const all = useStore(s => s.terminals)
+  const poppedOut = useStore(s => s.poppedOut)
+  // A tab in a window of its own leaves the strip; its status still counts here.
+  const terminals = useMemo(() => all.filter(t => !poppedOut.includes(t.id)), [all, poppedOut])
   const active = useStore(s => s.activeTerminal)
   const open = useStore(s => s.terminalOpen)
   const height = useStore(s => s.terminalHeight)
@@ -51,7 +54,11 @@ export function TerminalPanel() {
         {attention.length > 0 && (
           <button
             className="terminal-finished"
-            onClick={() => useStore.setState({ activeTerminal: attention[0], terminalOpen: true })}
+            onClick={() =>
+              poppedOut.includes(attention[0])
+                ? actions.popOutTerminal(attention[0]) // brings its window up
+                : useStore.setState({ activeTerminal: attention[0], terminalOpen: true })
+            }
             title={
               attention.length === 1
                 ? 'Claude finished in a tab you have not looked at: show it'
@@ -79,7 +86,11 @@ export function TerminalPanel() {
         ))}
         {!terminals.length && (
           <p className="muted pad">
-            No terminals. Tackling a card opens one here; + opens a shell in the board's code repo.
+            {poppedOut.length
+              ? poppedOut.length === 1
+                ? 'One terminal is in a window of its own: its Dock back, or closing that window, puts it here again.'
+                : `${poppedOut.length} terminals are in windows of their own: Dock back, or closing a window, puts its terminal here again.`
+              : "No terminals. Tackling a card opens one here; + opens a shell in the board's code repo."}
           </p>
         )}
       </div>
@@ -119,6 +130,13 @@ function TerminalTab({ info, active }: { info: PtyInfo; active: boolean }) {
         e.preventDefault()
         void actions.requestCloseTerminal(info.id)
       }}
+      onContextMenu={e =>
+        openContextMenu(e, [
+          { label: 'Pop out', onSelect: () => actions.popOutTerminal(info.id) },
+          'separator',
+          { label: 'Close', danger: true, onSelect: () => void actions.requestCloseTerminal(info.id) },
+        ])
+      }
       title={[info.title, kind?.label, state.label, project?.name, info.worktree ?? info.cwd].filter(Boolean).join('\n')}
     >
       <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
@@ -140,6 +158,44 @@ function TerminalTab({ info, active }: { info: PtyInfo; active: boolean }) {
       >
         ×
       </button>
+    </div>
+  )
+}
+
+/**
+ * A tab popped out into its own window: the window shows that terminal alone, under a header with
+ * the tab's marks and Dock back. Docking closes the window, which main takes as the tab coming back.
+ */
+export function TerminalPopout() {
+  const info = useStore(s => s.terminals[0])
+  const status = useStore(s => (info ? s.terminalStatus[info.id] : undefined))
+  const exitCode = useStore(s => (info ? s.exited[info.id] : undefined))
+  const project = useTerminalProject(info?.boardKey)
+  const colors = terminalColors(useTerminalTheme(info?.boardKey))
+  useProjectTheme(info?.boardKey ? projectIdOf(info.boardKey) : undefined)
+  if (!info) return <div className="splash">Loading…</div>
+  const state = tabState(status, exitCode, false)
+  const kind = tabKind(info)
+  return (
+    <div className="terminal-popout" style={{ background: colors.background }}>
+      <div className="terminal-tabs">
+        <div className={`terminal-tab active${exitCode !== undefined ? ' exited' : ''}`} title={info.worktree ?? info.cwd}>
+          <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
+          {kind && (
+            <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
+              {kind.glyph}
+            </i>
+          )}
+          <ProjectMark project={project} />
+          <span className="term-title">{info.title}</span>
+        </div>
+        <button className="ghost small popout-dock" onClick={() => window.close()} title="Put this terminal back in the panel">
+          Dock back
+        </button>
+      </div>
+      <div className="terminal-body">
+        <XTerm info={info} visible />
+      </div>
     </div>
   )
 }

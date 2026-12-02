@@ -1722,6 +1722,50 @@ try {
   await clickRow('docs', true)
   check(!!(await until(() => openedUrls().includes('https://example.com/osc8'))), 'Ctrl+click opens an OSC 8 link from a terminal')
 
+  // A tab popped out into its own window keeps its shell and what it printed, and docks back.
+  // Read after two frames: a terminal gets its focus on a frame, and one hidden loses it on one.
+  const xtermFocused = p =>
+    p.evaluate(
+      () =>
+        new Promise(resolve =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(document.activeElement?.classList.contains('xterm-helper-textarea') ?? false)),
+          ),
+        ),
+    )
+  const tabsBeforePop = await page.locator('.terminal-tab').count()
+  const popTab = page.locator('.terminal-tab').last()
+  const popTitle = await popTab.locator('.term-title').textContent()
+  const popWindow = app.waitForEvent('window')
+  await popTab.click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Pop out' }).click()
+  const pop = await popWindow
+  check(!!(await until(async () => (await page.locator('.terminal-tab').count()) === tabsBeforePop - 1)), 'Pop out takes the tab out of the panel')
+  const popRows = pop.locator('.xterm-rows')
+  check(!!(await until(async () => ((await popRows.textContent()) ?? '').includes('example.com/plain'), 10000)), 'its window starts from what the shell printed so far')
+  check((await pop.title()) === popTitle, `the window is titled after the tab (${await pop.title()})`)
+  check(!!(await until(() => xtermFocused(pop), 10000)), 'and its terminal has the focus')
+  await pop.keyboard.type('echo popped-$((5*5))\n')
+  check(!!(await until(async () => ((await popRows.textContent()) ?? '').includes('popped-25'), 10000)), 'typing in the pop-out reaches the shell')
+  await pop.screenshot({ path: path.join(shots, '06-terminal-popout.png') })
+  await pop.getByRole('button', { name: 'Dock back' }).click()
+  check(!!(await until(async () => (await page.locator('.terminal-tab').count()) === tabsBeforePop)), 'Dock back puts the tab back in the panel')
+  check(
+    ((await page.locator('.terminal-tab.active .term-title').textContent()) === popTitle),
+    'at the end of the strip, in front',
+  )
+  const dockedRows = page.locator('.xterm-host:visible .xterm-rows')
+  check(
+    !!(await until(async () => {
+      const text = (await dockedRows.textContent()) ?? ''
+      return text.includes('popped-25') && text.includes('example.com/plain')
+    }, 10000)),
+    'with everything it printed, in the panel and in its window',
+  )
+  check(!!(await until(() => xtermFocused(page), 10000)), 'the docked terminal takes the focus')
+  await page.keyboard.type('echo docked-$((3*3))\n')
+  check(!!(await until(async () => ((await dockedRows.textContent()) ?? '').includes('docked-9'), 10000)), 'and its shell runs on')
+
   // Each tab's icon follows the title Claude Code sets; a turn that ends out of sight stands out.
   const shellTab = page.locator('.terminal-tab').last()
   const shellIcon = () => shellTab.locator('.term-status').getAttribute('class')
