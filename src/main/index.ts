@@ -30,7 +30,7 @@ import type {
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { desktopAvailable, openUrl } from './desktop'
-import { codeCommits, CodeRepoWatch, commitFiles, pullRepo, pushRepo } from './git'
+import { codeCommits, CodeRepoWatch, commitFiles, pullRepo, pushRepo, type WatchedRepo } from './git'
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
 import { modDir } from './mod'
@@ -66,8 +66,8 @@ const send = (channel: string, ...args: unknown[]) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
 }
 
-// The code repo panel's repo: the active tab's board's code repo, watched while it is shown.
-const repoWatch = new CodeRepoWatch((key, status) => send('git:repoStatus', key, status))
+// The code repo panel's repos: the active tab's board's code repos, watched while it is shown.
+const repoWatch = new CodeRepoWatch((key, statuses) => send('git:repoStatus', key, statuses))
 
 // Terminal tabs in windows of their own (src/main/popout.ts). The main window still hears every
 // tab's status and end, for the panel's marks; a pop-out hears its own tab's, to draw its header.
@@ -269,6 +269,20 @@ function codeRepoOf(key: string): string | undefined {
   return project.store.board(rel).codeRepo
 }
 
+/** A board's code repos that are on this machine, main first. */
+function reposOf(key: string): WatchedRepo[] {
+  const { project, rel } = projectOf(key)
+  return (project.store.board(rel).repos ?? []).flatMap(r => (r.path && existsSync(r.path) ? [{ name: r.name, path: r.path }] : []))
+}
+
+/** One of a board's code repos by name (none: the main one), or an error when it isn't here. */
+function repoOf(key: string, name?: string): string {
+  const repos = reposOf(key)
+  const repo = name ? repos.find(r => r.name === name) : repos[0]
+  if (!repo) throw new Error(name ? `This board has no code repo ${name} here.` : 'This board has no code repo here.')
+  return repo.path
+}
+
 async function pickFolder(title: string): Promise<string | null> {
   if (process.env.CORKBOARD_PICK_FOLDER) return process.env.CORKBOARD_PICK_FOLDER
   const result = await dialog.showOpenDialog(win!, { title, properties: ['openDirectory', 'createDirectory'] })
@@ -421,8 +435,10 @@ function registerIpc(): void {
     send('boards:treeChanged')
   })
 
+  // The key is a board's (its main repo) or `<board>#<repo name>` (another of its repos).
   ipcMain.handle('config:setCodeRepo', async (_e, key: string, repo: string | null) => {
-    const { project } = projectOf(key)
+    const board = key.split('#')[0]
+    const { project } = projectOf(board)
     const config = await writeConfig(c => {
       const codeRepos = { ...(c.codeRepos ?? {}) }
       if (repo) codeRepos[key] = repo
@@ -431,7 +447,7 @@ function registerIpc(): void {
     })
     project.setCodeRepo(project.codeRepo, localReposFor(config, project.id))
     commitCache.clear()
-    return projectOf(key).project.board(projectOf(key).rel)
+    return projectOf(board).project.board(projectOf(board).rel)
   })
   ipcMain.handle('config:pickFolder', (_e, title: string) => pickFolder(title))
   ipcMain.handle('config:pickFile', (_e, title: string) => pickFile(title))
@@ -543,37 +559,38 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('git:cardCommits', async (_e, key: string) => {
-    const repo = codeRepoOf(key)
-    if (!repo || !existsSync(repo)) return []
+    const repos = reposOf(key)
+    if (!repos.length) return []
     // A work project's cards are also found by their Jira keys, so the cache is per set of keys.
     const { project, rel } = projectOf(key)
     const keys = project.store.settings.work
       ? project.store.board(rel).cards.flatMap(c => (c.jira ? [c.jira.toUpperCase()] : [])).sort()
       : []
-    const cacheKey = `${repo}\0${keys.join(',')}`
+    const cacheKey = `${repos.map(r => r.path).join('\0')}\0${keys.join(',')}`
     const cached = commitCache.get(cacheKey)
     if (cached && Date.now() - cached.at < 10_000) return cached.commits
-    const commits = await codeCommits(repo, keys).catch(() => [])
+    // Each repo's commits, named by their repo when there are several; newest first across them.
+    const several = repos.length > 1
+    const lists = await Promise.all(
+      repos.map(r => codeCommits(r.path, keys).then(list => (several ? list.map(c => ({ ...c, repo: r.name })) : list), () => [])),
+    )
+    const commits = lists.flat().sort((a, b) => b.date.localeCompare(a.date))
     commitCache.set(cacheKey, { at: Date.now(), commits })
     return commits
   })
-  ipcMain.handle('git:commitFiles', async (_e, key: string, sha: string) => {
-    const repo = codeRepoOf(key)
-    return repo ? commitFiles(repo, sha) : []
+  ipcMain.handle('git:commitFiles', async (_e, key: string, sha: string, repo?: string) => {
+    const dir = reposOf(key).find(r => (repo ? r.name === repo : true))?.path
+    return dir ? commitFiles(dir, sha) : []
   })
   // The code repo panel: none for a board without a code repo here, or one that isn't a git repo.
-  ipcMain.handle('git:watchRepo', (_e, key: string | null) => repoWatch.watch(key, key ? codeRepoOf(key) : undefined))
-  ipcMain.handle('git:push', async (_e, key: string) => {
-    const repo = codeRepoOf(key)
-    if (!repo) throw new Error('This board has no code repo here.')
-    const status = await pushRepo(repo)
+  ipcMain.handle('git:watchRepo', (_e, key: string | null) => repoWatch.watch(key, key ? reposOf(key) : []))
+  ipcMain.handle('git:push', async (_e, key: string, name?: string) => {
+    const status = await pushRepo(repoOf(key, name))
     repoWatch.refresh()
     return status
   })
-  ipcMain.handle('git:pull', async (_e, key: string) => {
-    const repo = codeRepoOf(key)
-    if (!repo) throw new Error('This board has no code repo here.')
-    const result = await pullRepo(repo)
+  ipcMain.handle('git:pull', async (_e, key: string, name?: string) => {
+    const result = await pullRepo(repoOf(key, name))
     commitCache.clear()
     repoWatch.refresh()
     return result

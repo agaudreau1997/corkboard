@@ -232,9 +232,10 @@ export function register(on: On): void {
 
   // The card-id rule on the Bash calls this session makes (mod/src/guard.ts): a personal
   // project's commits carry a `Card:` trailer, and a work project's repo never sees a card id.
-  // Only the session's own code repo is judged — a command on another repo, and anything in the
-  // board repo, are left alone — and a `{ deny }` goes back to the model as the reason to fix the
-  // command and run it again.
+  // Only the session's own code repos are judged (the one it runs in, and the others it was given
+  // when its cards span several) — a command on another repo, and anything in the board repo, are
+  // left alone — and a `{ deny }` goes back to the model as the reason to fix the command and run
+  // it again.
   //
   // Every call then runs, and one that waited for the person to allow it hands the tab back to
   // working once the last such dialog is answered.
@@ -258,14 +259,17 @@ export function register(on: On): void {
             work: session.work,
             keys: shown.flatMap(card => (card.jira ? [card.jira] : [])),
             repo,
+            repos: session.repos,
           }
           let verdict = guard(command, judged, files)
-          // A work refusal is judged again against the board's card files, read now: the string
-          // may be a card's Jira key that shares the board's prefix, set on the card a moment ago.
-          // Only a command that would be refused pays for the read.
-          if (verdict && session.work && session.boardDir) {
+          // A work refusal is judged again against the card files of every board in the board
+          // repo, read now: the string may be a card's Jira key that shares the board's prefix, set
+          // on the card a moment ago. Every board, because a card moved to another one keeps its
+          // id. Only a command that would be refused pays for the read, and without the repo's
+          // folder (a build that did not set it) the refusal stands as it is.
+          if (verdict && session.work && session.boardRoot) {
             let board: BoardCards | undefined
-            for (const argv of boardCommands(session.boardDir)) {
+            for (const argv of boardCommands(session.boardRoot)) {
               const printed = await $.process.run(argv).catch(() => undefined)
               if (printed?.exitCode !== 0) continue
               board = parseBoardCards(printed.stdout)

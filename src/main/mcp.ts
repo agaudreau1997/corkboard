@@ -190,7 +190,7 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
   mcp.registerTool(
     'get_card',
     {
-      description: 'A card by id, on any board: title, list, description, labels, links, after (the cards to do before it), due, jira, updated.',
+      description: "A card by id, on any board: title, list, description, labels, links, after (the cards to do before it), due, jira, repos (the board's code repos its work touches, when it names any), updated.",
       inputSchema: { id, board: board.optional() },
       annotations: { readOnlyHint: true },
     },
@@ -242,6 +242,10 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
         due: z.string().nullable().optional().describe('A date (2026-11-02) or an ISO time.'),
         complete: z.boolean().optional(),
         jira: z.string().nullable().optional().describe('The Jira issue key, e.g. SPDI-42.'),
+        repos: z
+          .array(z.string())
+          .optional()
+          .describe("The names of the board's code repos its work touches (board.json's repos), replacing the ones it has; empty: all of them."),
       },
     },
     a => run(() => tools.updateCard(a)),

@@ -76,11 +76,11 @@ const api: CorkboardApi = {
   },
   git: {
     cardCommits: boardPath => invoke('git:cardCommits', boardPath),
-    commitFiles: (boardPath, sha) => invoke('git:commitFiles', boardPath, sha),
+    commitFiles: (boardPath, sha, repo) => invoke('git:commitFiles', boardPath, sha, repo),
     commitBoardNow: () => invoke('git:commitBoardNow'),
     watchRepo: boardPath => invoke('git:watchRepo', boardPath),
-    push: boardPath => invoke('git:push', boardPath),
-    pull: boardPath => invoke('git:pull', boardPath),
+    push: (boardPath, repo) => invoke('git:push', boardPath, repo),
+    pull: (boardPath, repo) => invoke('git:pull', boardPath, repo),
   },
   pty: {
     create: opts => invoke('pty:create', opts),

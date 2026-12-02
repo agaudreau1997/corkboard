@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RepoStatus } from '@shared/types'
-import { CodeRepoWatch, parseStatus, pullRepo, pushRepo, repoStatus } from '../src/main/git'
+import { addWorktree, CodeRepoWatch, parseStatus, pullRepo, pushRepo, repoStatus } from '../src/main/git'
 
 describe('parseStatus', () => {
   it('reads the branch, its upstream and how far apart they are', () => {
@@ -55,7 +55,9 @@ describe('push and pull', () => {
     run(path.join(dir, 'code'), 'remote', 'add', 'origin', path.join(dir, 'remote.git'))
   })
 
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  // A watch stopped mid-read can leave a `git status` running in the folder for a moment, and
+  // Windows refuses to remove a folder a process still has open (EPERM): try again until it ends.
+  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
   it('a missing folder or one that is not a repo has no status', async () => {
     expect(await repoStatus(path.join(dir, 'nowhere'))).toBeNull()
@@ -103,10 +105,10 @@ describe('push and pull', () => {
     await pushRepo(code)
     const tree = path.join(dir, 'tree')
     run(code, 'worktree', 'add', '-q', '-b', 'side', tree)
-    const seen: (RepoStatus | null)[] = []
-    const watch = new CodeRepoWatch((_key, status) => seen.push(status), Infinity, 50)
+    const seen: (RepoStatus | undefined)[] = []
+    const watch = new CodeRepoWatch((_key, statuses) => seen.push(statuses[0]), Infinity, 50)
     try {
-      expect(await watch.watch('p:board', tree)).toMatchObject({ branch: 'side', ahead: 0 })
+      expect(await watch.watch('p:board', [{ name: 'code', path: tree }])).toMatchObject([{ name: 'code', branch: 'side', ahead: 0 }])
       run(tree, 'branch', '-q', '--set-upstream-to=origin/main')
       commit(tree, 'In the worktree')
       const end = Date.now() + 5000
@@ -115,5 +117,45 @@ describe('push and pull', () => {
     } finally {
       watch.stop()
     }
+  })
+
+  it('watches every code repo of a board, by its name there, and leaves out one that is not a repo', async () => {
+    const code = path.join(dir, 'code')
+    run(dir, 'init', '-q', '-b', 'master', 'engine')
+    const engine = path.join(dir, 'engine')
+    commit(engine, 'Engine')
+    const seen: RepoStatus[][] = []
+    const watch = new CodeRepoWatch((_key, statuses) => seen.push(statuses), Infinity, 50)
+    try {
+      const repos = [
+        { name: 'game', path: code },
+        { name: 'engine', path: engine },
+        { name: 'docs', path: path.join(dir, 'nowhere') },
+      ]
+      expect(await watch.watch('p:board', repos)).toMatchObject([
+        { name: 'game', branch: 'main' },
+        { name: 'engine', branch: 'master' },
+      ])
+      commit(engine, 'Engine fix')
+      const end = Date.now() + 5000
+      while (!seen.length && Date.now() < end) await new Promise(r => setTimeout(r, 50))
+      expect(seen.at(-1)?.map(s => s.name)).toEqual(['game', 'engine'])
+    } finally {
+      watch.stop()
+    }
+  })
+
+  it("a session's worktree of another repo: Claude Code's place and branch, reused, and ignored", async () => {
+    const code = path.join(dir, 'code')
+    const tree = await addWorktree(code, 'card-g-1')
+    expect(tree).toBe(path.join(code, '.claude', 'worktrees', 'card-g-1'))
+    expect(run(tree, 'branch', '--show-current')).toBe('worktree-card-g-1\n')
+    expect(await addWorktree(code, 'card-g-1')).toBe(tree)
+    // The folder sits in the checkout, which doesn't show it as a change.
+    expect((await repoStatus(code))?.changed).toBe(0)
+    // A branch left from before (its worktree removed) is checked out again.
+    run(code, 'worktree', 'remove', tree)
+    expect(await addWorktree(code, 'card-g-1')).toBe(tree)
+    expect(run(tree, 'branch', '--show-current')).toBe('worktree-card-g-1\n')
   })
 })

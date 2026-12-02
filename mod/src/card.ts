@@ -66,30 +66,51 @@ export function fileCommands(file: string): string[][] {
 }
 
 /**
- * The host commands that print every card file's `id:` and `jira:` lines, each after its file's
- * path, for the guard of a work project (`BoardCards` in `guard.ts`). They are read live from the
+ * The host commands that print the front-matter fences and the `id:` and `jira:` lines of every
+ * card file in the board repo, each after its file's path and line number, for the guard of a work
+ * project (`BoardCards` in `guard.ts`). Every board is read, not only the session's: a card moved
+ * to another board keeps its id, and that id must still count as one. They are read live from the
  * files rather than asked of the app, so a key set a moment ago counts and a closed app does not
- * matter. A POSIX shell first, then `cmd.exe`; `findstr` names the file the way `grep -H` does.
+ * matter. A POSIX shell first, then `cmd.exe`; `findstr /s /n` names the file and the line the way
+ * `grep -rHn` does. What is not a card file (a README, a `.md` outside a `cards/` folder) is
+ * printed too and left out by `parseBoardCards`.
  */
-export function boardCommands(boardDir: string): string[][] {
-  const separator = boardDir.includes('\\') && !boardDir.includes('/') ? '\\' : '/'
-  const cards = `${boardDir.replace(/[\\/]$/, '')}${separator}cards`
+export function boardCommands(boardRoot: string): string[][] {
+  const separator = boardRoot.includes('\\') && !boardRoot.includes('/') ? '\\' : '/'
+  const root = boardRoot.replace(/[\\/]$/, '')
   return [
-    ['sh', '-c', 'grep -H -e "^id:" -e "^jira:" -- "$1"/*.md', 'sh', cards],
-    ['cmd', '/c', 'findstr', '/b', '/c:id:', '/c:jira:', `${cards}${separator}*.md`],
+    ['sh', '-c', 'grep -rHn --include=\'*.md\' --exclude-dir=.git -e "^---" -e "^id:" -e "^jira:" -- "$1"', 'sh', root],
+    ['cmd', '/c', 'findstr', '/s', '/n', '/b', '/l', '/c:---', '/c:id:', '/c:jira:', `${root}${separator}*.md`],
   ]
 }
 
-/** The card ids (the names of the files) and Jira keys out of what `boardCommands` printed. */
+/**
+ * The card ids and Jira keys out of what `boardCommands` printed. Every file in a `cards/` folder
+ * is a card whose id is its name; its `id:` and `jira:` count only between the fences that open
+ * its first line and close the front matter, so a description line reading `jira: OGC-39` makes
+ * no card id a Jira key.
+ */
 export function parseBoardCards(stdout: string): BoardCards {
   const ids = new Set<string>()
   const jira = new Set<string>()
+  // Where each file is: before its front matter, in it, or past it. The lines come in file order.
+  const state = new Map<string, 'in' | 'out'>()
   for (const line of stdout.replace(/\r/g, '').split('\n')) {
-    const found = /(?:^|[\\/])([^\\/:]+)\.md:(id|jira):[ \t]*(.*)$/.exec(line)
-    if (!found) continue
-    ids.add(found[1].toUpperCase())
-    const value = unquote(found[3].trim()).toUpperCase()
-    if (found[2] === 'jira' && value) jira.add(value)
+    const found = /^(.*?)\.md:(\d+):(.*)$/.exec(line)
+    const card = found && /(?:^|[\\/])cards[\\/]([^\\/]+)$/.exec(found[1])
+    if (!found || !card) continue
+    ids.add(card[1].toUpperCase())
+    const [file, number, text] = [found[1], Number(found[2]), found[3]]
+    if (text.trimEnd() === '---') {
+      state.set(file, number === 1 ? 'in' : 'out')
+      continue
+    }
+    if (state.get(file) !== 'in') continue
+    const key = /^(id|jira):[ \t]*(.*)$/.exec(text)
+    const value = key ? unquote(key[2].trim()).toUpperCase() : ''
+    if (!key || !value) continue
+    if (key[1] === 'id') ids.add(value)
+    else jira.add(value)
   }
   return { ids: [...ids], jira: [...jira] }
 }

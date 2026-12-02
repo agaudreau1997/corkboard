@@ -14,7 +14,7 @@ import {
   slugify,
   sortCards,
 } from '@shared/cardfile'
-import { tacklePrompt, sessionName } from '@shared/prompts'
+import { discussPrompt, tacklePrompt, sessionName, untanglePrompt } from '@shared/prompts'
 import type { BoardMeta, Card } from '@shared/types'
 
 const base: Card = {
@@ -107,6 +107,16 @@ describe('card files', () => {
     const before = serializeCard(base).split('\n')
     expect(serializeCard({ ...base, uid }).split('\n').filter(l => !before.includes(l))).toEqual([`uid: ${uid}`])
     expect(serializeCard(base)).not.toMatch(/uid|renumbered/)
+  })
+
+  it('round-trips the code repos a card touches, after the keys an older build knew', () => {
+    const card = { ...base, uid: 'u1', renumbered: [{ from: 'RS-7', at: '2026-11-01T10:00:00.000Z' }], repos: ['game', 'engine'], extra: { mine: 1 } }
+    const text = serializeCard(card)
+    expect(text).toContain('\n    at: 2026-11-01T10:00:00.000Z\nrepos:\n  - game\n  - engine\nmine: 1\n---\n')
+    expect(parseCard(text)).toEqual(card)
+    expect(serializeCard(parseCard(text))).toBe(text)
+    expect(serializeCard({ ...base, repos: [] })).not.toContain('repos')
+    expect(parseCard(serializeCard(base)).repos).toBeUndefined()
   })
 
   it('keeps a move a one-line diff', () => {
@@ -337,6 +347,65 @@ describe('tackle prompts', () => {
   })
 })
 
+describe('prompts of a board with several code repos', () => {
+  const meta: BoardMeta = { key: 'RS', title: 'Robot shooter', lists: [{ id: 'done', title: 'Done' }], flow: { done: 'done' } }
+  const repos = [
+    { name: 'game', path: '/c/game', about: 'the game' },
+    { name: 'engine', path: '/c/godot', about: 'the Godot engine fork it builds on' },
+  ]
+  const ctx = {
+    meta,
+    boardRoot: '/b',
+    cardFile: (id: string) => `/b/rs/cards/${id}.md`,
+    linkTitle: () => undefined,
+    cloud: false,
+    repos,
+  }
+
+  it('names each repo, where it is, the one it starts in and what it is', () => {
+    const prompt = tacklePrompt([base], ctx)
+    expect(prompt).toContain(
+      'This work spans 2 code repos:\n- game (/c/game; you start here): the game\n- engine (/c/godot): the Godot engine fork it builds on',
+    )
+    expect(tacklePrompt([base], { ...ctx, repos: undefined })).not.toContain('code repos')
+  })
+
+  it('a personal project: the trailer in every repo, the fork included', () => {
+    const prompt = tacklePrompt([base], ctx)
+    expect(prompt).toContain(
+      "Put a `Card: RS-886` trailer on every commit you make for this card, in every one of the code repos above: a fork of another project's repo included, where the trailer stays in the fork's history.",
+    )
+    const two = tacklePrompt([base, { ...base, id: 'RS-12' }], ctx)
+    expect(two).toContain('naming the card the commit is for, in every one of the code repos above')
+  })
+
+  it('a work project: no card id in any of them', () => {
+    const prompt = tacklePrompt([{ ...base, jira: 'SPDI-4' }], { ...ctx, work: true })
+    expect(prompt).toContain('That holds in every one of the code repos above.')
+    expect(prompt).not.toContain('Card: RS-886')
+    expect(prompt).not.toContain("fork's history")
+  })
+
+  it('in the cloud: the repos by name and what they are, no paths', () => {
+    const prompt = tacklePrompt([base], { ...ctx, cloud: true })
+    expect(prompt).toContain('- game: the game\n- engine: the Godot engine fork it builds on')
+    expect(prompt).not.toContain('/c/')
+  })
+
+  it('one repo of several: says which', () => {
+    const prompt = tacklePrompt([base], { ...ctx, repos: [repos[1]] })
+    expect(prompt).toContain("This board's cards span several code repos; this work is in one of them:\n- engine (/c/godot; you start here)")
+    expect(prompt).not.toContain('in every one of the code repos')
+  })
+
+  it('a discussion and an untangle name them too', () => {
+    expect(discussPrompt([base], ctx)).toContain('These cards span 2 code repos:\n- game (/c/game; you start here)')
+    const renumbered = { ...base, renumbered: [{ from: 'RS-7', at: '2026-11-01T10:00:00.000Z' }] }
+    expect(untanglePrompt([renumbered], ctx)).toContain('In each of the code repos /c/game, /c/godot, find the commits')
+    expect(untanglePrompt([renumbered], { ...ctx, repos: undefined, codeRepo: '/c/game' })).toContain('In the code repo /c/game, find')
+  })
+})
+
 describe('tackle prompts of an ordered run', () => {
   const meta: BoardMeta = { key: 'RS', title: 'Game', lists: [{ id: 'todo', title: 'To do' }] }
   const ctx = { meta, boardRoot: '/b', cardFile: (id: string) => `/b/game/cards/${id}.md`, linkTitle: () => undefined, cloud: false }
@@ -551,5 +620,17 @@ describe('the local session command', () => {
       expect(parsed.opts['--session-id']).toBe('id')
     }
     expect(localCommand({ claude: 'claude', boardRoot: '/b', name: 'n', sessionId: 'id', prompt: 'p' })).not.toContain('--mcp-config')
+  })
+
+  it("adds the other code repos' folders beside the board repo, and a resume adds them again", async () => {
+    const { localCommand, resumeCommand } = await import('../src/main/tackle')
+    const argv = localCommand({ claude: 'claude', boardRoot: '/b', dirs: ['/c/godot/.claude/worktrees/w'], name: 'n', sessionId: 'id', worktree: 'w', mcpConfig: '/p/mcp.json', prompt: 'Tackle' })
+    const parsed = parse(argv)
+    expect(parsed.dirs).toEqual(['/b', '/c/godot/.claude/worktrees/w'])
+    expect(parsed.prompt).toBe('Tackle')
+    expect(resumeCommand({ claude: 'claude', sessionId: 'id', dirs: ['/c/godot'], mcpConfig: '/p/mcp.json' })).toEqual([
+      'claude', '--add-dir', '/c/godot', '--mcp-config', '/p/mcp.json', '--resume', 'id',
+    ])
+    expect(resumeCommand({ claude: 'claude', sessionId: 'id' })).toEqual(['claude', '--resume', 'id'])
   })
 })

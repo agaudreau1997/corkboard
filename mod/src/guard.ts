@@ -14,19 +14,26 @@ export type GuardSession = {
   /** The prefix every card id of the board carries: the work rule matches every id, not only this session's. */
   prefix: string
   work: boolean
-  /** The Jira keys of the session's cards, when the pane has read them: the refusal names them. */
+  /**
+   * The Jira keys of the session's cards, when the pane has read them: they count as Jira keys
+   * before the board is read, and the refusal names them.
+   */
   keys?: string[]
   /** Where the session runs: the code repo, or a worktree of it. Only commands there are judged. */
   repo?: string
+  /** The other code repos it works in (or worktrees of them): commands there are judged too. */
+  repos?: string[]
   /**
-   * The board's cards as their files were just read (`boardCommands` in `card.ts`). Without it
-   * every id-like string of the prefix counts as a card id; with it, a card's Jira key that shares
-   * the prefix gets through, and one no card has yet is told apart from a card id.
+   * The cards of every board in the board repo, as their files were just read (`boardCommands` in
+   * `card.ts`): a card moved to another board keeps its id, so the session's board alone would
+   * miss it. Without it every id-like string of the prefix counts as a card id; with it, a card's
+   * Jira key that shares the prefix gets through, and one no card has yet is told apart from a
+   * card id.
    */
   board?: BoardCards
 }
 
-/** The ids of a board's cards and the Jira keys they carry. */
+/** The ids of the board repo's cards and the Jira keys they carry. */
 export type BoardCards = { ids: string[]; jira: string[] }
 
 /** A path as this comparison needs it: one separator, one case, no trailing one. */
@@ -43,17 +50,16 @@ export function isInside(path: string, folder: string): boolean {
 
 /**
  * The command works on another repo than the session's, so it is none of the guard's business: a
- * `-C`, `--git-dir` or `--work-tree` that does not point inside it. A relative path other than `.`
- * counts as elsewhere, because the guard cannot resolve it.
+ * `-C`, `--git-dir` or `--work-tree` that points inside none of them. A relative path other than
+ * `.` counts as elsewhere, because the guard cannot resolve it.
  */
-function elsewhere(tokens: string[], repo?: string): boolean {
+function elsewhere(tokens: string[], repos: string[]): boolean {
   const given = values(tokens, ['-C', '--git-dir', '--work-tree'])
   if (!given.length) return false
   return given.some(path => {
     if (path === '.' || path === './') return false
-    if (!repo) return true
     const absolute = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(path)
-    return absolute ? !isInside(path, repo) : true
+    return absolute ? !repos.some(repo => isInside(path, repo)) : true
   })
 }
 
@@ -86,7 +92,7 @@ export function guardFiles(command: string): string[] {
 export function guard(command: string, session: GuardSession, files: Record<string, string> = {}): Verdict {
   const bodies = heredocs(command)
   for (const tokens of segments(command)) {
-    if (elsewhere(tokens, session.repo)) continue
+    if (elsewhere(tokens, [session.repo ?? '', ...(session.repos ?? [])].filter(Boolean))) continue
     const verdict = session.work ? judgeWork(tokens, bodies, files, session) : judgeTrailer(tokens, bodies, files, session)
     if (verdict) return verdict
   }
@@ -118,9 +124,9 @@ function judgeWork(tokens: string[], bodies: string[], files: Record<string, str
   if (!session.prefix) return undefined
   // When the board's prefix is the Jira project's too, a Jira key looks just like a card id, and
   // once the card numbers reach the Jira numbers the same string can be both. No text rule tells
-  // them apart, so the board decides: the Jira key of any of its cards is a Jira key, even when a
-  // card has that id as well. The board is read live, because a session sets a missing key on its
-  // card mid-session.
+  // them apart, so the board repo decides: the Jira key of any of its cards is a Jira key, even
+  // when a card has that id as well, and the id of any of its cards, on whatever board, is a card
+  // id. It is read live, because a session sets a missing key on its card mid-session.
   const upper = (keys: string[] = []) => keys.map(key => key.trim().toUpperCase())
   const known = new Set([...upper(session.keys), ...upper(session.board?.jira)])
   const named = (text: string): string | undefined => boardIds(text, session.prefix).find(id => !known.has(id))

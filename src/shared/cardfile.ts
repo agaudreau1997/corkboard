@@ -24,6 +24,7 @@ const KNOWN = [
   'sessions',
   'uid',
   'renumbered',
+  'repos',
 ] as const
 
 const FENCE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
@@ -56,6 +57,7 @@ export function parseCard(text: string, fallbackId = ''): Card {
     sessions: Array.isArray(front.sessions) ? (front.sessions as SessionRef[]) : [],
     uid: asString(front.uid),
     renumbered: asRenumbers(front.renumbered),
+    repos: asStringArray(front.repos).length ? asStringArray(front.repos) : undefined,
     body: body.replace(/^\r?\n/, '').replace(/\s+$/, ''),
     extra,
   }
@@ -93,6 +95,7 @@ export function serializeCard(card: Card): string {
   // `sessions`, so a card it saves comes back unchanged.
   if (card.uid) front.uid = card.uid
   if (card.renumbered?.length) front.renumbered = card.renumbered
+  if (card.repos?.length) front.repos = card.repos
   for (const [key, value] of Object.entries(card.extra)) front[key] = value
   const yaml = YAML.stringify(front, { lineWidth: 0, flowCollectionPadding: false })
   const body = card.body.trim() ? `\n${card.body.replace(/\s+$/, '')}\n` : ''
