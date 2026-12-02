@@ -23,6 +23,11 @@ export function App() {
         useStore.setState(s => ({ terminalOpen: !s.terminalOpen }))
       } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
         actions.closeCard()
+        // A text field (a rename, the drawer's editor, the terminal) keeps Escape for itself.
+        const target = e.target as HTMLElement | null
+        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .terminal-panel')) return
+        const { activeTab } = useStore.getState()
+        if (activeTab) actions.clearSelection(activeTab)
       }
     }
     window.addEventListener('keydown', onKey)

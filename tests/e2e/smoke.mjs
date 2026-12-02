@@ -638,6 +638,21 @@ try {
   await page.mouse.click(pane.x + pane.width / 2, pane.y + 20)
   await sleep(300)
   check(cardFiles(path.join(root, IDEAS.path, 'cards')).length === cardsBefore, 'an empty new card left by clicking away adds nothing')
+  // A click on the map's background clears a selection; a pan across it doesn't.
+  const mapCards = page.locator('.map-node')
+  await mapCards.nth(0).click({ modifiers: ['ControlOrMeta'] })
+  await mapCards.nth(1).click({ modifiers: ['ControlOrMeta'] })
+  await page.locator('.selection-bar').waitFor()
+  const panFrom = await findEmpty()
+  await page.mouse.move(panFrom.x, panFrom.y)
+  await page.mouse.down()
+  await page.mouse.move(panFrom.x + 30, panFrom.y + 20, { steps: 6 })
+  await page.mouse.up()
+  await sleep(150)
+  check((await page.locator('.selection-bar').count()) === 1, 'a pan on the map keeps the selection')
+  const clickAt = await findEmpty()
+  await page.mouse.click(clickAt.x, clickAt.y)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the map's background clears the selection")
   await page.mouse.dblclick(emptyAt.x, emptyAt.y)
   await page.keyboard.type('Typed on the map')
   await page.keyboard.press('Enter')
@@ -775,6 +790,38 @@ try {
   )
   await page.locator('.column[data-list="done"] .card', { hasText: 'Group two' }).click({ modifiers: ['ControlOrMeta'] })
   check((await page.locator('.selection-bar').count()) === 0, 'and the last one toggles off with Ctrl-click')
+
+  // A click on the board's empty space clears a selection, and so does Escape; a pan doesn't.
+  const selectPair = async () => {
+    const cards = page.locator('.kanban .card[data-card]:visible')
+    await cards.nth(0).click({ modifiers: ['ControlOrMeta'] })
+    await cards.nth(1).click({ modifiers: ['ControlOrMeta'] })
+    await page.locator('.selection-bar').waitFor()
+  }
+  // A spot below a list where the pointer meets the board itself.
+  const belowCards = await page.evaluate(() => {
+    const board = document.querySelector('.kanban')
+    for (const column of board.querySelectorAll('.column')) {
+      const r = column.getBoundingClientRect()
+      const x = r.left + r.width / 2
+      const y = r.bottom + 30
+      if (document.elementFromPoint(x, y) === board) return { x, y }
+    }
+    return null
+  })
+  check(!!belowCards, 'a list has room below it')
+  await selectPair()
+  await page.mouse.move(belowCards.x, belowCards.y)
+  await page.mouse.down()
+  await page.mouse.move(belowCards.x - 60, belowCards.y, { steps: 6 })
+  await page.mouse.up()
+  await sleep(150)
+  check((await page.locator('.selection-bar').count()) === 1, 'a pan across the board keeps the selection')
+  await page.mouse.click(belowCards.x, belowCards.y)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), 'a click on the board below a list clears the selection')
+  await selectPair()
+  await page.keyboard.press('Escape')
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), 'Escape clears the selection')
 
   // ---- lists from the board: add one, rename it, collapse it ----
   await page.getByRole('button', { name: '+ Add a list' }).click()
@@ -1099,6 +1146,53 @@ try {
     (await bar.locator('span').textContent()) === `${rangeWant.length - 1} selected` && (await page.locator(`.card.selected[data-card="${rangeWant[1]}"]`).count()) === 0,
     'Ctrl-click still toggles one card',
   )
+  // A selected card's menu acts on the whole selection: tackle it or discuss it.
+  const rangeN = rangeWant.length - 1
+  await page.locator(`.kanban .card[data-card="${rangeWant[0]}"]`).click({ button: 'right' })
+  const selMenu = page.locator('.ctx-menu')
+  check(
+    (await selMenu.getByRole('menuitem', { name: `Tackle the ${rangeN} selected` }).count()) === 1 &&
+      (await selMenu.getByRole('menuitem', { name: `Discuss the ${rangeN} selected` }).count()) === 1,
+    `a selected card's menu offers to tackle and to discuss the ${rangeN} selected`,
+  )
+  await selMenu.getByRole('menuitem', { name: `Discuss the ${rangeN} selected` }).hover()
+  check(
+    !!(await until(async () => (await selMenu.getByRole('menuitem', { name: 'In a terminal' }).count()) === 1)),
+    'and the discussion opens in the places the bar offers',
+  )
+  await page.keyboard.press('Escape')
+  check(
+    !!(await until(async () => (await selMenu.count()) === 0)) && (await bar.locator('span').textContent()) === `${rangeN} selected`,
+    'Escape closes the menu and keeps the selection',
+  )
+  // Link ▾ links every two selected cards once, each on one of its two cards; Unlink undoes it.
+  const linkIds = rangeWant.filter((_, i) => i !== 1)
+  const linkKey = await page.locator('.tab.active').getAttribute('title')
+  const linksOf = () =>
+    page.evaluate(async key => {
+      const board = await window.corkboard.boards.load(key)
+      return Object.fromEntries(board.cards.map(c => [c.id, { links: c.links, updated: c.updated }]))
+    }, linkKey)
+  const pairs = all => linkIds.flatMap((a, i) => linkIds.slice(i + 1).map(b => (all[a].links.includes(b) ? 1 : 0) + (all[b].links.includes(a) ? 1 : 0)))
+  const beforeLink = await linksOf()
+  await bar.getByRole('button', { name: 'Link ▾' }).click()
+  await selMenu.getByRole('menuitem', { name: new RegExp(`^Link the ${rangeN} selected`) }).click()
+  const linkedAll = await until(async () => {
+    const all = await linksOf()
+    return pairs(all).every(n => n === 1) ? all : null
+  })
+  check(!!linkedAll, `Link the ${rangeN} selected links every pair once (${linkedAll ? pairs(linkedAll).length : 0} pairs)`)
+  check(
+    !!linkedAll && linkIds.some(id => linkedAll[id].updated !== beforeLink[id].updated),
+    'and stamps updated: on the cards it changes',
+  )
+  await page.locator(`.kanban .card[data-card="${rangeWant[0]}"]`).click({ button: 'right' })
+  await selMenu.getByRole('menuitem', { name: `Unlink the ${rangeN} selected` }).click()
+  const unlinkedAll = await until(async () => {
+    const all = await linksOf()
+    return pairs(all).every(n => n === 0) ? all : null
+  })
+  check(!!unlinkedAll, `a selected card's Unlink the ${rangeN} selected takes them away`)
   await bar.getByRole('button', { name: 'Clear' }).click()
 
   // Its left edge resizes it; the width is remembered, and a double-click puts it back.
@@ -2445,7 +2539,12 @@ try {
     `Shift-click in the table selects the rows from the anchor (${tableRangeGot.join(',')})`,
   )
   check(await page.evaluate(() => getSelection().toString() === ''), 'and selects no text across them')
-  await page.locator('.selection-bar').getByRole('button', { name: 'Clear' }).click()
+  // A click below the rows clears it: filtered down to one row, the table has room below it.
+  await page.locator('.board-head .filter').fill(tableRangeIds[0])
+  const lastRow = await tableRows.last().boundingBox()
+  await page.mouse.click(lastRow.x + 40, lastRow.y + lastRow.height + 40)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the table's empty rows clears the selection")
+  await page.locator('.board-head .filter').fill('')
 
   // A change made just before quitting: the quit commits and pushes it (the same work an update's
   // install waits for).

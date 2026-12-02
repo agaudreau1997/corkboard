@@ -59,7 +59,8 @@ export function TableView({ board, matches }: { board: LoadedBoard; matches: (c:
           <input type="checkbox" checked={archived} onChange={e => setArchived(e.target.checked)} /> Show archived
         </label>
       </div>
-      <div className="table-scroll">
+      {/* A click below the rows clears the selection. */}
+      <div className="table-scroll" onClick={e => (e.target as Element).closest('tr') || actions.clearSelection(board.path)}>
         <table>
           <thead>
             <tr>
