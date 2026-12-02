@@ -2,13 +2,20 @@
 // session on each card (so it can be resumed) while moving the cards to the board's doing list.
 // A session in a terminal or a worktree also gets the app's MCP server (mcp.ts), when it runs:
 // its config is a file, passed with `--mcp-config`, and its prompt then says to use the tools.
+//
+// A board whose cards span several code repos starts a session in the first repo its cards touch
+// (the main one, when they touch it) and hands it the others with `--add-dir`. A worktree session
+// gets a worktree of each: Claude Code makes the one it starts in (`-w`), and this makes the
+// others, on the same branch name (`addWorktree`). The folders it was given are recorded on the
+// cards, so a resume gives them again.
 
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { BOARD_GUIDE_FILE } from '@shared/boardguide'
 import { isDivider, slugify } from '@shared/cardfile'
-import { discussPrompt, type Purpose, sessionName, tacklePrompt, untanglePrompt } from '@shared/prompts'
+import { discussPrompt, type PromptRepo, type Purpose, sessionName, tacklePrompt, untanglePrompt } from '@shared/prompts'
+import { sessionRepos } from '@shared/repos'
 import { findCycle, tackleGroups } from '@shared/tackleorder'
 import type { Card, PtyInfo, SessionRef, TackleRequest } from '@shared/types'
 import {
@@ -18,6 +25,7 @@ import {
   newSessionUrl,
   openUrl,
 } from './desktop'
+import { addWorktree } from './git'
 import type { PtyManager } from './pty'
 import type { BoardStore } from './store'
 
@@ -57,7 +65,6 @@ export async function tackle(
   }
   const loop = discuss ? undefined : findCycle(cards)
   if (loop) throw new Error(`These cards wait on each other in a loop: ${[...loop, loop[0]].join(' → ')}. Change one's "after" first.`)
-  const cwd = sessionDir(store, req.boardPath)
   // A discussion (or an untangle) of several cards is one conversation: triage needs them side by
   // side. A tackle keeps the cards an order joins in one session, prerequisites first.
   const groups = discuss ? [cards] : tackleGroups(cards, req.split)
@@ -76,13 +83,33 @@ export async function tackle(
     const mod = here ? pluginDir : undefined
     // Minted before the prompt, which names it for the tools about the session's own cards.
     const sessionId = here ? randomUUID() : undefined
-    const prompt = buildPrompt(store, req, group, !!mcp, sessionId)
+    // The repos its cards touch, the one it starts in first; the others are handed over when the
+    // session runs here, in worktrees of their own for a worktree session.
+    const repos = reposFor(store, req.boardPath, group)
+    const cwd = repos[0]?.path ?? sessionDir(store, req.boardPath)
+    const worktree = req.mode === 'local-worktree' ? worktreeName(group, groupTitle && req.listTitle, !!store.settings.work) : undefined
+    const worktreeDir = worktree ? path.join(cwd, '.claude', 'worktrees', worktree) : undefined
+    const others = repos.slice(1)
+    const dirs = here
+      ? await Promise.all(
+          others.map(r =>
+            worktree
+              ? addWorktree(r.path, worktree).catch(error => {
+                  throw new Error(`Could not make a worktree of ${r.name} (${r.path}): ${(error as Error).message}`)
+                })
+              : r.path,
+          ),
+        )
+      : others.map(r => r.path)
+    const promptRepos = severalRepos(store, req.boardPath)
+      ? repos.map((r, i) => ({ name: r.name, about: r.about, path: i === 0 ? (worktreeDir ?? r.path) : dirs[i - 1] }))
+      : undefined
+    const prompt = buildPrompt(store, req, group, !!mcp, sessionId, promptRepos)
     const name = sessionName(group, groupTitle, purpose)
     const recorded = purpose === 'tackle' ? {} : { purpose }
     const started = new Date().toISOString()
     let ref: SessionRef
     let command: string[]
-    let worktreeDir: string | undefined
 
     if (req.mode === 'desktop') {
       // A new session in the Claude desktop app, in the code repo. One folder only: given the board
@@ -101,13 +128,11 @@ export async function tackle(
       command = [CLAUDE, '--cloud', prompt]
     } else {
       const id = sessionId ?? randomUUID()
-      const worktree = req.mode === 'local-worktree' ? worktreeName(group, groupTitle && req.listTitle, !!store.settings.work) : undefined
-      command = localCommand({ claude: CLAUDE, boardRoot: store.root, name, sessionId: id, worktree, mcpConfig: mcp, pluginDir: mod, prompt })
-      worktreeDir = worktree ? path.join(cwd, '.claude', 'worktrees', worktree) : undefined
-      ref = { id, kind: req.mode, started, cwd: worktreeDir ?? cwd, cards: ids, name, ...recorded }
+      command = localCommand({ claude: CLAUDE, boardRoot: store.root, dirs, name, sessionId: id, worktree, mcpConfig: mcp, pluginDir: mod, prompt })
+      ref = { id, kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
     }
 
-    const env = envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId)
+    const env = envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs)
     const info = ptys.create({ title: name, cwd, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId })
     opened.push(info)
     await recordSession(store, req.boardPath, group, ref)
@@ -137,10 +162,19 @@ export function promptFor(req: TackleRequest, store: BoardStore): string {
     .map(id => board.cards.find(c => c.id === id))
     .filter((c): c is Card => !!c && !c.archived && !isDivider(c))
   if (!cards.length) throw new Error('No cards to write a prompt for (dividers and archived cards are skipped).')
-  return buildPrompt(store, req, req.purpose === 'discuss' || req.purpose === 'untangle' ? cards : tackleGroups(cards)[0])
+  const group = req.purpose === 'discuss' || req.purpose === 'untangle' ? cards : tackleGroups(cards)[0]
+  const repos = severalRepos(store, req.boardPath) ? reposFor(store, req.boardPath, group) : undefined
+  return buildPrompt(store, req, group, false, undefined, repos)
 }
 
-function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp = false, sessionId?: string): string {
+function buildPrompt(
+  store: BoardStore,
+  req: TackleRequest,
+  cards: Card[],
+  mcp = false,
+  sessionId?: string,
+  repos?: PromptRepo[],
+): string {
   const build = req.purpose === 'discuss' ? discussPrompt : req.purpose === 'untangle' ? untanglePrompt : tacklePrompt
   const codeRepo = store.board(req.boardPath).codeRepo
   return build(cards, {
@@ -155,12 +189,25 @@ function buildPrompt(store: BoardStore, req: TackleRequest, cards: Card[], mcp =
     work: !!store.settings.work,
     listTitle: req.listTitle,
     boardTitle: req.boardTitle,
-    workDir: req.mode === 'desktop' ? sessionDir(store, req.boardPath) : undefined,
+    workDir: req.mode === 'desktop' ? (repos?.[0]?.path ?? sessionDir(store, req.boardPath)) : undefined,
     mcp,
     sessionId,
     findCard: id => store.findCard(id)?.card,
     codeRepo: codeRepo && existsSync(codeRepo) ? codeRepo : undefined,
+    repos,
   })
+}
+
+/** The code repos `cards` touch that are on this machine, in the board's order, main first. */
+function reposFor(store: BoardStore, boardPath: string, cards: Card[]): { name: string; path: string; about?: string }[] {
+  return sessionRepos(store.board(boardPath).repos, cards).flatMap(r =>
+    r.path && existsSync(r.path) ? [{ name: r.name, path: r.path, about: r.about }] : [],
+  )
+}
+
+/** Whether the board names several code repos, which its prompts then name one by one. */
+function severalRepos(store: BoardStore, boardPath: string): boolean {
+  return (store.board(boardPath).repos?.length ?? 0) > 1
 }
 
 /** Where a board's sessions start: its code repo when that is on this machine, else the board repo. */
@@ -178,6 +225,8 @@ function sessionDir(store: BoardStore, boardPath: string): string {
 export function localCommand(opts: {
   claude: string
   boardRoot: string
+  /** The other code repos' folders (worktrees of them, for a worktree session). */
+  dirs?: string[]
   name: string
   sessionId: string
   worktree?: string
@@ -187,7 +236,7 @@ export function localCommand(opts: {
   pluginDir?: string
   prompt: string
 }): string[] {
-  const command = [opts.claude, '--add-dir', opts.boardRoot]
+  const command = [opts.claude, '--add-dir', opts.boardRoot, ...(opts.dirs ?? [])]
   if (opts.mcpConfig) command.push('--mcp-config', opts.mcpConfig)
   if (opts.pluginDir) command.push('--plugin-dir', opts.pluginDir)
   command.push('-n', opts.name, '--session-id', opts.sessionId)
@@ -200,10 +249,13 @@ export function localCommand(opts: {
 export function resumeCommand(opts: {
   claude: string
   sessionId: string
+  /** The other code repos' folders the session was given. */
+  dirs?: string[]
   mcpConfig?: string
   pluginDir?: string
 }): string[] {
   const command = [opts.claude]
+  if (opts.dirs?.length) command.push('--add-dir', ...opts.dirs)
   if (opts.mcpConfig) command.push('--mcp-config', opts.mcpConfig)
   if (opts.pluginDir) command.push('--plugin-dir', opts.pluginDir)
   command.push('--resume', opts.sessionId)
@@ -234,6 +286,8 @@ export function sessionEnv(opts: {
   mod: boolean
   /** The id the session was started or resumed with; none for a cloud session. */
   sessionId?: string
+  /** The other code repos' folders it was given, which the mod's guard judges too. */
+  repos?: string[]
 }): Record<string, string> {
   const env: Record<string, string> = {
     CORKBOARD_CARDS: opts.cards.join(','),
@@ -241,6 +295,7 @@ export function sessionEnv(opts: {
     CORKBOARD_BOARD_DIR: opts.boardDir,
     CORKBOARD_CARD_PREFIX: opts.prefix,
     CORKBOARD_WORK: opts.work ? '1' : '0',
+    CORKBOARD_REPOS: (opts.repos ?? []).join('|'),
   }
   if (opts.sessionId) env.CORKBOARD_SESSION = opts.sessionId
   if (opts.boardRoot) env.CORKBOARD_BOARD_ROOT = opts.boardRoot
@@ -256,6 +311,7 @@ function envFor(
   boardKey: string | undefined,
   mod: boolean,
   sessionId?: string,
+  repos?: string[],
 ): Record<string, string> {
   return sessionEnv({
     sessionId,
@@ -266,6 +322,7 @@ function envFor(
     prefix: store.board(boardPath).meta.key,
     work: !!store.settings.work,
     mod,
+    repos,
   })
 }
 
@@ -303,8 +360,9 @@ export async function resume(
   }
   if (!ref.id) throw new Error('No session id recorded.')
   const worktree = ref.kind === 'local-worktree' ? ref.cwd : undefined
-  const env = envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id)
-  const command = resumeCommand({ claude: CLAUDE, sessionId: ref.id, mcpConfig, pluginDir })
+  const dirs = ref.dirs?.filter(d => existsSync(d))
+  const env = envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id, dirs)
+  const command = resumeCommand({ claude: CLAUDE, sessionId: ref.id, dirs, mcpConfig, pluginDir })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }
 

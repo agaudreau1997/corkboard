@@ -122,8 +122,11 @@ type State = UiPrefs & {
   focusLinks: number
   /** A project's theme as its settings edit it, shown on the whole window until they close. */
   themePreview: { projectId: string; theme: ProjectTheme | null } | null
-  /** The code repo panel's: the active tab's board, where its code repo stands, a push or pull under way. */
-  repo: { path: string; status: RepoStatus | null; busy?: 'push' | 'pull' } | null
+  /**
+   * The code repo panel's: the active tab's board, where each of its code repos stands (main
+   * first), and a push or pull under way, in the repo it names.
+   */
+  repo: { path: string; statuses: RepoStatus[]; busy?: { repo: string; op: 'push' | 'pull' } } | null
 }
 
 export const useStore = create<State>(() => ({
@@ -357,7 +360,7 @@ export const actions = {
     if (!navigator.userAgent.includes('Windows')) {
       for (const type of ['mousedown', 'mouseup', 'auxclick']) window.addEventListener(type, navButtons as EventListener, true)
     }
-    api.on.repoStatus((path, status) => set(s => (s.repo?.path === path ? { repo: { ...s.repo, status } } : s)))
+    api.on.repoStatus((path, statuses) => set(s => (s.repo?.path === path ? { repo: { ...s.repo, statuses } } : s)))
     void actions.refreshClaude()
     void api.updates.status().then(update => set({ update }))
     void api.claude.desktopAvailable().then(desktop => set({ desktop }))
@@ -633,47 +636,52 @@ export const actions = {
     if (status.state === 'conflict' || status.state === 'offline') actions.toast(status.message ?? status.state, 'error')
   },
 
-  /** Follows a board's code repo in the code repo panel (null: none shown). */
+  /** Follows a board's code repos in the code repo panel (null: none shown). */
   async watchRepo(path: string | null) {
-    set({ repo: path ? { path, status: get().repo?.path === path ? (get().repo?.status ?? null) : null } : null })
-    const status = await api.git.watchRepo(path).catch(() => null)
-    if (path && get().repo?.path === path) set(s => ({ repo: { ...s.repo!, status } }))
+    set({ repo: path ? { path, statuses: get().repo?.path === path ? (get().repo?.statuses ?? []) : [] } : null })
+    const statuses = await api.git.watchRepo(path).catch(() => [])
+    if (path && get().repo?.path === path) set(s => ({ repo: { ...s.repo!, statuses } }))
   },
 
-  /** Pushes the code repo's branch, once the person agrees to where it goes. */
-  async pushRepo(path: string) {
-    const status = get().repo?.path === path ? get().repo?.status : null
+  /** Pushes a code repo's branch (by its name on the board), once the person agrees to where it goes. */
+  async pushRepo(path: string, name: string) {
+    const statuses = get().repo?.path === path ? get().repo!.statuses : []
+    const status = statuses.find(s => s.name === name)
     if (!status?.branch || !status.remote) return
     const what = status.upstream
       ? `${status.ahead} commit${status.ahead === 1 ? '' : 's'} go${status.ahead === 1 ? 'es' : ''} to ${status.upstream}.`
       : `${status.branch} has no upstream yet: it goes to ${status.remote} as ${status.remote}/${status.branch}, which becomes its upstream.`
-    const ok = await actions.confirm(`Push ${status.branch} to ${status.remote}?`, `${what} Nothing is committed.`, 'Push')
+    // Several repos: the question names the one it is about.
+    const where = statuses.length > 1 ? ` (${name})` : ''
+    const ok = await actions.confirm(`Push ${status.branch} to ${status.remote}${where}?`, `${what} Nothing is committed.`, 'Push')
     if (!ok) return
-    await actions.repoOperation(path, 'push', async () => {
-      const after = await api.git.push(path)
-      actions.toast(`Pushed ${status.branch} to ${status.remote}`)
+    await actions.repoOperation(path, name, 'push', async () => {
+      const after = await api.git.push(path, name)
+      actions.toast(`Pushed ${status.branch} to ${status.remote}${where}`)
       return after
     })
   },
 
-  /** Pulls the code repo's upstream, fast-forward only. */
-  async pullRepo(path: string) {
-    await actions.repoOperation(path, 'pull', async () => {
-      const { status, pulled } = await api.git.pull(path)
+  /** Pulls a code repo's upstream (by its name on the board), fast-forward only. */
+  async pullRepo(path: string, name: string) {
+    await actions.repoOperation(path, name, 'pull', async () => {
+      const { status, pulled } = await api.git.pull(path, name)
       actions.toast(pulled ? `Pulled ${pulled} commit${pulled === 1 ? '' : 's'}` : 'Already up to date')
       void actions.loadCommits(path)
       return status
     })
   },
 
-  /** A push or pull: the panel's buttons wait for it, and what went wrong is a toast. */
-  async repoOperation(path: string, busy: 'push' | 'pull', run: () => Promise<RepoStatus | null>) {
+  /** A push or pull in one repo: the panel's buttons wait for it, and what went wrong is a toast. */
+  async repoOperation(path: string, name: string, op: 'push' | 'pull', run: () => Promise<RepoStatus | null>) {
     const mark = (next: Partial<NonNullable<State['repo']>>) =>
       set(s => (s.repo?.path === path ? { repo: { ...s.repo, ...next } } : s))
-    mark({ busy })
+    mark({ busy: { repo: name, op } })
     try {
       const status = await run()
-      mark({ status, busy: undefined })
+      // The status as read after it, in the repo's place under the board's name for it.
+      const statuses = get().repo?.statuses ?? []
+      mark({ statuses: statuses.map(s => (status && s.name === name ? { ...status, name } : s)), busy: undefined })
     } catch (error) {
       mark({ busy: undefined })
       actions.toast(errorText(error), 'error')

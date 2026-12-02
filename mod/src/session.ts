@@ -1,8 +1,9 @@
 // What a session knows about itself: the cards Corkboard started it for, the board they are on,
 // where that board's folder and its board repo are, the prefix every card id of that board
-// carries, whether the project is a work one, and the session id its terminal tab knows it by. The
-// app puts all of it in the terminal's environment (`sessionEnv` in `src/main/tackle.ts`), for a
-// new session and a resumed one alike.
+// carries, whether the project is a work one, the session id its terminal tab knows it by, and the
+// other code repos it was given when its cards span several. The app puts all of it in the
+// terminal's environment (`sessionEnv` in `src/main/tackle.ts`), for a new session and a resumed
+// one alike.
 //
 // The plugin API has no way to read an environment variable — there is no `$.process.env`, and a
 // hooks module has no Node — so the one way in is a host command that prints them, which the
@@ -16,9 +17,11 @@ export const PREFIX_VAR = 'CORKBOARD_CARD_PREFIX'
 export const WORK_VAR = 'CORKBOARD_WORK'
 export const SESSION_VAR = 'CORKBOARD_SESSION'
 export const BOARD_ROOT_VAR = 'CORKBOARD_BOARD_ROOT'
+/** The other code repos' folders, separated by `|` (in no folder name on Windows, and rare elsewhere). */
+export const REPOS_VAR = 'CORKBOARD_REPOS'
 
 /** The variables the mod reads, in the order the printing command writes them. */
-export const SESSION_VARS = [CARDS_VAR, BOARD_VAR, BOARD_DIR_VAR, PREFIX_VAR, WORK_VAR, SESSION_VAR, BOARD_ROOT_VAR] as const
+export const SESSION_VARS = [CARDS_VAR, BOARD_VAR, BOARD_DIR_VAR, PREFIX_VAR, WORK_VAR, SESSION_VAR, BOARD_ROOT_VAR, REPOS_VAR] as const
 
 /** The cards a session holds, and the board they came from. */
 export type SessionCards = {
@@ -39,6 +42,8 @@ export type SessionCards = {
    * so the work guard reads them all. Empty from a build that did not set it.
    */
   boardRoot: string
+  /** The folders of the other code repos it works in, beside the one it runs in. */
+  repos: string[]
 }
 
 /**
@@ -78,6 +83,10 @@ export function sessionFromEnv(env: Record<string, string>): SessionCards {
     work: (env[WORK_VAR] ?? '').trim() === '1',
     session: (env[SESSION_VAR] ?? '').trim(),
     boardRoot: (env[BOARD_ROOT_VAR] ?? '').trim(),
+    repos: (env[REPOS_VAR] ?? '')
+      .split('|')
+      .map(dir => dir.trim())
+      .filter(Boolean),
   }
 }
 

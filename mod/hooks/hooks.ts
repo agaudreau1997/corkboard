@@ -232,9 +232,10 @@ export function register(on: On): void {
 
   // The card-id rule on the Bash calls this session makes (mod/src/guard.ts): a personal
   // project's commits carry a `Card:` trailer, and a work project's repo never sees a card id.
-  // Only the session's own code repo is judged — a command on another repo, and anything in the
-  // board repo, are left alone — and a `{ deny }` goes back to the model as the reason to fix the
-  // command and run it again.
+  // Only the session's own code repos are judged (the one it runs in, and the others it was given
+  // when its cards span several) — a command on another repo, and anything in the board repo, are
+  // left alone — and a `{ deny }` goes back to the model as the reason to fix the command and run
+  // it again.
   //
   // Every call then runs, and one that waited for the person to allow it hands the tab back to
   // working once the last such dialog is answered.
@@ -258,6 +259,7 @@ export function register(on: On): void {
             work: session.work,
             keys: shown.flatMap(card => (card.jira ? [card.jira] : [])),
             repo,
+            repos: session.repos,
           }
           let verdict = guard(command, judged, files)
           // A work refusal is judged again against the card files of every board in the board

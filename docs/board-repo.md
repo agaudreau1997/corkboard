@@ -22,7 +22,7 @@ moon-base/                  the board repo
         └── cards/
 ```
 
-- **`board.json`**: `key` (the card id prefix, unique in the repo), `title`, `lists` (in order, each `{ id, title }` with an optional `color`, `sort` and `archived`), `codeRepo` (the code repo its cards' commits live in, inherited by child boards), `flow.doing` / `flow.done` (the lists a tackle moves a card to, and the one a session moves it to once it's verified), `promptNotes` (added to every prompt the board sends).
+- **`board.json`**: `key` (the card id prefix, unique in the repo), `title`, `lists` (in order, each `{ id, title }` with an optional `color`, `sort` and `archived`), `codeRepo` (the code repo its cards' commits live in, inherited by child boards), `repos` (the code repos, when its cards span several: below), `flow.doing` / `flow.done` (the lists a tackle moves a card to, and the one a session moves it to once it's verified), `promptNotes` (added to every prompt the board sends).
 - **`cards/<ID>.md`**: one card per file, YAML front matter, then the description in Markdown:
 
   ```markdown
@@ -41,6 +41,7 @@ moon-base/                  the board repo
   sessions: [...]       # the Claude sessions started for it
   uid: 0f8e2c1a-5b7d-4e3f-9a6b-2c4d8e1f0a3b   # its own random identifier, never changed
   renumbered: [...]     # the ids a sync took from it (below), and when
+  repos: [engine]       # on a board with several code repos, those its work touches; none: all
   ---
   The description.
   ```
@@ -61,6 +62,20 @@ With a remote, the app pulls (fetch + rebase) at start, every minute, when its w
 
 Two machines that haven't synced can each make a card under the same id (a new card takes the next number of its board). When both sides added the same card file and their `uid`s differ (or, for cards without one, their `created`), they are two cards: the remote one keeps the id, and this machine's takes the next number free on both sides, as though it had been made under it. Its file and images folder are renamed in this machine's unpushed commits, its `updated` is stamped and the old id recorded under `renumbered`, and the links, `after:` lists and map positions this machine wrote for it follow it. The sidebar says so under the project until *Got it*. A description written here that names the old id isn't changed: it may mean either card, and *Untangle references* on the notice (or on the card's menu) starts a Claude session that sorts those out (see [Untangle a renumbered card](tackling.md#untangle-a-renumbered-card)). A card both sides only *changed* is always one card, under the rule above, whatever the uids say.
 
+## Several code repos
+
+A board's cards may span several code repos: a game and the fork of the engine it runs on, a backend and a frontend. `repos` in `board.json` names them, the main one first:
+
+```json
+"codeRepo": "../moon-base",
+"repos": [
+  { "name": "game", "path": "../moon-base", "about": "the game" },
+  { "name": "engine", "path": "../godot", "about": "our fork of the Godot engine, built for the game" }
+]
+```
+
+`path` is found as `codeRepo` is (below), and `codeRepo` repeats the main one's, so an older build still finds it. An older build changing the shared path in its board settings changes `codeRepo` alone, and this one reads `repos` first: set the main repo's `path` to match. A repo with no name typed is named after its folder, the shared one's or, failing that, this machine's. Child boards inherit the whole list; a board that names its own (`repos` or `codeRepo`) replaces it. A card's `repos:` names those its work touches, all of them when it names none. Board settings write both: *Add a code repo* under *Code repo* gives each repo a name, what it is, its shared path and its path on this machine, and *Make main* picks the one sessions start in. A board left with one repo, named after its folder and with nothing said about it, goes back to a plain `codeRepo`.
+
 ## Per-machine code repo
 
-`codeRepo` in `board.json` is shared and may be relative to the board repo; board settings also take a *Path on this machine* under *Code repo*, kept in the app's own config and never synced, for a repo that lives at another path on the other computer. The nearest board that names one wins, this machine's path before the shared one (used only where its folder exists), and failing all, the project's code folder; the board settings say which is in use and why.
+`codeRepo` in `board.json` is shared and may be relative to the board repo; board settings also take a *Path on this machine* under *Code repo*, kept in the app's own config and never synced, for a repo that lives at another path on the other computer. The nearest board that names one wins, this machine's path before the shared one (used only where its folder exists), and failing all, the project's code folder; the board settings say which is in use and why. Each of several repos has its own *Path on this machine*, the main one's kept where a single repo's is; the project's code folder stands in for the main one only.
