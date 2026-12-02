@@ -114,6 +114,11 @@ describe('discuss prompts', () => {
     expect(list.replace(/File: .*$/gm, '')).not.toMatch(/\bG-\d+\b/)
     // A personal project's discussion says nothing of Jira.
     expect(discussPrompt([card('G-1', 'Turrets')], ctx)).not.toContain('Jira')
+    // A board whose prefix is its Jira project's says which is which; one whose isn't, nothing.
+    const shared = "The Jira keys share this board's prefix"
+    expect(discussPrompt([{ ...card('G-1', 'Turrets'), jira: 'G-620' }], work)).toContain(`${shared}: G-620 is a Jira key`)
+    expect(one).not.toContain(shared)
+    expect(discussPrompt([{ ...card('G-1', 'Turrets'), jira: 'G-620' }], ctx)).not.toContain(shared)
   })
 
   it('with the MCP server: agreed changes go through the tools, never the file, in both modes', () => {
@@ -185,6 +190,8 @@ describe('starting a discussion', () => {
       const argv = runs.at(-1)!
       expect(argv[argv.indexOf('--mcp-config') + 1]).toBe('/profile/mcp.json')
       expect(argv.at(-1)).toContain('corkboard tools')
+      // The prompt names the id the session is started with, for adopt_card and release_card.
+      expect(argv.at(-1)).toContain(`This session's id is \`${argv[argv.indexOf('--session-id') + 1]}\``)
     }
     await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', purpose: 'discuss' }, store, ptys, open, undefined, '/profile/mcp.json')
     expect(runs.at(-1)).toContain('--mcp-config')

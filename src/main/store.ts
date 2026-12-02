@@ -22,7 +22,7 @@ import {
   withMoveComplete,
 } from '@shared/cardfile'
 import { MAX_IMAGE_BYTES, sniffImage } from '@shared/images'
-import { parseProjectSettings, PROJECT_FILE, projectSettingsText } from '@shared/project'
+import { jiraPrefixes, parseProjectSettings, PROJECT_FILE, projectSettingsText } from '@shared/project'
 import { isEmptyTheme, parseTheme, THEME_FILE, themeText } from '@shared/theme'
 import type {
   BoardDelta,
@@ -212,6 +212,7 @@ export class BoardStore {
         key: b.meta.key,
         listCount: b.meta.lists.length,
         cardCount: b.cards.filter(c => !c.archived).length,
+        jiraPrefixes: jiraPrefixes(b.cards.map(c => c.jira)),
         lists: b.meta.lists,
         children: [],
       })

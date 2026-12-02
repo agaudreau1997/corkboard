@@ -66,3 +66,34 @@ export function selectRange(selected: string[], order: string[], anchor: string 
   const added = range.filter(id => !have.has(id))
   return added.length ? [...selected, ...added] : selected
 }
+
+/** A card whose links a change of the selection rewrites, with its new links. */
+export type LinkPatch = { id: string; links: string[] }
+
+/**
+ * Every two selected cards linked to each other: a pair not yet linked either way gets one link,
+ * kept on the card that comes first in the selection, as `link_cards` keeps a link on one of its
+ * two cards. Only the cards that change, so a pair already linked is left as it is.
+ */
+export function linkSelection(cards: Card[], ids: string[]): LinkPatch[] {
+  const byId = new Map(cards.map(c => [c.id, c]))
+  const picked = ids.filter(id => byId.has(id))
+  const links = new Map(picked.map(id => [id, byId.get(id)!.links]))
+  const changed = new Set<string>()
+  picked.forEach((a, i) => {
+    for (const b of picked.slice(i + 1)) {
+      if (links.get(a)!.includes(b) || links.get(b)!.includes(a)) continue
+      links.set(a, [...links.get(a)!, b])
+      changed.add(a)
+    }
+  })
+  return [...changed].map(id => ({ id, links: links.get(id)! }))
+}
+
+/** Every link between two selected cards taken away; links to cards outside the selection stay. */
+export function unlinkSelection(cards: Card[], ids: string[]): LinkPatch[] {
+  const picked = new Set(ids)
+  return cards
+    .filter(c => picked.has(c.id) && c.links.some(l => picked.has(l)))
+    .map(c => ({ id: c.id, links: c.links.filter(l => !picked.has(l)) }))
+}

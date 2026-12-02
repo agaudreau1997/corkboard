@@ -14,6 +14,7 @@
 // `updated` from the app's clock, and never to edit a card file. Every other session (Claude
 // desktop, the cloud, a prompt copied into a session of one's own) gets the file rules.
 
+import { sharedPrefixKeys } from './project'
 import type { BoardMeta, Card } from './types'
 
 export type PromptContext = {
@@ -25,6 +26,8 @@ export type PromptContext = {
   linkTitle: (id: string) => string | undefined
   /** Jira key of a linked card, when it has one. */
   linkKey?: (id: string) => string | undefined
+  /** The Jira keys of every card of the board: a work prompt says so when they share its card prefix. */
+  boardKeys?: string[]
   cloud: boolean
   /** Whether the board repo has its CLAUDE.md, which the prompt then points to. */
   guide?: boolean
@@ -41,6 +44,8 @@ export type PromptContext = {
   workDir?: string
   /** The session has the app's MCP server, whose tools change the cards instead of the files. */
   mcp?: boolean
+  /** The id the session is started with, which the tools about its own cards take. */
+  sessionId?: string
   /** A card by id anywhere in the repo: an untangle names the card now under a renumbered card's old id. */
   findCard?: (id: string) => Card | undefined
   /** The board's code repo on this machine, when it has one: where an untangle looks for trailers. */
@@ -240,6 +245,7 @@ export function tacklePrompt(cards: Card[], ctx: PromptContext): string {
   }
   if (ctx.mcp) {
     rules.push(`Change the cards with the corkboard tools (get_card, move_card, update_card, link_cards), never by editing their files. ${MCP_NOTE}`)
+    if (ctx.sessionId) rules.push(sessionRule(ctx))
   }
   if (!ctx.cloud && doneList && ctx.mcp) {
     rules.push(
@@ -286,7 +292,30 @@ function workRule(cards: Card[], ctx: PromptContext): string {
       ? `Name the Jira key ${key} in every commit message, in the branch name and in the PR title.`
       : `This card has no Jira key yet: ask me for it before your first commit${keep}, then name it in every commit message, in the branch name and in the PR title.`
     : `Name each card's Jira key in every commit message for it, in the branch name and in the PR title. A card with no Jira key yet: ask me for it before its first commit${keep}.`
-  return `${name} Never write a card id of the task board (this card's or any other's) in anything that goes into the code repo or its remote: not in a commit message, a branch name, a PR title or description, code, a comment or a file. The code repo is shared with people who never see the board, and Jira tracks this work. This overrides the board repo's CLAUDE.md, which asks for \`Card:\` trailers: put none.`
+  return `${name}${collision(cards, ctx)} Never write a card id of the task board (this card's or any other's) in anything that goes into the code repo or its remote: not in a commit message, a branch name, a PR title or description, code, a comment or a file. The code repo is shared with people who never see the board, and Jira tracks this work. This overrides the board repo's CLAUDE.md, which asks for \`Card:\` trailers: put none.`
+}
+
+/**
+ * The sentence a work rule gets when the board's card prefix is its Jira project's too (a board
+ * named after the client): a Jira key and a card id then look alike, so the prompt says which is
+ * which. Empty for a board whose keys have another prefix.
+ */
+function collision(cards: Card[], ctx: PromptContext): string {
+  const shared = sharedPrefixKeys(ctx.meta.key, [...cards.map(c => c.jira), ...(ctx.boardKeys ?? [])])
+  if (!shared.length) return ''
+  const example = cards.find(c => shared.includes(c.jira?.trim().toUpperCase() ?? ''))?.jira?.trim().toUpperCase() ?? shared[0]
+  return ` The Jira keys share this board's prefix: ${example} is a Jira key; the card ids are the names of the card files.`
+}
+
+/**
+ * The tools that change which cards a session holds. A work project's session names an adopted
+ * card's Jira key in the code repo as it does its own cards'; the tools take the card id, which
+ * stays on the board side.
+ */
+function sessionRule(ctx: PromptContext): string {
+  const rule = `This session's id is \`${ctx.sessionId}\`. If the work turns out to belong to another card of the board too, take that card into the session with adopt_card; let go of a card this session won't work on any further with release_card. Both take the session id, and the board and this terminal's tab then show the change.`
+  if (!ctx.work) return `${rule} Commits for an adopted card carry its own \`Card:\` trailer.`
+  return `${rule} An adopted card's Jira key is what you name for its work, as for these cards (ask me for it if it has none); never its card id.`
 }
 
 // Recorded on the cards, an order agreed in a discussion is what a later tackle of the whole list

@@ -19,6 +19,7 @@ import type {
   ProjectConfig,
   ProjectSettingsPatch,
   ProjectTheme,
+  PtyInfo,
   SessionRef,
   SidebarOrder,
   SyncStatus,
@@ -33,8 +34,9 @@ import { codeCommits, CodeRepoWatch, commitFiles, pullRepo, pushRepo } from './g
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
 import { modDir } from './mod'
-import { desktopNotice, notify } from './notify'
+import { desktopNotice, heardEvent, notify } from './notify'
 import { boardKey, hasBoards, prepareBoardRepo, Project, projectId, splitKey } from './projects'
+import { Popouts } from './popout'
 import { PtyManager } from './pty'
 import { shellProbe } from './shell'
 import { suggestTheme } from './suggest'
@@ -66,16 +68,32 @@ const send = (channel: string, ...args: unknown[]) => {
 // The code repo panel's repo: the active tab's board's code repo, watched while it is shown.
 const repoWatch = new CodeRepoWatch((key, status) => send('git:repoStatus', key, status))
 
+// Terminal tabs in windows of their own (src/main/popout.ts). The main window still hears every
+// tab's status and end, for the panel's marks; a pop-out hears its own tab's, to draw its header.
+const popouts = new Popouts({
+  main: () => win,
+  open: info => openPopout(info),
+  docked: id => send('pty:docked', id),
+  seen: id => send('pty:seen', id),
+})
+const sendPopout = (id: string, channel: string, ...args: unknown[]) =>
+  popouts.windowOf(id)?.webContents.send(channel, id, ...args)
+
 const ptys = new PtyManager({
   created: info => send('pty:created', info),
-  data: (id, data) => send('pty:data', id, data),
+  data: (id, data) => popouts.target(id)?.send('pty:data', id, data),
   exit: (id, code, info, status) => {
     send('pty:exit', id, code)
+    sendPopout(id, 'pty:exit', code)
     notices.get(id)?.close()
     void notifyTerminal({ event: 'exit', previous: status, terminal: info, exitCode: code })
   },
+  updated: info => send('pty:updated', info),
   status: (id, status, previous, info) => {
     send('pty:status', id, status)
+    sendPopout(id, 'pty:status', status)
+    // A turn that ends in a pop-out in front was seen there: the panel need not count it.
+    if (popouts.windowOf(id)?.isFocused()) send('pty:seen', id)
     // A tab that moved on (the person answered, or Claude left) no longer waits for them.
     notices.get(id)?.close()
     void notifyTerminal({ event: status, previous, terminal: info })
@@ -88,8 +106,10 @@ const ptys = new PtyManager({
  * the window: the event is already shown there, and the settings' *Try it* is where the person
  * finds out what the program does.
  */
-async function notifyTerminal(event: TerminalEvent): Promise<void> {
+async function notifyTerminal(told: TerminalEvent): Promise<void> {
   const config = (await readSavedConfig()).notify
+  const event = heardEvent(told, !!config?.permission)
+  if (!event) return
   if (config?.desktop !== false) showDesktopNotice(event)
   const command = config?.command?.trim()
   if (!command) return
@@ -110,8 +130,9 @@ const notices = new Map<string, Notification>()
  */
 function showDesktopNotice(event: TerminalEvent): void {
   const notice = desktopNotice(event)
-  if (!notice || (win && !win.isDestroyed() && win.isFocused())) return
   const id = event.terminal.id
+  const inFront = (w: BrowserWindow | undefined) => !!w && !w.isDestroyed() && w.isFocused()
+  if (!notice || inFront(win) || inFront(popouts.windowOf(id))) return
   const log = process.env.CORKBOARD_NOTIFY_LOG
   if (log) {
     appendFileSync(log, `${notice.title}\t${notice.body}\n`)
@@ -124,6 +145,7 @@ function showDesktopNotice(event: TerminalEvent): void {
   }
   shown.on('click', () => {
     forget()
+    if (popouts.raise(id)) return
     if (!win || win.isDestroyed()) return
     if (win.isMinimized()) win.restore()
     win.show()
@@ -427,6 +449,7 @@ function registerIpc(): void {
     const next: NotifyConfig = {
       ...(notify?.desktop === false ? { desktop: false } : {}),
       ...(command ? { command } : {}),
+      ...(notify?.permission ? { permission: true } : {}),
     }
     await writeConfig(c => {
       const { notify: _, ...rest } = c
@@ -600,7 +623,16 @@ function registerIpc(): void {
   })
   ipcMain.on('pty:write', (_e, id: string, data: string) => ptys.write(id, data))
   ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => ptys.resize(id, cols, rows))
-  ipcMain.on('pty:kill', (_e, id: string) => ptys.kill(id))
+  ipcMain.on('pty:kill', (_e, id: string) => {
+    popouts.close(id)
+    ptys.kill(id)
+  })
+  ipcMain.handle('pty:popOut', (_e, info: PtyInfo) => popouts.popOut(info))
+  // A window starts drawing a terminal: it gets what was printed so far, and the output from now on.
+  ipcMain.handle('pty:attach', (e, id: string) => {
+    const info = popouts.attach(id, e.sender)
+    return { info, status: ptys.info(id)?.status, scrollback: ptys.scrollback(id) }
+  })
   ipcMain.handle('pty:list', () => ptys.list())
   ipcMain.handle('pty:running', (_e, id: string) => ptys.running(id))
 
@@ -700,13 +732,51 @@ function startUpdates(): void {
 // ---- window ----------------------------------------------------------------------------------
 
 function createWindow(): void {
-  win = new BrowserWindow({
-    width: 1500,
-    height: 940,
-    minWidth: 900,
-    minHeight: 560,
+  win = appWindow({ width: 1500, height: 940, minWidth: 900, minHeight: 560, title: 'Corkboard' })
+  // Coming back to the window is when the other machine's changes matter.
+  win.on('focus', () => {
+    for (const project of projects.values()) project.sync.syncIfStale()
+    // Work done in another window (a commit in an editor's own git) shows in the code repo panel.
+    repoWatch.refresh(true)
+  })
+  win.on('closed', () => popouts.closeAll())
+  // Mouse 4 and 5 on Windows: the window gets them as app commands, and the renderer keeps the
+  // history of tabs they go through. Linux sends the same app commands, but the page also sees the
+  // buttons there and steps on them itself: listening on both would step twice.
+  if (process.platform === 'win32') {
+    win.on('app-command', (_e, command) => {
+      if (command === 'browser-backward') send('nav:step', 'back')
+      else if (command === 'browser-forward') send('nav:step', 'forward')
+    })
+  }
+  loadPage(win)
+}
+
+/**
+ * A terminal tab's own window: the same page, which `?popout=<id>` turns into that one terminal.
+ * Where it was and its size are not kept: a pop-out lasts as long as the tab is out.
+ */
+function openPopout(info: PtyInfo): BrowserWindow {
+  const popout = appWindow({ width: 960, height: 600, minWidth: 360, minHeight: 200, title: info.title })
+  loadPage(popout, info.id)
+  return popout
+}
+
+/** The app's page, or with `popout`, one terminal's. */
+function loadPage(target: BrowserWindow, popout?: string): void {
+  const query = popout ? { popout } : undefined
+  if (process.env.ELECTRON_RENDERER_URL) {
+    const url = new URL(process.env.ELECTRON_RENDERER_URL)
+    if (popout) url.searchParams.set('popout', popout)
+    void target.loadURL(url.toString())
+  } else void target.loadFile(path.join(__dirname, '../renderer/index.html'), { query })
+}
+
+/** A window of the app's page, shown once drawn, that never leaves that page. */
+function appWindow(size: Pick<Electron.BrowserWindowConstructorOptions, 'width' | 'height' | 'minWidth' | 'minHeight' | 'title'>): BrowserWindow {
+  const w = new BrowserWindow({
+    ...size,
     show: false,
-    title: 'Corkboard',
     backgroundColor: '#15171c',
     autoHideMenuBar: true,
     icon: path.join(__dirname, '../../build/icon.png'),
@@ -720,25 +790,10 @@ function createWindow(): void {
       backgroundThrottling: !HIDDEN,
     },
   })
-  win.on('ready-to-show', () => {
-    if (!HIDDEN) win?.show()
+  w.on('ready-to-show', () => {
+    if (!HIDDEN) w.show()
   })
-  // Coming back to the window is when the other machine's changes matter.
-  win.on('focus', () => {
-    for (const project of projects.values()) project.sync.syncIfStale()
-    // Work done in another window (a commit in an editor's own git) shows in the code repo panel.
-    repoWatch.refresh(true)
-  })
-  // Mouse 4 and 5 on Windows: the window gets them as app commands, and the renderer keeps the
-  // history of tabs they go through. Linux sends the same app commands, but the page also sees the
-  // buttons there and steps on them itself: listening on both would step twice.
-  if (process.platform === 'win32') {
-    win.on('app-command', (_e, command) => {
-      if (command === 'browser-backward') send('nav:step', 'back')
-      else if (command === 'browser-forward') send('nav:step', 'forward')
-    })
-  }
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void openUrl(url, u => shell.openExternal(u))
     return { action: 'deny' }
   })
@@ -761,10 +816,9 @@ function createWindow(): void {
     e.preventDefault()
     if (/^https?:$/.test(target.protocol)) void openUrl(url, u => shell.openExternal(u))
   }
-  win.webContents.on('will-navigate', leaveApp)
-  win.webContents.on('will-redirect', leaveApp)
-  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else void win.loadFile(path.join(__dirname, '../renderer/index.html'))
+  w.webContents.on('will-navigate', leaveApp)
+  w.webContents.on('will-redirect', leaveApp)
+  return w
 }
 
 // ---- the MCP server --------------------------------------------------------------------------
@@ -793,7 +847,8 @@ async function startMcp(): Promise<string | undefined> {
       await openProjects()
       return [...projects.values()]
     }
-    const host = new McpHost(projectsNow, await mcpToken(userData), app.getVersion(), showCard)
+    const sessions = { report: ptys.report.bind(ptys), tab: ptys.tab.bind(ptys), retitle: ptys.retitle.bind(ptys) }
+    const host = new McpHost(projectsNow, await mcpToken(userData), app.getVersion(), showCard, sessions)
     await host.start(mcpPort(app.isPackaged))
     mcp = host
     console.log(`MCP server on ${host.url}`)

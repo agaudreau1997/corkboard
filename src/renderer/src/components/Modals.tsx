@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
+import { freeBoardKey } from '@shared/project'
 import { isEmptyTheme } from '@shared/theme'
 import type { BoardMeta, CodeRepoFrom, DiscussIn, ListDef, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
-import { actions, api, findNode, oneTabPerProject, projectIdOf, useStore } from '../state'
+import { actions, api, findNode, flatten, oneTabPerProject, projectIdOf, useStore } from '../state'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
 import { ThemeEditor } from './ThemeEditor'
@@ -67,6 +68,10 @@ function NewBoard({ parent }: { parent: string }) {
   const atTop = parent.endsWith(':')
   const parentNode = atTop ? undefined : findNode(tree, parent)
   const project = projects.find(p => p.id === parent.slice(0, parent.indexOf(':')))
+  // A work board named after the client takes the Jira project's prefix, and then a card id and a
+  // Jira key look alike: the key field says so before the board exists, while its key is still free.
+  const jira = [...new Set(flatten(project?.boards ?? []).flatMap(b => b.jiraPrefixes))]
+  const clashes = !!project?.work && !!key && jira.includes(key)
 
   const create = async () => {
     if (!title.trim()) return
@@ -113,6 +118,28 @@ function NewBoard({ parent }: { parent: string }) {
           }}
         />
         <small className="muted">Cards are numbered {key || 'KEY'}-1, {key || 'KEY'}-2… (made unique in the repo).</small>
+        {project?.work && (
+          <small className="muted key-hint">
+            {clashes ? (
+              <>
+                {key} is the prefix of this project's Jira keys too, so its card ids would look like Jira keys. Give the
+                cards a prefix of their own:{' '}
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => {
+                    setKeyTouched(true)
+                    setKey(freeBoardKey(key, jira))
+                  }}
+                >
+                  Use {freeBoardKey(key, jira)}
+                </button>
+              </>
+            ) : (
+              "A work project: pick a card prefix that differs from the Jira project's, so a card id never looks like a Jira key."
+            )}
+          </small>
+        )}
       </label>
       <p className="muted small">It starts with To do / Doing / Done; change the lists in its settings.</p>
       <div className="modal-actions">
@@ -560,6 +587,7 @@ function AppSettings() {
   const savedOneTab = useStore(oneTabPerProject)
   const [oneTab, setOneTab] = useState(savedOneTab)
   const [desktop, setDesktop] = useState(saved?.desktop !== false)
+  const [permission, setPermission] = useState(!!saved?.permission)
   const [command, setCommand] = useState(saved?.command ?? '')
   const [discussIn, setDiscussIn] = useState<DiscussIn>(useStore.getState().config?.discussIn ?? 'terminal')
   const desktopApp = useStore(s => s.desktop)
@@ -575,7 +603,7 @@ function AppSettings() {
   }
   const save = async () => {
     try {
-      await actions.setNotify({ desktop, command })
+      await actions.setNotify({ desktop, command, permission })
       if (oneTab !== savedOneTab) await actions.setOneTabPerProject(oneTab)
       await actions.setDiscussIn(discussIn)
       actions.setModal(null)
@@ -633,8 +661,21 @@ function AppSettings() {
           <MachineOnly />
         </span>
         <small className="muted">
-          The system's own notification when Claude finishes a turn while the window is in the background. Clicking it
-          brings Corkboard up on that tab.
+          The system's own notification when Claude finishes a turn, or stops on an error, while the window is in the
+          background. Clicking it brings Corkboard up on that tab.
+        </small>
+      </div>
+      <div className="field">
+        <span className="check-row">
+          <label className="check">
+            <input type="checkbox" checked={permission} onChange={e => setPermission(e.target.checked)} />
+            Tell me when Claude asks for a permission
+          </label>
+          <MachineOnly />
+        </span>
+        <small className="muted">
+          The tab's badge says it either way. Turned on, a permission ask gets a desktop notification too, and the
+          notification program its <code>permission</code> event. Only a session with the companion mod tells it apart.
         </small>
       </div>
       <label className="field">
@@ -664,8 +705,8 @@ function AppSettings() {
         </div>
         <small className="muted">
           Run every time a terminal tab changes state: a script or program, with no arguments. It gets the event (
-          <code>working</code>, <code>waiting</code> for your turn, <code>shell</code> once Claude left, <code>exit</code>
-          ), the status before it and the tab's title as arguments, and the lot in <code>CORKBOARD_EVENT</code>,{' '}
+          <code>working</code>, <code>waiting</code> for your turn, <code>error</code> when a turn died,{' '}
+          <code>permission</code> if chosen above, <code>shell</code> once Claude left, <code>exit</code>), the status before it and the tab's title as arguments, and the lot in <code>CORKBOARD_EVENT</code>,{' '}
           <code>CORKBOARD_PREVIOUS</code>, <code>CORKBOARD_TITLE</code>, <code>CORKBOARD_CARDS</code>,{' '}
           <code>CORKBOARD_CWD</code>, <code>CORKBOARD_TERMINAL</code>, <code>CORKBOARD_KIND</code>,{' '}
           <code>CORKBOARD_RESUMED</code> and <code>CORKBOARD_EXIT_CODE</code>. For a sound, a lamp or a push to
@@ -707,6 +748,8 @@ function ProjectSettings({ id }: { id: string }) {
   }, [id, theme, themeEdited, suggesting])
   useEffect(() => () => useStore.setState({ themePreview: null }), [])
   if (!project) return <p>That project is gone.</p>
+  // The boards whose card prefix is their Jira project's: their card ids look like Jira keys.
+  const clashing = flatten(project.boards).filter(b => b.jiraPrefixes.includes(b.key))
   const save = async () => {
     try {
       if (themeEdited) await api.projects.setTheme(id, isEmptyTheme(theme) ? null : theme)
@@ -848,6 +891,14 @@ function ProjectSettings({ id }: { id: string }) {
             card's Jira key instead; a card shows the commits that name its key. Kept in <code>project.json</code> in the
             board repo, so every machine follows it, as long as it runs a build that knows the flag.
           </small>
+          {work && clashing.length > 0 && (
+            <small className="muted key-hint">
+              The card prefix of {clashing.map(b => `${b.title} (${b.key})`).join(', ')} is also the prefix of{' '}
+              {clashing.length > 1 ? 'their' : 'its'} cards' Jira keys, so a card id looks like a Jira key. Sessions
+              tell them apart by the keys set on the cards, but a new board is better off with a prefix of its own;
+              changing an existing board's prefix means renumbering its cards.
+            </small>
+          )}
         </div>
         <ThemeEditor
           theme={theme}

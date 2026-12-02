@@ -155,6 +155,13 @@ export type CorkboardApi = {
     list(): Promise<PtyInfo[]>
     /** The program running in a terminal's foreground, when it is not the shell at its prompt. */
     running(id: string): Promise<string | null>
+    /** Moves a tab into a window of its own, or brings that window up when it has one already. */
+    popOut(info: PtyInfo): Promise<void>
+    /**
+     * This window starts drawing a terminal (a pop-out, or the panel taking a tab back): what it
+     * printed so far, its status, and its tab when this is its pop-out. Its output follows.
+     */
+    attach(id: string): Promise<{ info?: PtyInfo; status?: TerminalStatus; scrollback: string }>
   }
   tackle: {
     start(req: TackleRequest): Promise<PtyInfo[]>
@@ -179,8 +186,14 @@ export type CorkboardApi = {
     ptyExit(cb: (id: string, code: number) => void): () => void
     /** A terminal's status changed (Claude started or stopped working, or left). */
     ptyStatus(cb: (id: string, status: TerminalStatus) => void): () => void
+    /** A terminal's session took or let go of a card: its card ids and title changed. */
+    ptyUpdated(cb: (info: PtyInfo) => void): () => void
     /** A desktop notification about a terminal was clicked: show that tab. */
     ptyShow(cb: (id: string) => void): () => void
+    /** A popped-out tab came back (its window closed): the panel takes it in again. */
+    ptyDocked(cb: (id: string) => void): () => void
+    /** A popped-out tab was seen in its window: no mark for it in the panel. */
+    ptySeen(cb: (id: string) => void): () => void
     /** A session asked for a card (the `show_card` tool): open its board and its drawer. */
     showCard(cb: (boardPath: string, id: string) => void): () => void
     updateStatus(cb: (status: UpdateStatus) => void): () => void

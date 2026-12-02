@@ -638,6 +638,21 @@ try {
   await page.mouse.click(pane.x + pane.width / 2, pane.y + 20)
   await sleep(300)
   check(cardFiles(path.join(root, IDEAS.path, 'cards')).length === cardsBefore, 'an empty new card left by clicking away adds nothing')
+  // A click on the map's background clears a selection; a pan across it doesn't.
+  const mapCards = page.locator('.map-node')
+  await mapCards.nth(0).click({ modifiers: ['ControlOrMeta'] })
+  await mapCards.nth(1).click({ modifiers: ['ControlOrMeta'] })
+  await page.locator('.selection-bar').waitFor()
+  const panFrom = await findEmpty()
+  await page.mouse.move(panFrom.x, panFrom.y)
+  await page.mouse.down()
+  await page.mouse.move(panFrom.x + 30, panFrom.y + 20, { steps: 6 })
+  await page.mouse.up()
+  await sleep(150)
+  check((await page.locator('.selection-bar').count()) === 1, 'a pan on the map keeps the selection')
+  const clickAt = await findEmpty()
+  await page.mouse.click(clickAt.x, clickAt.y)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the map's background clears the selection")
   await page.mouse.dblclick(emptyAt.x, emptyAt.y)
   await page.keyboard.type('Typed on the map')
   await page.keyboard.press('Enter')
@@ -775,6 +790,38 @@ try {
   )
   await page.locator('.column[data-list="done"] .card', { hasText: 'Group two' }).click({ modifiers: ['ControlOrMeta'] })
   check((await page.locator('.selection-bar').count()) === 0, 'and the last one toggles off with Ctrl-click')
+
+  // A click on the board's empty space clears a selection, and so does Escape; a pan doesn't.
+  const selectPair = async () => {
+    const cards = page.locator('.kanban .card[data-card]:visible')
+    await cards.nth(0).click({ modifiers: ['ControlOrMeta'] })
+    await cards.nth(1).click({ modifiers: ['ControlOrMeta'] })
+    await page.locator('.selection-bar').waitFor()
+  }
+  // A spot below a list where the pointer meets the board itself.
+  const belowCards = await page.evaluate(() => {
+    const board = document.querySelector('.kanban')
+    for (const column of board.querySelectorAll('.column')) {
+      const r = column.getBoundingClientRect()
+      const x = r.left + r.width / 2
+      const y = r.bottom + 30
+      if (document.elementFromPoint(x, y) === board) return { x, y }
+    }
+    return null
+  })
+  check(!!belowCards, 'a list has room below it')
+  await selectPair()
+  await page.mouse.move(belowCards.x, belowCards.y)
+  await page.mouse.down()
+  await page.mouse.move(belowCards.x - 60, belowCards.y, { steps: 6 })
+  await page.mouse.up()
+  await sleep(150)
+  check((await page.locator('.selection-bar').count()) === 1, 'a pan across the board keeps the selection')
+  await page.mouse.click(belowCards.x, belowCards.y)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), 'a click on the board below a list clears the selection')
+  await selectPair()
+  await page.keyboard.press('Escape')
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), 'Escape clears the selection')
 
   // ---- lists from the board: add one, rename it, collapse it ----
   await page.getByRole('button', { name: '+ Add a list' }).click()
@@ -1099,6 +1146,53 @@ try {
     (await bar.locator('span').textContent()) === `${rangeWant.length - 1} selected` && (await page.locator(`.card.selected[data-card="${rangeWant[1]}"]`).count()) === 0,
     'Ctrl-click still toggles one card',
   )
+  // A selected card's menu acts on the whole selection: tackle it or discuss it.
+  const rangeN = rangeWant.length - 1
+  await page.locator(`.kanban .card[data-card="${rangeWant[0]}"]`).click({ button: 'right' })
+  const selMenu = page.locator('.ctx-menu')
+  check(
+    (await selMenu.getByRole('menuitem', { name: `Tackle the ${rangeN} selected` }).count()) === 1 &&
+      (await selMenu.getByRole('menuitem', { name: `Discuss the ${rangeN} selected` }).count()) === 1,
+    `a selected card's menu offers to tackle and to discuss the ${rangeN} selected`,
+  )
+  await selMenu.getByRole('menuitem', { name: `Discuss the ${rangeN} selected` }).hover()
+  check(
+    !!(await until(async () => (await selMenu.getByRole('menuitem', { name: 'In a terminal' }).count()) === 1)),
+    'and the discussion opens in the places the bar offers',
+  )
+  await page.keyboard.press('Escape')
+  check(
+    !!(await until(async () => (await selMenu.count()) === 0)) && (await bar.locator('span').textContent()) === `${rangeN} selected`,
+    'Escape closes the menu and keeps the selection',
+  )
+  // Link ▾ links every two selected cards once, each on one of its two cards; Unlink undoes it.
+  const linkIds = rangeWant.filter((_, i) => i !== 1)
+  const linkKey = await page.locator('.tab.active').getAttribute('title')
+  const linksOf = () =>
+    page.evaluate(async key => {
+      const board = await window.corkboard.boards.load(key)
+      return Object.fromEntries(board.cards.map(c => [c.id, { links: c.links, updated: c.updated }]))
+    }, linkKey)
+  const pairs = all => linkIds.flatMap((a, i) => linkIds.slice(i + 1).map(b => (all[a].links.includes(b) ? 1 : 0) + (all[b].links.includes(a) ? 1 : 0)))
+  const beforeLink = await linksOf()
+  await bar.getByRole('button', { name: 'Link ▾' }).click()
+  await selMenu.getByRole('menuitem', { name: new RegExp(`^Link the ${rangeN} selected`) }).click()
+  const linkedAll = await until(async () => {
+    const all = await linksOf()
+    return pairs(all).every(n => n === 1) ? all : null
+  })
+  check(!!linkedAll, `Link the ${rangeN} selected links every pair once (${linkedAll ? pairs(linkedAll).length : 0} pairs)`)
+  check(
+    !!linkedAll && linkIds.some(id => linkedAll[id].updated !== beforeLink[id].updated),
+    'and stamps updated: on the cards it changes',
+  )
+  await page.locator(`.kanban .card[data-card="${rangeWant[0]}"]`).click({ button: 'right' })
+  await selMenu.getByRole('menuitem', { name: `Unlink the ${rangeN} selected` }).click()
+  const unlinkedAll = await until(async () => {
+    const all = await linksOf()
+    return pairs(all).every(n => n === 0) ? all : null
+  })
+  check(!!unlinkedAll, `a selected card's Unlink the ${rangeN} selected takes them away`)
   await bar.getByRole('button', { name: 'Clear' }).click()
 
   // Its left edge resizes it; the width is remembered, and a double-click puts it back.
@@ -1179,6 +1273,37 @@ try {
   check(refused.every(r => r === null), `paths out of the repo, a file that is no image and file: load nothing (${refused.filter(Boolean).join(', ') || 'none loaded'})`)
   check(!!(await until(() => execFileSync('git', ['log', '--format=%B', '-8'], { cwd: root }).toString().includes(`Add an image to ${openId}`), 8000)), 'the board repo commits the images')
   check(readdirSync(imagesDir).every(n => !n.endsWith('.tmp')), 'and leaves no temporary file beside them')
+
+  // ---- the description's formatting help: lists that carry on, Slack's shortcuts, the toolbar ----
+  await page.locator('.drawer .section-head').getByRole('button', { name: 'Edit', exact: true }).click()
+  const bodyBefore = await bodyInput.inputValue()
+  await bodyInput.evaluate(el => {
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('- milk')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('eggs')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('1. one')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('two')
+  const typedList = (await bodyInput.inputValue()).slice(bodyBefore.length)
+  check(typedList === '\n- milk\n- eggs\n\n1. one\n2. two', `Enter in a list starts the next item, numbered, and on an empty one ends the list (${JSON.stringify(typedList)})`)
+  await bodyInput.evaluate(el => el.setSelectionRange(el.value.length - 3, el.value.length))
+  await page.keyboard.press('ControlOrMeta+b')
+  check((await bodyInput.inputValue()).endsWith('2. **two**'), 'Ctrl+B makes the selection bold')
+  await page.keyboard.press('ControlOrMeta+z')
+  check((await bodyInput.inputValue()).endsWith('2. two'), 'and Ctrl+Z takes it back in one step')
+  const quoteButton = page.locator('.drawer .format-bar').getByRole('button', { name: 'Quote' })
+  check((await quoteButton.getAttribute('title')) === `Quote (${process.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+Shift+9)`, 'the toolbar names each format and its shortcut')
+  await quoteButton.click()
+  check((await bodyInput.inputValue()).endsWith('\n> 2. two'), 'and its button formats the line the cursor is on')
+  await bodyInput.fill(bodyBefore)
+  await page.locator('.drawer .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
 
   // ---- a cover: one of the description's images, picked in the drawer, on the card's face ----
   const coverChoices = page.locator('.drawer .covers .cover-choice')
@@ -1292,6 +1417,43 @@ try {
   const noList = await mcpTool(mcpUrl, mcpToken, 'move_card', { id: tackleId, list: 'no-such-list' })
   check(noList.error?.includes('has no list no-such-list') ?? false, `a list that is not there is refused (${noList.error})`)
 
+  const cardFileOf = id => path.join(root, MAIN.path, 'cards', `${id}.md`)
+
+  // ---- the session's status, as the mod reports it: the tab follows the reports ----
+  // The sequence keeps every desktop notification out (a later check counts them): none of these
+  // changes ends a turn that was working.
+  const sessionId = args[args.indexOf('--session-id') + 1]
+  check(tackleEnv.CORKBOARD_SESSION === sessionId, `the environment names the session id the tab knows (${tackleEnv.CORKBOARD_SESSION})`)
+  const tackleIcon = () => page.locator('.terminal-tab').first().locator('.term-status').getAttribute('class')
+  const asked = await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'permission' })
+  check(asked.status === 'permission', `report_status takes a report for the session (${JSON.stringify(asked)})`)
+  check(!!(await until(async () => (await tackleIcon()).includes('permission'))), 'a session waiting for a permission gets its own badge on its tab')
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'ended' })
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'waiting' })
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'error' })
+  check(!!(await until(async () => (await tackleIcon()).includes('error'))), 'and one stopped on an error another')
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'ended' })
+  check(!!(await until(async () => (await tackleIcon()).includes('shell'))), 'a session that ends hands the tab back to the titles')
+  const stranger = await mcpTool(mcpUrl, mcpToken, 'report_status', { session: 'no-such-session', status: 'working' })
+  check(stranger.error?.includes('no-such-session') ?? false, `a session no tab runs is refused (${stranger.error})`)
+
+  // ---- a session takes a card, then lets go of it: the card file and the tab follow ----
+  // The board's flow has no doing list, so the adopted card stays where it is.
+  const tackleTitle = () => page.locator('.terminal-tab').first().locator('.term-title').textContent()
+  const titleBefore = await tackleTitle()
+  const joined = (await mcpTool(mcpUrl, mcpToken, 'search_cards', { board: mcpBoardKey, list: 'done' })).cards.find(c => c.id !== tackleId)?.id
+  const adopted = await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: sessionId, id: joined })
+  check(adopted.cards?.join() === `${tackleId},${joined}`, `adopt_card takes ${joined} into the session (${JSON.stringify(adopted)})`)
+  check(readFileSync(cardFileOf(joined), 'utf8').includes(`id: ${sessionId}`), 'its card file records the session')
+  check(!!(await until(async () => (await tackleTitle()) === `${tackleId} ${joined}`)), `and the tab is titled after both (${await tackleTitle()})`)
+  check((await mcpTool(mcpUrl, mcpToken, 'session_cards', { session: sessionId })).cards?.length === 2, 'session_cards names both')
+  const released = await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id: joined })
+  check(released.cards?.join() === tackleId, `release_card lets go of it (${JSON.stringify(released)})`)
+  check(await until(() => !readFileSync(cardFileOf(joined), 'utf8').includes('sessions:')), 'its card file no longer records the session')
+  check(!!(await until(async () => (await tackleTitle()) === titleBefore)), `and the tab has its own title back (${await tackleTitle()})`)
+  const unknown = await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: 'no-such-session', id: joined })
+  check(unknown.error?.includes('knows no session') ?? false, `adopt_card refuses a session it does not know (${unknown.error})`)
+
   // Forget it again from the drawer.
   await page.locator('.drawer .sessions li').first().waitFor()
   await page.locator('.drawer').getByRole('button', { name: 'Forget this session' }).first().click()
@@ -1300,7 +1462,6 @@ try {
   check((await page.locator('.drawer .sessions li').count()) === 0, 'and off the drawer')
 
   // ---- Claude desktop: a claude://code/new link, then the session found in its index ----
-  const cardFileOf = id => path.join(root, MAIN.path, 'cards', `${id}.md`)
   await page.locator('.drawer').getByRole('button', { name: 'Claude desktop' }).click()
   const newLink = await until(() => openedUrls().find(u => u.startsWith('claude://code/new?')))
   check(!!newLink, 'Claude desktop opened a claude://code/new link')
@@ -1691,6 +1852,50 @@ try {
   await clickRow('docs', true)
   check(!!(await until(() => openedUrls().includes('https://example.com/osc8'))), 'Ctrl+click opens an OSC 8 link from a terminal')
 
+  // A tab popped out into its own window keeps its shell and what it printed, and docks back.
+  // Read after two frames: a terminal gets its focus on a frame, and one hidden loses it on one.
+  const xtermFocused = p =>
+    p.evaluate(
+      () =>
+        new Promise(resolve =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(document.activeElement?.classList.contains('xterm-helper-textarea') ?? false)),
+          ),
+        ),
+    )
+  const tabsBeforePop = await page.locator('.terminal-tab').count()
+  const popTab = page.locator('.terminal-tab').last()
+  const popTitle = await popTab.locator('.term-title').textContent()
+  const popWindow = app.waitForEvent('window')
+  await popTab.click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Pop out' }).click()
+  const pop = await popWindow
+  check(!!(await until(async () => (await page.locator('.terminal-tab').count()) === tabsBeforePop - 1)), 'Pop out takes the tab out of the panel')
+  const popRows = pop.locator('.xterm-rows')
+  check(!!(await until(async () => ((await popRows.textContent()) ?? '').includes('example.com/plain'), 10000)), 'its window starts from what the shell printed so far')
+  check((await pop.title()) === popTitle, `the window is titled after the tab (${await pop.title()})`)
+  check(!!(await until(() => xtermFocused(pop), 10000)), 'and its terminal has the focus')
+  await pop.keyboard.type('echo popped-$((5*5))\n')
+  check(!!(await until(async () => ((await popRows.textContent()) ?? '').includes('popped-25'), 10000)), 'typing in the pop-out reaches the shell')
+  await pop.screenshot({ path: path.join(shots, '06-terminal-popout.png') })
+  await pop.getByRole('button', { name: 'Dock back' }).click()
+  check(!!(await until(async () => (await page.locator('.terminal-tab').count()) === tabsBeforePop)), 'Dock back puts the tab back in the panel')
+  check(
+    ((await page.locator('.terminal-tab.active .term-title').textContent()) === popTitle),
+    'at the end of the strip, in front',
+  )
+  const dockedRows = page.locator('.xterm-host:visible .xterm-rows')
+  check(
+    !!(await until(async () => {
+      const text = (await dockedRows.textContent()) ?? ''
+      return text.includes('popped-25') && text.includes('example.com/plain')
+    }, 10000)),
+    'with everything it printed, in the panel and in its window',
+  )
+  check(!!(await until(() => xtermFocused(page), 10000)), 'the docked terminal takes the focus')
+  await page.keyboard.type('echo docked-$((3*3))\n')
+  check(!!(await until(async () => ((await dockedRows.textContent()) ?? '').includes('docked-9'), 10000)), 'and its shell runs on')
+
   // Each tab's icon follows the title Claude Code sets; a turn that ends out of sight stands out.
   const shellTab = page.locator('.terminal-tab').last()
   const shellIcon = () => shellTab.locator('.term-status').getAttribute('class')
@@ -1776,6 +1981,57 @@ try {
   await page.locator('.terminal-tab').last().click({ button: 'middle' })
   const closedIdle = await until(async () => (await tabCount()) === tabs, 5000)
   check(!!closedIdle && (await page.getByRole('dialog').count()) === 0, 'middle-clicking an idle shell closes it without asking')
+
+  // ---- the tabs of either bar reorder by dragging them; leaving the bar cancels ----
+  // Drags a tab sideways to the left edge of another and drops it there; with `leave`, it goes on
+  // out of its bar by that many pixels down (up when negative) before the drop.
+  const dragTab = async (from, to, leave = 0) => {
+    const fb = await from.boundingBox()
+    const tb = await to.boundingBox()
+    const y = fb.y + fb.height / 2
+    await page.mouse.move(fb.x + fb.width / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(fb.x + fb.width / 2 - 10, y, { steps: 3 })
+    await page.mouse.move(tb.x + 4, y, { steps: 15 })
+    if (leave) await page.mouse.move(tb.x + 4, y + leave, { steps: 6 })
+    await page.mouse.up()
+    // dnd-kit swallows clicks for 50 ms after a drop (the one a drop would otherwise make).
+    await sleep(150)
+  }
+  if ((await page.locator('.tab').count()) < 2) await page.locator('.tree-row', { hasText: SPARE.title }).first().click()
+  const boardTabOrder = () => page.locator('.tab').evaluateAll(els => els.map(el => el.getAttribute('title')))
+  const boardTabsBefore = await boardTabOrder()
+  check(boardTabsBefore.length >= 2, `two board tabs to reorder (${boardTabsBefore.join(', ')})`)
+  const boardActive = await page.locator('.tab.active').getAttribute('title')
+  await dragTab(page.locator('.tab').last(), page.locator('.tab').first(), 120)
+  check(JSON.stringify(await boardTabOrder()) === JSON.stringify(boardTabsBefore), 'a board tab dragged out of the bar goes back to its place')
+  await dragTab(page.locator('.tab').last(), page.locator('.tab').first())
+  const boardTabsAfter = [boardTabsBefore.at(-1), ...boardTabsBefore.slice(0, -1)]
+  check(!!(await until(async () => JSON.stringify(await boardTabOrder()) === JSON.stringify(boardTabsAfter))), `dragging the last board tab onto the first puts it first (${(await boardTabOrder()).join(', ')})`)
+  check((await page.locator('.tab.active').getAttribute('title')) === boardActive, 'a drag of a board tab clicks nothing')
+  await page.locator('.tab').first().click()
+  check((await page.locator('.tab.active').getAttribute('title')) === boardTabsAfter[0], 'and a click on a tab still shows its board')
+
+  if ((await tabCount()) < 2) {
+    const count = await tabCount()
+    await page.locator('.terminal-tabs').getByTitle('New shell').click()
+    await until(async () => (await tabCount()) === count + 1, 10000)
+  }
+  const terminalOrder = () => page.locator('.terminal-tab .term-title').allTextContents()
+  const terminalIds = () => page.evaluate(() => [...document.querySelectorAll('.xterm-host')].map(el => el.dataset.pty))
+  // Ten or so terminals overflow the strip: the first two, with the strip scrolled to its start.
+  await page.locator('.terminal-tab-scroll').evaluate(el => (el.scrollLeft = 0))
+  const terminalsBefore = await terminalOrder()
+  check(terminalsBefore.length >= 2, `two terminal tabs to reorder (${terminalsBefore.join(', ')})`)
+  // Two tabs can share a title: the order is told by the sessions, whose terminals follow the tabs.
+  const ptysBefore = await terminalIds()
+  const firstTerminal = () => page.locator('.terminal-tab').first()
+  const secondTerminal = () => page.locator('.terminal-tab').nth(1)
+  await dragTab(secondTerminal(), firstTerminal(), -120)
+  check(JSON.stringify(await terminalIds()) === JSON.stringify(ptysBefore), 'a terminal tab dragged out of the bar goes back to its place')
+  await dragTab(secondTerminal(), firstTerminal())
+  const swapped = [ptysBefore[1], ptysBefore[0], ...ptysBefore.slice(2)]
+  check(!!(await until(async () => JSON.stringify(await terminalIds()) === JSON.stringify(swapped))), `dragging the second terminal tab onto the first puts it first (${(await terminalOrder()).join(', ')})`)
 
   // ---- a finished card shows no session badge; an open one does ----
   await page.locator(`.tab[title$=":${MAIN.path}"]`).first().click()
@@ -2114,7 +2370,21 @@ try {
   }
   await openWorkSettings()
   check(await dialog.getByLabel('Work mode').isChecked(), 'the project settings show work mode on, read from project.json')
+  check((await dialog.locator('.key-hint').count()) === 0, `and no prefix warning: ${WORK.key} is not the prefix of its Jira keys`)
   await shot('20-work-settings')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  // A new work board named after the Jira project would share its prefix: the key field says so.
+  const jiraProject = KEYED.jira.split('-')[0]
+  await workRow.click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'New board…' }).click()
+  const keyHint = dialog.locator('.key-hint')
+  check((await keyHint.textContent()).includes("differs from the Jira project's"), 'a new board of a work project asks for a prefix other than the Jira project\'s')
+  await dialog.getByLabel('Title').fill(jiraProject)
+  check((await dialog.getByLabel('Card key').inputValue()) === jiraProject, `a board titled ${jiraProject} would take ${jiraProject}`)
+  check((await keyHint.textContent()).includes(`${jiraProject} is the prefix of this project's Jira keys too`), 'and the hint says it is the Jira project\'s')
+  await keyHint.getByRole('button', { name: `Use ${jiraProject}B` }).click()
+  check((await dialog.getByLabel('Card key').inputValue()) === `${jiraProject}B`, 'its button puts a prefix of its own in the key field')
+  check(!(await keyHint.textContent()).includes('is the prefix of'), 'and the warning goes')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await workRow.click()
   const keyedCard = page.locator(`.card[data-card="${KEYED.id}"]`)
@@ -2269,7 +2539,12 @@ try {
     `Shift-click in the table selects the rows from the anchor (${tableRangeGot.join(',')})`,
   )
   check(await page.evaluate(() => getSelection().toString() === ''), 'and selects no text across them')
-  await page.locator('.selection-bar').getByRole('button', { name: 'Clear' }).click()
+  // A click below the rows clears it: filtered down to one row, the table has room below it.
+  await page.locator('.board-head .filter').fill(tableRangeIds[0])
+  const lastRow = await tableRows.last().boundingBox()
+  await page.mouse.click(lastRow.x + 40, lastRow.y + lastRow.height + 40)
+  check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the table's empty rows clears the selection")
+  await page.locator('.board-head .filter').fill('')
 
   // A change made just before quitting: the quit commits and pushes it (the same work an update's
   // install waits for).
