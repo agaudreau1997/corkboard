@@ -278,6 +278,8 @@ export function sessionEnv(opts: {
   /** The board's key in the window, `<project id>:<path>`. */
   boardKey?: string
   boardDir: string
+  /** The board repo's folder, which holds every board, the moved cards of this one included. */
+  boardRoot?: string
   prefix: string
   work: boolean
   /** The mod is being handed to this session. */
@@ -296,6 +298,7 @@ export function sessionEnv(opts: {
     CORKBOARD_REPOS: (opts.repos ?? []).join('|'),
   }
   if (opts.sessionId) env.CORKBOARD_SESSION = opts.sessionId
+  if (opts.boardRoot) env.CORKBOARD_BOARD_ROOT = opts.boardRoot
   if (opts.mod) env.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS = '1'
   return env
 }
@@ -315,6 +318,7 @@ function envFor(
     cards,
     boardKey,
     boardDir: path.join(store.root, boardPath),
+    boardRoot: store.root,
     prefix: store.board(boardPath).meta.key,
     work: !!store.settings.work,
     mod,
