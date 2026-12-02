@@ -14,6 +14,11 @@ export type ListDef = {
   color?: string
   /** How its cards are ordered; unset, by hand, or by last update in the done list (`listSort`). */
   sort?: ListSort
+  /**
+   * Cards in it are complete: a move in ticks them, a move out to a list without it unticks them.
+   * Unset on every list, the board's done list (`flow.done`) counts as having it.
+   */
+  complete?: boolean
 }
 
 /** A list's order: `manual` is the cards' `pos` (drag and drop), the others are kept as cards change. */

@@ -7,8 +7,20 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, promises as fs, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
-import { metaText, patchMeta, uniqueListId } from '@shared/boardmeta'
-import { between, cardNumber, newCard, nextCardId, parseCard, serializeCard, slugify, sortCards, tryParseCard } from '@shared/cardfile'
+import { metaText, moveListDefs, patchMeta, uniqueListId } from '@shared/boardmeta'
+import {
+  between,
+  cardNumber,
+  completeAfterMove,
+  newCard,
+  nextCardId,
+  parseCard,
+  serializeCard,
+  slugify,
+  sortCards,
+  tryParseCard,
+  withMoveComplete,
+} from '@shared/cardfile'
 import { MAX_IMAGE_BYTES, sniffImage } from '@shared/images'
 import { jiraPrefixes, parseProjectSettings, PROJECT_FILE, projectSettingsText } from '@shared/project'
 import { localRepoKey, repoDefs, repoName } from '@shared/repos'
@@ -461,7 +473,7 @@ export class BoardStore {
     const board = this.board(boardPath)
     const current = board.cards.find(c => c.id === id)
     if (!current) throw new Error(`No card ${id} on ${boardPath}`)
-    const card: Card = { ...current, ...patch, updated: new Date().toISOString() }
+    const card: Card = { ...current, ...withMoveComplete(board.meta, current, patch), updated: new Date().toISOString() }
     await this.writeCard(boardPath, card)
     return card
   }
@@ -476,8 +488,16 @@ export class BoardStore {
   /**
    * Moves a card to another board (or list). The card keeps its id, so its commits' `Card:`
    * trailers and other cards' links still find it; the file moves to the target's cards folder.
+   * `keepComplete` leaves its tick as it is, for a card moving with its whole list.
    */
-  async moveCard(fromPath: string, id: string, toPath: string, list: string | null, pos?: number): Promise<Card> {
+  async moveCard(
+    fromPath: string,
+    id: string,
+    toPath: string,
+    list: string | null,
+    pos?: number,
+    keepComplete = false,
+  ): Promise<Card> {
     if (fromPath === toPath) return this.updateCard(fromPath, id, { list, ...(pos === undefined ? {} : { pos }) })
     const from = this.board(fromPath)
     const to = this.board(toPath)
@@ -488,6 +508,7 @@ export class BoardStore {
       ...current,
       list,
       pos: pos ?? between(inList.at(-1)?.pos, undefined),
+      complete: keepComplete ? current.complete : completeAfterMove(current, list, from.meta, to.meta),
       updated: new Date().toISOString(),
     }
     await this.moveImages(this.imagesDir(fromPath, id), this.imagesDir(toPath, id))
@@ -517,19 +538,23 @@ export class BoardStore {
     }
   }
 
-  /** Moves a list, with every card in it, to the end of another board's lists. */
+  /**
+   * Moves a list, with every card in it, to the end of another board's lists. The list completes
+   * its cards there if it did here (`moveListDefs`), and its cards keep their ticks as they are:
+   * the list is the same list, so none of them moved into or out of a complete one.
+   */
   async moveList(fromPath: string, listId: string, toPath: string): Promise<string> {
     if (fromPath === toPath) return listId
     const from = this.board(fromPath)
     const to = this.board(toPath)
-    const list = from.meta.lists.find(l => l.id === listId)
-    if (!list) throw new Error(`No list ${listId} on ${fromPath}`)
-    const id = uniqueListId(list.id, to.meta.lists)
-    await this.updateMeta(toPath, { lists: [...to.meta.lists, { ...list, id }] })
+    if (!from.meta.lists.some(l => l.id === listId)) throw new Error(`No list ${listId} on ${fromPath}`)
+    const id = uniqueListId(listId, to.meta.lists)
+    const lists = moveListDefs(from.meta, listId, to.meta, id)
+    await this.updateMeta(toPath, { lists: lists.to })
     for (const card of sortCards(from.cards.filter(c => c.list === listId))) {
-      await this.moveCard(fromPath, card.id, toPath, id, card.pos)
+      await this.moveCard(fromPath, card.id, toPath, id, card.pos, true)
     }
-    await this.updateMeta(fromPath, { lists: from.meta.lists.filter(l => l.id !== listId) })
+    await this.updateMeta(fromPath, { lists: lists.from })
     return id
   }
 
@@ -812,6 +837,47 @@ function readTheme(text: string | undefined): ProjectTheme | undefined | null {
   const theme = parseTheme(text)
   if (!theme) return null
   return isEmptyTheme(theme) ? undefined : theme
+}
+
+/**
+ * Moves a card from a board of one repo to a board of another: written there as it is (its id
+ * kept), then taken away here. It is ticked or unticked as a move within one repo would be, unless
+ * `keepComplete` (a card moving with its whole list).
+ */
+export async function moveCardBetween(
+  from: BoardStore,
+  fromPath: string,
+  id: string,
+  to: BoardStore,
+  toPath: string,
+  list: string | null,
+  pos?: number,
+  keepComplete = false,
+): Promise<Card> {
+  const source = from.board(fromPath)
+  const card = source.cards.find(c => c.id === id)
+  if (!card) throw new Error(`No card ${id} on ${fromPath}`)
+  if (to.findCard(id)) throw new Error(`The target already has a card ${id}.`)
+  const complete = keepComplete ? card.complete : completeAfterMove(card, list, source.meta, to.board(toPath).meta)
+  const moved = { ...card, list, complete, ...(pos === undefined ? {} : { pos }) }
+  const adopted = await to.adoptCard(toPath, moved, from.imagesDir(fromPath, id))
+  await from.dropCard(fromPath, id)
+  return adopted
+}
+
+/** Moves a list and its cards to a board of another repo, as `BoardStore.moveList` within one. */
+export async function moveListBetween(from: BoardStore, fromPath: string, listId: string, to: BoardStore, toPath: string): Promise<string> {
+  const source = from.board(fromPath)
+  if (!source.meta.lists.some(l => l.id === listId)) throw new Error(`No list ${listId} on ${fromPath}`)
+  const target = to.board(toPath)
+  const id = uniqueListId(listId, target.meta.lists)
+  const lists = moveListDefs(source.meta, listId, target.meta, id)
+  await to.updateMeta(toPath, { lists: lists.to })
+  for (const card of source.cards.filter(c => c.list === listId)) {
+    await moveCardBetween(from, fromPath, card.id, to, toPath, id, card.pos, true)
+  }
+  await from.updateMeta(fromPath, { lists: lists.from })
+  return id
 }
 
 export function parentPath(p: string): string | undefined {

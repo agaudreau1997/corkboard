@@ -1,8 +1,9 @@
 // The right-click menus of cards and lists, shared by the board, map and table views.
 
+import { setListComplete } from '@shared/boardmeta'
 import { cardCopies } from '@shared/cardcopy'
 import { linkSelection, unlinkSelection } from '@shared/selection'
-import { between, isDivider, LIST_SORTS, listSort, orderList, reorderLists, sortCards } from '@shared/cardfile'
+import { between, isDivider, LIST_SORTS, listCompletes, listSort, orderList, reorderLists, sortCards } from '@shared/cardfile'
 import type { BoardNode, Card, ListDef, LoadedBoard, TackleMode } from '@shared/types'
 import type { MenuItem } from './components/ContextMenu'
 import { discussCards, discussMode, tackleCards, untangleCards } from './tackle'
@@ -259,6 +260,7 @@ export function listMenu(board: LoadedBoard, list: ListDef, hooks: ListMenuHooks
   const cards = orderList(board.cards.filter(c => c.list === list.id && !c.archived), sort)
   const work = cards.filter(c => !isDivider(c))
   const collapsed = (useStore.getState().collapsed[board.path] ?? []).includes(list.id)
+  const completes = listCompletes(board.meta, list.id)
   const visible = listsOf(board)
   const visibleIndex = visible.findIndex(l => l.id === list.id)
 
@@ -302,6 +304,12 @@ export function listMenu(board: LoadedBoard, list: ListDef, hooks: ListMenuHooks
         disabled: s.id === sort,
         onSelect: () => void actions.setListSort(board.path, list.id, s.id),
       })),
+    },
+    {
+      label: 'Cards here are complete',
+      hint: completes ? 'moving out unticks' : 'moving in ticks',
+      checked: completes,
+      onSelect: () => void actions.setLists(board.path, setListComplete(board.meta, list.id, !completes)),
     },
     { label: 'Move list left', disabled: visibleIndex <= 0, onSelect: () => moveBy(-1) },
     { label: 'Move list right', disabled: visibleIndex >= visible.length - 1, onSelect: () => moveBy(1) },

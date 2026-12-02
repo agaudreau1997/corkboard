@@ -222,7 +222,7 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
   mcp.registerTool(
     'move_card',
     {
-      description: "Moves a card to another list of its board, given as a list id or as the board's flow (doing, done). It goes to the end of the list.",
+      description: "Moves a card to another list of its board, given as a list id or as the board's flow (doing, done). It goes to the end of the list, ticked complete in a list marked complete (the done list, by default) and unticked out of one.",
       inputSchema: { id, board: board.optional(), list: z.string().optional().describe('A list id of the board.'), flow: flow.optional() },
     },
     a => run(() => tools.moveCard(a)),
