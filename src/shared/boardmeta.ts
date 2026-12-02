@@ -104,6 +104,31 @@ export function setListComplete(meta: Pick<BoardMeta, 'lists' | 'flow'>, id: str
 }
 
 /**
+ * Both boards' lists once `listId` moves from `from` to the end of `to`'s lists as `id`. Its
+ * `complete` flag is not copied, since one flag switches off the target's default done list (and
+ * a moved default done list carries no flag at all): the list completes its cards on `to` if it
+ * did on `from`, written there through `setListComplete`; and the lists left on `from` complete
+ * as they did before, which taking away the only flagged list would otherwise change.
+ */
+export function moveListDefs(
+  from: Pick<BoardMeta, 'lists' | 'flow'>,
+  listId: string,
+  to: Pick<BoardMeta, 'lists' | 'flow'>,
+  id: string,
+): { from: ListDef[]; to: ListDef[] } {
+  const list = from.lists.find(l => l.id === listId)
+  if (!list) throw new Error(`No list ${listId}`)
+  const { complete, ...moved } = list
+  const completes = listCompletes(from, listId)
+  const added = [...to.lists, { ...moved, id }]
+  const left = completes || complete !== undefined ? setListComplete(from, listId, false) : from.lists
+  return {
+    from: left.filter(l => l.id !== listId),
+    to: completes ? setListComplete({ lists: added, flow: to.flow }, id, true) : added,
+  }
+}
+
+/**
  * The lists a board's settings dialog saves, from the ones it holds. Only the title, the order, the
  * archive flag and the complete flag are the dialog's to change: every other key a list has — its
  * colour, its sort, one a newer build or a hand edit wrote — is the list's own and comes back out

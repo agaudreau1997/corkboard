@@ -4,8 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AutoCommitter, codeCommits, git } from '../src/main/git'
-import { BoardStore } from '../src/main/store'
-import { parseCard, serializeCard } from '@shared/cardfile'
+import { BoardStore, moveCardBetween, moveListBetween } from '../src/main/store'
+import { setListComplete } from '@shared/boardmeta'
+import { listCompletes, parseCard, serializeCard } from '@shared/cardfile'
 import type { BoardDelta } from '@shared/types'
 
 let root: string
@@ -201,6 +202,58 @@ describe('BoardStore', () => {
     await store.updateCard(b, card.id, { complete: undefined })
     expect((await store.moveCard(b, card.id, a, 'doing')).complete).toBe(true)
     expect((await store.moveCard(a, card.id, b, 'todo')).complete).toBeUndefined()
+  })
+
+  it('moves a list with its cards ticked as they were, completing them there if it did here', async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const a = await store.createBoard('', 'Alpha', 'A')
+    const b = await store.createBoard('', 'Beta', 'B')
+    const ticked = await store.createCard(a, { title: 'Ticked', list: 'done' })
+    await store.updateCard(a, ticked.id, { complete: true })
+    const unticked = await store.createCard(a, { title: 'Unticked by hand', list: 'done' })
+    const flagged = await store.createCard(a, { title: 'In review', list: 'review' })
+    await store.updateMeta(a, { lists: [...store.board(a).meta.lists, { id: 'review', title: 'Review' }] })
+    await store.updateMeta(a, { lists: setListComplete(store.board(a).meta, 'review', true) })
+    await store.updateCard(a, flagged.id, { complete: true })
+    const lists = (p: string) => store.board(p).meta.lists.filter(l => listCompletes(store.board(p).meta, l.id)).map(l => l.id)
+
+    // A flagged list: B's default done list keeps completing, and so does the list.
+    expect(await store.moveList(a, 'review', b)).toBe('review')
+    expect(lists(b)).toEqual(['done', 'review'])
+    expect(store.board(b).cards.find(c => c.id === flagged.id)?.complete).toBe(true)
+
+    // A's default done list: still complete on B, and the hand untick in it stays.
+    expect(await store.moveList(a, 'done', b)).toBe('done-2')
+    expect(lists(b)).toEqual(['done', 'review', 'done-2'])
+    expect(store.board(b).cards.find(c => c.id === ticked.id)?.complete).toBe(true)
+    expect(store.board(b).cards.find(c => c.id === unticked.id)?.complete).toBeUndefined()
+    expect(lists(a)).toEqual([])
+  })
+
+  it('ticks a card moved to a board of another repo, and moves a list there as within one', async () => {
+    const one = new BoardStore(path.join(root, 'one'))
+    const two = new BoardStore(path.join(root, 'two'))
+    mkdirSync(path.join(root, 'one'))
+    mkdirSync(path.join(root, 'two'))
+    await one.init()
+    await two.init()
+    const a = await one.createBoard('', 'Alpha', 'A')
+    const b = await two.createBoard('', 'Beta', 'B')
+    const card = await one.createCard(a, { title: 'One', list: 'doing' })
+
+    const done = await moveCardBetween(one, a, card.id, two, b, 'done')
+    expect(done.complete).toBe(true)
+    expect(readFileSync(two.cardFile(b, card.id), 'utf8')).toContain('complete: true')
+    expect(one.findCard(card.id)).toBeUndefined()
+    expect((await moveCardBetween(two, b, card.id, one, a, 'todo')).complete).toBeUndefined()
+
+    await one.updateCard(a, card.id, { list: 'done' })
+    await one.updateCard(a, card.id, { complete: undefined })
+    expect(await moveListBetween(one, a, 'done', two, b)).toBe('done-2')
+    expect(two.board(b).cards.find(c => c.id === card.id)).toMatchObject({ list: 'done-2', complete: undefined })
+    expect(two.board(b).meta.lists.filter(l => listCompletes(two.board(b).meta, l.id)).map(l => l.id)).toEqual(['done', 'done-2'])
+    expect(one.board(a).meta.lists.map(l => l.id)).toEqual(['todo', 'doing'])
   })
 
   it('deletes a board with cards and children when forced', async () => {
