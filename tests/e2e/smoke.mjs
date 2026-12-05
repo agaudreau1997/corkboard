@@ -2610,6 +2610,11 @@ try {
   const repoNames = () => repoPanel.locator('.repo-name').allTextContents()
   check(!!(await until(async () => (await repoNames()).join() === 'game,engine')), `the code repo panel has a line per repo, named (${(await repoNames()).join()})`)
   check((await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-branch').textContent()) === 'master', "each line shows its own repo's branch")
+  const nameBox = await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-name').boundingBox()
+  const branchBox = await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-branch').boundingBox()
+  const nameBottom = nameBox.y + nameBox.height
+  const branchBottom = branchBox.y + branchBox.height
+  check(Math.abs(nameBottom - branchBottom) <= 2, `a repo's name sits level with its branch (bottoms at ${nameBottom} and ${branchBottom})`)
   check(
     savedMeta.run?.command === mainMeta.run.command && savedMeta.repos?.[1]?.run?.command === mainMeta.run.command && !savedMeta.repos?.[0]?.run,
     `the game's run stays the board's, the engine's goes on its entry (${JSON.stringify(savedMeta.repos)})`,

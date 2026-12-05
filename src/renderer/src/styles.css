@@ -386,11 +386,6 @@ code,
   gap: 4px;
 }
 
-.repo-name {
-  align-self: flex-start;
-  font-weight: 600;
-}
-
 .foot-line {
   display: flex;
   align-items: center;
@@ -715,16 +710,19 @@ code,
   min-width: 0;
 }
 
-/* A board with several repos: each line opens with the repo's name. */
+/* A board with several repos: one line per repo, ruled off from the one above. */
 .repo-row + .repo-row {
   padding-top: 6px;
   border-top: 1px solid var(--line);
 }
 
+/* Each line opens with the repo's name, at the foot of the line, level with the branch, and in the
+   accent colour so it reads as the line's heading. */
 .repo-name {
+  align-self: flex-end;
   margin-right: auto;
   font-weight: 600;
-  color: var(--text);
+  color: var(--accent);
 }
 
 /* The left column: the counts over what is changed. */

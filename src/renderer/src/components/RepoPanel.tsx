@@ -5,7 +5,8 @@
 // repos, so a commit made in a terminal shows here at once. It stays out of the way: one line per
 // repo, and nothing at all for a board with no code repo on this machine. A line is two rows: the
 // counts over what is changed on the left, Pull and Push (an arrow over a word, so they read at a
-// glance) over the branch on the right. With several repos, each line opens with the repo's name.
+// glance) over the branch on the right. With several repos, each line opens with the repo's name,
+// level with the branch.
 // A repo with a run command (the board's for the main one, its own for another) gets Run on its
 // line: it starts the command in that repo, in a terminal tab of its own, and while that runs the
 // button is Stop, with Restart beside it. Each repo's run is its own, so a game and its engine, or
