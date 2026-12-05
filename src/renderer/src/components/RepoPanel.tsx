@@ -6,15 +6,17 @@
 // repo, and nothing at all for a board with no code repo on this machine. A line is two rows: the
 // counts over what is changed on the left, Pull and Push (an arrow over a word, so they read at a
 // glance) over the branch on the right. With several repos, each line opens with the repo's name.
-// A board that names a run command gets Run on the main repo's line, where it runs: it starts the
-// command in a terminal tab of its own, and while that runs the button is Stop, with Restart beside it.
+// A repo with a run command (the board's for the main one, its own for another) gets Run on its
+// line: it starts the command in that repo, in a terminal tab of its own, and while that runs the
+// button is Stop, with Restart beside it. Each repo's run is its own, so a game and its engine, or
+// a backend and a frontend, run side by side.
 
 import { useEffect } from 'react'
 import type { BoardRun, CodeRepo, RepoStatus } from '@shared/types'
-import { actions, useStore } from '../state'
+import { actions, runKey, sameRun, useStore } from '../state'
 import { Icon } from './Icon'
 
-export function RepoPanel({ path, repos, run }: { path: string; repos: CodeRepo[] | undefined; run: BoardRun | undefined }) {
+export function RepoPanel({ path, repos }: { path: string; repos: CodeRepo[] | undefined }) {
   const repo = useStore(s => (s.repo?.path === path ? s.repo : null))
   // Watched again when the board's repos change (a path set in its settings).
   const watched = JSON.stringify(repos?.map(r => [r.name, r.path]) ?? [])
@@ -28,18 +30,21 @@ export function RepoPanel({ path, repos, run }: { path: string; repos: CodeRepo[
   const several = repo.statuses.length > 1
   return (
     <div className="repo-panel" role="group" aria-label={several ? 'Code repos' : 'Code repo'}>
-      {repo.statuses.map((status, i) => (
-        <RepoLine
-          key={status.name}
-          path={path}
-          status={status}
-          about={several ? repos?.find(r => r.name === status.name)?.about : undefined}
-          named={several}
-          busy={repo.busy?.repo === status.name ? repo.busy.op : undefined}
-          locked={!!repo.busy}
-          run={i === 0 ? run : undefined}
-        />
-      ))}
+      {repo.statuses.map(status => {
+        const def = repos?.find(r => r.name === status.name)
+        return (
+          <RepoLine
+            key={status.name}
+            path={path}
+            status={status}
+            about={several ? def?.about : undefined}
+            named={several}
+            busy={repo.busy?.repo === status.name ? repo.busy.op : undefined}
+            locked={!!repo.busy}
+            run={def?.run}
+          />
+        )
+      })}
     </div>
   )
 }
@@ -60,12 +65,13 @@ function RepoLine({
   busy?: 'push' | 'pull'
   /** A push or pull is under way in one of the repos: the buttons wait for it. */
   locked: boolean
-  /** The board's run, on the main repo's line: it runs in that repo's checkout. */
+  /** The repo's run command: it runs in that repo's checkout. */
   run?: BoardRun
 }) {
-  // The board's run, while its terminal is still going.
-  const running = useStore(s => s.terminals.some(t => t.kind === 'run' && t.boardKey === path && s.exited[t.id] === undefined))
-  const stopping = useStore(s => s.runStopping.includes(path))
+  // The repo's run, while its terminal is still going.
+  const name = status.name
+  const running = useStore(s => s.terminals.some(t => sameRun(t, path, name) && s.exited[t.id] === undefined))
+  const stopping = useStore(s => s.runStopping.includes(runKey(path, name)))
   const { branch, upstream, ahead, behind, changed } = status
   const diverged = !!upstream && ahead > 0 && behind > 0
 
@@ -109,7 +115,7 @@ function RepoLine({
           {run?.command.trim() &&
             (running ? (
               <>
-                <button className="ghost" title={`Stop ${run.command}`} disabled={stopping} onClick={() => void actions.stopProject(path)}>
+                <button className="ghost" title={`Stop ${run.command}`} disabled={stopping} onClick={() => void actions.stopProject(path, name)}>
                   <Icon name="stop" />
                   {stopping ? 'Stopping…' : 'Stop'}
                 </button>
@@ -117,14 +123,14 @@ function RepoLine({
                   className="ghost"
                   title={`Stop ${run.command} and start it again`}
                   disabled={stopping}
-                  onClick={() => void actions.stopProject(path, true)}
+                  onClick={() => void actions.stopProject(path, name, true)}
                 >
                   <Icon name="refresh" />
                   Restart
                 </button>
               </>
             ) : (
-              <button className="ghost" title={`Run ${run.command}, in a terminal tab`} onClick={() => void actions.runProject(path)}>
+              <button className="ghost" title={`Run ${run.command}, in a terminal tab`} onClick={() => void actions.runProject(path, name)}>
                 <Icon name="play" />
                 Run
               </button>

@@ -2597,6 +2597,8 @@ try {
   await secondRepo.getByLabel(/^Name/).fill('engine')
   await secondRepo.getByLabel('What it is').fill('the engine fork the game runs on')
   await secondRepo.getByLabel('Shared path').fill(engineRepo)
+  // The engine's own run command, beside the board's for the game.
+  await dialog.getByLabel('Command in engine').fill(mainMeta.run.command)
   await shot('22-several-repos-settings')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
@@ -2608,6 +2610,27 @@ try {
   const repoNames = () => repoPanel.locator('.repo-name').allTextContents()
   check(!!(await until(async () => (await repoNames()).join() === 'game,engine')), `the code repo panel has a line per repo, named (${(await repoNames()).join()})`)
   check((await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-branch').textContent()) === 'master', "each line shows its own repo's branch")
+  check(
+    savedMeta.run?.command === mainMeta.run.command && savedMeta.repos?.[1]?.run?.command === mainMeta.run.command && !savedMeta.repos?.[0]?.run,
+    `the game's run stays the board's, the engine's goes on its entry (${JSON.stringify(savedMeta.repos)})`,
+  )
+  const engineLine = repoPanel.locator('.repo-row', { hasText: 'engine' })
+  const gameLine = repoPanel.locator('.repo-row', { hasText: 'game' })
+  check((await gameLine.getByRole('button', { name: 'Run' }).count()) === 1 && (await engineLine.getByRole('button', { name: 'Run' }).count()) === 1, 'each repo with a run has its own Run')
+  const runsBeforeEngine = runs().length
+  await engineLine.getByRole('button', { name: 'Run' }).click()
+  check(await until(() => runs().length === runsBeforeEngine + 1, 15000), "the engine's Run starts its command")
+  check(samePath(runs().at(-1), engineRepo), "in the engine's checkout")
+  const engineTabs = page.locator('.terminal-tab', { hasText: `Run: ${MAIN.title} · engine` })
+  check((await engineTabs.count()) === 1, `in a tab named after the board and the repo (Run: ${MAIN.title} · engine)`)
+  check(
+    (await engineLine.getByRole('button', { name: 'Stop' }).count()) === 1 && (await gameLine.getByRole('button', { name: 'Run' }).count()) === 1,
+    "the engine's Run is Stop, the game's still Run",
+  )
+  await engineLine.getByRole('button', { name: 'Stop' }).click()
+  check(await until(async () => (await engineLine.getByRole('button', { name: 'Run' }).count()) === 1, 10000), 'Stop ends it')
+  await engineTabs.first().click({ button: 'middle' })
+  check(await until(async () => (await engineTabs.count()) === 0), 'and its tab closes')
   await page.locator('.filter').fill(COMMITTED)
   await page.locator('.card', { hasText: COMMITTED }).first().click()
   check(!!(await until(async () => (await page.locator('.drawer .commits li').count()) === 2)), `${COMMITTED} lists its commits in both repos`)

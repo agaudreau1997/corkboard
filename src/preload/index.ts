@@ -93,8 +93,8 @@ const api: CorkboardApi = {
     attach: id => invoke('pty:attach', id),
   },
   run: {
-    start: boardPath => invoke('run:start', boardPath),
-    stop: boardPath => invoke('run:stop', boardPath),
+    start: (boardPath, repo) => invoke('run:start', boardPath, repo),
+    stop: (boardPath, repo) => invoke('run:stop', boardPath, repo),
   },
   tackle: {
     start: req => invoke('tackle:start', req),

@@ -141,6 +141,14 @@ describe('board.json', () => {
     expect(describeBoardChange('cork', { ...meta, run: { command: 'x' } }, { ...meta, run: { command: 'x', close: true } })).toEqual([
       "Close the run's tab when it ends on cork",
     ])
+    const repos = (engine?: BoardMeta['run']): Partial<BoardMeta> => ({ repos: [{ name: 'game' }, { name: 'engine', run: engine }] })
+    const between = (a: Partial<BoardMeta>, b: Partial<BoardMeta>) => describeBoardChange('cork', { ...meta, ...a }, { ...meta, ...b })
+    expect(between(repos(), repos({ command: 'scons' }))).toEqual(['Run scons in engine on cork'])
+    expect(between(repos({ command: 'scons' }), repos())).toEqual(['Remove the run command in engine on cork'])
+    expect(between(repos({ command: 'scons' }), repos({ command: 'scons', close: true }))).toEqual([
+      "Close the run's tab in engine when it ends on cork",
+    ])
+    expect(between({}, repos({ command: 'scons' }))).toEqual(['Edit board cork'])
     expect(say({ promptNotes: 'x' })).toEqual(['Edit board cork'])
     expect(describeBoardChange('cork', undefined, meta)).toEqual(['Edit board cork'])
   })

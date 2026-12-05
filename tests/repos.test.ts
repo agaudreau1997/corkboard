@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { repoMeta, repoName, rowName, sessionRepos } from '@shared/repos'
+import { boardRun, repoMeta, repoName, rowName, savedRun, sessionRepos } from '@shared/repos'
 import type { CodeRepo } from '@shared/types'
 import { BoardStore } from '../src/main/store'
 
@@ -49,9 +49,39 @@ describe('repoMeta', () => {
     expect(repoMeta([{ name: '', path: '', local: '/home/me/game' }])).toEqual({ codeRepo: undefined, repos: undefined })
   })
 
+  it("keeps the other repos' runs on their entries, never the main one's", () => {
+    expect(
+      repoMeta([
+        { name: 'game', path: '../game', run: { command: 'godot' } },
+        { name: 'engine', path: '../godot', run: { command: 'scons', close: true } },
+        { name: 'docs', path: '../docs' },
+      ]).repos,
+    ).toEqual([
+      { name: 'game', path: '../game' },
+      { name: 'engine', path: '../godot', run: { command: 'scons', close: true } },
+      { name: 'docs', path: '../docs' },
+    ])
+  })
+
   it('names a repo after its folder', () => {
     expect(repoName('/home/me/godot/')).toBe('godot')
     expect(repoName('C:\\code\\game')).toBe('game')
+  })
+})
+
+describe('runs', () => {
+  it('reads a run only with a command', () => {
+    expect(boardRun({ command: 'npm run dev', close: true })).toEqual({ command: 'npm run dev', close: true })
+    expect(boardRun({ command: ' ' })).toBeUndefined()
+    expect(boardRun('npm run dev')).toBeUndefined()
+    expect(boardRun({ close: true })).toBeUndefined()
+  })
+
+  it('saves what the dialog edited, and leaves a run it could not show as it was', () => {
+    expect(savedRun({ command: ' npm start ', close: false, mood: 'kept' }, undefined)).toEqual({ command: 'npm start', close: undefined, mood: 'kept' })
+    expect(savedRun({ command: '', close: true }, { command: 'x' })).toBeUndefined()
+    expect(savedRun('npm run dev', 'npm run dev')).toBe('npm run dev')
+    expect(savedRun({ command: '' }, 'npm run dev')).toBeUndefined()
   })
 })
 
@@ -145,6 +175,30 @@ describe('the store', () => {
       { name: 'engine', path: path.join(code, 'godot'), local: true },
     ])
     expect(store.board(game).codeRepo).toBe(path.join(code, 'game'))
+  })
+
+  it("gives each repo its run: the board's (or a parent's) for the main one, its own for the others", async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const game = await store.createBoard('', 'Game', 'G')
+    const ideas = await store.createBoard(game, 'Ideas', 'I')
+    await store.updateMeta(game, {
+      run: { command: 'godot' },
+      repos: [
+        { name: 'game', path: path.join(code, 'game'), run: { command: 'ignored: the board names it' } },
+        { name: 'engine', path: path.join(code, 'godot'), run: { command: 'scons', close: true } },
+        { name: 'docs', path: '/not/here', run: { command: ' ' } },
+      ],
+    })
+    const runs = (board: string) => store.board(board).repos?.map(r => r.run)
+    expect(runs(game)).toEqual([{ command: 'godot' }, { command: 'scons', close: true }, undefined])
+    expect(runs(ideas)).toEqual(runs(game))
+    await store.updateMeta(ideas, { run: { command: 'godot --editor' } })
+    expect(runs(ideas)).toEqual([{ command: 'godot --editor' }, { command: 'scons', close: true }, undefined])
+    await store.updateMeta(game, { run: undefined })
+    await store.updateMeta(ideas, { run: undefined })
+    expect(runs(ideas)?.[0]).toBeUndefined()
+    expect(store.board(game).run).toBeUndefined()
   })
 
   it('a board naming one repo has it as its only one, named after its folder', async () => {

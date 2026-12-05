@@ -43,15 +43,18 @@ export type BoardMeta = {
   flow?: { doing?: string; done?: string }
   /** Extra instructions appended to every prompt a tackle button sends. */
   promptNotes?: string
-  /** What the code repo panel's Run button starts; inherited by child boards. */
+  /** What the code repo panel's Run button starts in the main code repo; inherited by child boards. */
   run?: BoardRun
   created?: string
   trello?: { url: string; id?: string }
 }
 
-/** The command that starts a board's project, or a preview of it (`npm run dev`, a Godot run). */
+/**
+ * The command that starts a board's project, or a preview of it (`npm run dev`, a Godot run): the
+ * board's own is the main code repo's, and each other repo of `repos` may name one of its own.
+ */
 export type BoardRun = {
-  /** A command line, run by the shell of the machine it runs on, in the main code repo's checkout. */
+  /** A command line, run by the shell of the machine it runs on, in its code repo's checkout. */
   command: string
   /** Close its terminal tab when it ends; unset, the tab stays so its output can be read. */
   close?: boolean
@@ -65,6 +68,8 @@ export type RepoDef = {
   path?: string
   /** What it is, for the prompts: "the Godot engine fork the game builds on". */
   about?: string
+  /** Its run command, in its own checkout; the main repo's is the board's `run`, not this. */
+  run?: BoardRun
 }
 
 export type SessionRef = {
@@ -179,6 +184,8 @@ export type CodeRepo = {
   path?: string
   /** True when the path is this machine's own setting rather than board.json's. */
   local?: boolean
+  /** Its run command: the board's (or a parent's) for the main repo, its own for another. */
+  run?: BoardRun
 }
 
 export type LoadedBoard = {
@@ -195,7 +202,7 @@ export type LoadedBoard = {
   codeRepoLocal?: boolean
   /** Where codeRepo came from, for the board settings to say why it is the one in use. */
   codeRepoFrom?: CodeRepoFrom
-  /** Its run command, or the nearest parent board's. */
+  /** Its main code repo's run command, or the nearest parent board's; the others' are on `repos`. */
   run?: BoardRun
   cards: Card[]
   map: BoardMap
@@ -289,6 +296,8 @@ export type PtyInfo = {
   boardKey?: string
   /** A run of the board's project that closes its tab when it ends. */
   closeOnExit?: boolean
+  /** The code repo a run is in, by the board's name for it: a board has one run per repo. */
+  repo?: string
   /**
    * The Claude session it runs (`--session-id`, or the id it resumes): what the companion mod's
    * status reports name, and how they find their tab.

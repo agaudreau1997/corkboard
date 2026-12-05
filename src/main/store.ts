@@ -23,7 +23,7 @@ import {
 } from '@shared/cardfile'
 import { MAX_IMAGE_BYTES, sniffImage } from '@shared/images'
 import { jiraPrefixes, parseProjectSettings, PROJECT_FILE, projectSettingsText } from '@shared/project'
-import { localRepoKey, repoDefs, repoName } from '@shared/repos'
+import { boardRun, localRepoKey, repoDefs, repoName } from '@shared/repos'
 import { isEmptyTheme, parseTheme, THEME_FILE, themeText } from '@shared/theme'
 import type {
   BoardDelta,
@@ -220,11 +220,15 @@ export class BoardStore {
         if (main) board.repos![0] = { ...main, path: this.projectRepo }
         else board.repos = [{ name: repoName(this.projectRepo), path: this.projectRepo }]
       }
-      // The run command comes from the nearest board that names one, wherever its repo is.
+      // The main repo's run command comes from the nearest board that names one, wherever its
+      // repo is; the others' came with the list.
       board.run = undefined
       for (let at: string | undefined = board.path; at !== undefined && !board.run; at = parentPath(at)) {
-        const run = this.boards.get(at)?.meta.run
-        if (typeof run?.command === 'string' && run.command.trim()) board.run = run
+        board.run = boardRun(this.boards.get(at)?.meta.run)
+      }
+      if (board.repos?.length) {
+        const { run: _, ...main } = board.repos[0]
+        board.repos[0] = board.run ? { ...main, run: board.run } : main
       }
     }
   }
@@ -235,6 +239,8 @@ export class BoardStore {
     const shared = def.path ? path.resolve(this.root, def.path) : undefined
     const repo: CodeRepo = { name: def.name }
     if (def.about) repo.about = def.about
+    const run = boardRun(def.run)
+    if (run && !main) repo.run = run
     if (local) {
       repo.path = local
       repo.local = true

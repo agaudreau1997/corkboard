@@ -7,7 +7,7 @@
 // writes use it, so a board change reads the same in the log whichever made it.
 
 import { LIST_SORTS, listColorAt, listCompletes, listSort, slugify } from './cardfile'
-import type { BoardMeta, ListDef } from './types'
+import type { BoardMeta, BoardRun, ListDef } from './types'
 
 /** `base`, or `base-2`, `base-3`, ... : the first not already a list of the board. */
 export function uniqueListId(base: string, lists: Pick<ListDef, 'id'>[]): string {
@@ -82,11 +82,19 @@ export function describeBoardChange(dir: string, before: BoardMeta | undefined, 
     if (role === 'doing') lines.push(to ? `Tackling moves cards to ${title}${on}` : `Tackling leaves cards where they are${on}`)
     else lines.push(to ? `Finished cards go to ${title}${on}` : `Finished cards stay where they are${on}`)
   }
-  const run = { before: before.run?.command ?? '', now: now.run?.command ?? '' }
-  if (run.before !== run.now) lines.push(run.now ? `Run ${run.now}${on}` : `Remove the run command${on}`)
-  else if (run.now && !before.run?.close !== !now.run?.close)
-    lines.push(`${now.run?.close ? 'Close' : 'Keep'} the run's tab when it ends${on}`)
+  describeRun(lines, before.run, now.run, '', on)
+  // The other repos' runs, by name; a repo added or removed takes its run along unsaid.
+  const runs = (meta: BoardMeta) => new Map((Array.isArray(meta.repos) ? meta.repos.slice(1) : []).map(r => [r?.name, r?.run]))
+  const wasRuns = runs(before)
+  for (const [name, run] of runs(now)) if (wasRuns.has(name)) describeRun(lines, wasRuns.get(name), run, ` in ${name}`, on)
   return lines.length ? lines : [`Edit board ${dir}`]
+}
+
+/** A run command's change, for one repo of the board (`where`: empty for the main one). */
+function describeRun(lines: string[], before: BoardRun | undefined, now: BoardRun | undefined, where: string, on: string) {
+  const run = { before: before?.command ?? '', now: now?.command ?? '' }
+  if (run.before !== run.now) lines.push(run.now ? `Run ${run.now}${where}${on}` : `Remove the run command${where}${on}`)
+  else if (run.now && !before?.close !== !now?.close) lines.push(`${now?.close ? 'Close' : 'Keep'} the run's tab${where} when it ends${on}`)
 }
 
 /**
