@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
 import { freeBoardKey } from '@shared/project'
-import { localRepoKey, repoDefs, repoMeta, repoName, rowName } from '@shared/repos'
+import { localRepoKey, repoDefs, repoMeta, repoName, rowName, savedRun } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
 import type { BoardMeta, BoardRun, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
 import { actions, api, findNode, flatten, oneTabPerProject, projectIdOf, useStore } from '../state'
@@ -198,8 +198,11 @@ function runObject(run: unknown): BoardRun {
   return { ...kept, command: typeof kept.command === 'string' ? kept.command : '', close: kept.close === true || undefined }
 }
 
-/** A code repo as the board settings edit it: its board.json fields and this machine's path. */
-type RepoRow = { name: string; path: string; about: string; local: string }
+/**
+ * A code repo as the board settings edit it: its board.json fields and this machine's path, and
+ * its run command (the board's `run` for the main one) as edited and as board.json held it.
+ */
+type RepoRow = { name: string; path: string; about: string; local: string; run?: unknown; runWas?: unknown }
 
 /** The rows of a board's own repos (one empty row when it names none, and inherits or has none). */
 function repoRowsOf(board: LoadedBoard, local: Record<string, string>): RepoRow[] {
@@ -210,9 +213,11 @@ function repoRowsOf(board: LoadedBoard, local: Record<string, string>): RepoRow[
       path: d.path ?? '',
       about: d.about ?? '',
       local: local[localRepoKey(board.path, d.name, false)] ?? (i === 0 ? (local[board.path] ?? '') : ''),
+      run: i === 0 ? board.meta.run : d.run,
+      runWas: i === 0 ? board.meta.run : d.run,
     }))
   }
-  return [{ name: '', path: board.meta.codeRepo ?? '', about: '', local: local[board.path] ?? '' }]
+  return [{ name: '', path: board.meta.codeRepo ?? '', about: '', local: local[board.path] ?? '', run: board.meta.run, runWas: board.meta.run }]
 }
 
 /**
@@ -353,6 +358,55 @@ function RepoFields({
   )
 }
 
+/**
+ * The run commands the code repo panel's Run buttons start: the board's, in the main code repo,
+ * which child boards inherit; and with several repos, one for each of the others, in its own.
+ */
+function RunFields({
+  rows,
+  setRows,
+  inherited,
+}: {
+  rows: RepoRow[]
+  setRows: (rows: RepoRow[]) => void
+  /** The parent's run command, for a board that names none of its own. */
+  inherited?: string
+}) {
+  const several = rows.length > 1
+  const set = (i: number, patch: Partial<BoardRun>) =>
+    setRows(rows.map((r, j) => (j === i ? { ...r, run: { ...runObject(r.run), ...patch } } : r)))
+  return (
+    <section className="field-group" aria-labelledby="run-heading">
+      <h3 id="run-heading">Run</h3>
+      <p className="muted small">
+        What the code repo panel's Run {several ? 'buttons start' : 'button starts'}, in a terminal tab, in the{' '}
+        {several ? 'checkout of each repo' : "main code repo's checkout"} (never a session's worktree): the project, or a
+        preview of it. Child boards inherit {several ? 'them' : 'it'}.
+      </p>
+      {rows.map((row, i) => (
+        <div key={i} className={several ? 'repo-def' : undefined} role={several ? 'group' : undefined} aria-label={several ? `Run in code repo ${i + 1}` : undefined}>
+          <label className="field">
+            <span>{several ? `Command in ${rowName(row) || `repo ${i + 1}`}` : 'Command'}</span>
+            <input
+              value={runObject(row.run).command}
+              placeholder={i === 0 && inherited ? `${inherited} (inherited)` : i === 0 ? 'npm run dev' : '(none)'}
+              onChange={e => set(i, { command: e.target.value })}
+            />
+            {i === 0 && <small className="muted">A command line for the shell of the machine it runs on.</small>}
+          </label>
+          <div className="field">
+            <label className="check">
+              <input type="checkbox" checked={!!runObject(row.run).close} onChange={e => set(i, { close: e.target.checked })} />
+              Close the tab when it ends
+            </label>
+            {i === 0 && <small className="muted">Unset, the tab stays once the command ends, so its output can be read.</small>}
+          </div>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 function Settings({ path }: { path: string }) {
   const board = useStore(s => s.boards[path])
   const [meta, setMeta] = useState<BoardMeta | undefined>(board?.meta)
@@ -387,9 +441,9 @@ function Settings({ path }: { path: string }) {
     // Each list keeps every key but the ones this dialog edits: a colour or a sort it never shows
     // is not a colour or a sort to drop. A list added here is named from its title as saved.
     const lists = savedLists(meta.lists, board.meta.lists)
-    const runCommand = typeof meta.run?.command === 'string' ? meta.run.command.trim() : ''
     try {
-      const repos = repoMeta(repoRows)
+      // The main repo's run is the board's; the others' go on their entries.
+      const repos = repoMeta(repoRows.map((row, i) => ({ ...row, run: i ? savedRun(row.run, row.runWas) : undefined })))
       const names = (repos.repos ?? []).map(r => r.name)
       const twice = names.find((n, i) => names.indexOf(n) !== i)
       if (twice) throw new Error(`Two code repos are named ${twice}: each needs a name of its own.`)
@@ -413,13 +467,7 @@ function Settings({ path }: { path: string }) {
         ...repos,
         flow: meta.flow?.doing || meta.flow?.done ? meta.flow : undefined,
         promptNotes: meta.promptNotes || undefined,
-        // Without a command there is no run, whatever its flag says. A run hand-written in a shape
-        // this dialog can't show (a bare string) is left as it was, unless the dialog changed it.
-        run: runCommand
-          ? { ...meta.run, command: runCommand, close: meta.run?.close || undefined }
-          : meta.run === board.meta.run
-            ? meta.run
-            : undefined,
+        run: repoRows.length ? savedRun(repoRows[0].run, repoRows[0].runWas) : board.meta.run,
       })
       await actions.loadBoard(path)
       await actions.refreshTree()
@@ -464,33 +512,7 @@ function Settings({ path }: { path: string }) {
         <input value={meta.title} onChange={e => setMeta({ ...meta, title: e.target.value })} />
       </label>
       <RepoFields board={board} rows={repoRows} setRows={setRepoRows} work={!!project?.work} />
-      <section className="field-group" aria-labelledby="run-heading">
-        <h3 id="run-heading">Run</h3>
-        <p className="muted small">
-          What the code repo panel's Run button starts, in a terminal tab, in the main code repo's checkout
-          (never a session's worktree): the project, or a preview of it. Child boards inherit it.
-        </p>
-        <label className="field">
-          <span>Command</span>
-          <input
-            value={runObject(meta.run).command}
-            placeholder={runInherited ? `${runInherited} (inherited)` : 'npm run dev'}
-            onChange={e => setMeta({ ...meta, run: { ...runObject(meta.run), command: e.target.value } })}
-          />
-          <small className="muted">A command line for the shell of the machine it runs on.</small>
-        </label>
-        <div className="field">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!!meta.run?.close}
-              onChange={e => setMeta({ ...meta, run: { ...runObject(meta.run), close: e.target.checked } })}
-            />
-            Close the tab when it ends
-          </label>
-          <small className="muted">Unset, the tab stays once the command ends, so its output can be read.</small>
-        </div>
-      </section>
+      <RunFields rows={repoRows} setRows={setRepoRows} inherited={runInherited} />
       <div className="field-grid">
         <label className="field">
           <span>Tackling moves cards to</span>

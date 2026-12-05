@@ -168,10 +168,13 @@ export type CorkboardApi = {
     attach(id: string): Promise<{ info?: PtyInfo; status?: TerminalStatus; scrollback: string }>
   }
   run: {
-    /** Starts the board's run command in a terminal tab of its own; the one running, if it is. */
-    start(boardPath: string): Promise<PtyInfo>
-    /** Stops the board's run (Ctrl+C, then a kill), resolving once its terminal has ended. */
-    stop(boardPath: string): Promise<void>
+    /**
+     * Starts the run command of one of the board's code repos (by name) in a terminal tab of its
+     * own; the one running, if it is.
+     */
+    start(boardPath: string, repo: string): Promise<PtyInfo>
+    /** Stops that run (Ctrl+C, then a kill), resolving once its terminal has ended. */
+    stop(boardPath: string, repo: string): Promise<void>
   }
   tackle: {
     start(req: TackleRequest): Promise<PtyInfo[]>

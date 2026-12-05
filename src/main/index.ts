@@ -629,27 +629,29 @@ function registerIpc(): void {
     }
     return ptys.create({ title: opts.title, cwd: cwd ?? os.homedir(), kind: 'shell', boardKey: opts.boardPath })
   })
-  // A board's run: one terminal per board, in its code repo's main checkout, ending with the command.
-  const runOf = (key: string) => ptys.list().find(t => t.kind === 'run' && t.boardKey === key)
-  ipcMain.handle('run:start', async (_e, key: string) => {
-    const running = runOf(key)
+  // A board's runs: one terminal per code repo that names a command, in that repo's main checkout,
+  // ending with the command.
+  const runOf = (key: string, repo: string) => ptys.list().find(t => t.kind === 'run' && t.boardKey === key && t.repo === repo)
+  ipcMain.handle('run:start', async (_e, key: string, name: string) => {
+    const running = runOf(key, name)
     if (running) return running
     const { project, rel } = projectOf(key)
     const board = project.store.board(rel)
-    const repo = board.codeRepo
-    if (!board.run?.command.trim()) throw new Error('This board names no command to run.')
-    if (!repo || !existsSync(repo)) throw new Error('This board has no code repo here.')
+    const repo = board.repos?.find(r => r.name === name)
+    if (!repo?.run?.command.trim()) throw new Error(`This board names no command to run in ${name}.`)
+    if (!repo.path || !existsSync(repo.path)) throw new Error(`The code repo ${name} isn't on this machine.`)
     return ptys.create({
-      title: `Run: ${board.meta.title}`,
-      cwd: await mainCheckout(repo),
-      line: board.run.command,
+      title: `Run: ${board.meta.title}${(board.repos?.length ?? 0) > 1 ? ` · ${name}` : ''}`,
+      cwd: await mainCheckout(repo.path),
+      line: repo.run.command,
       kind: 'run',
       boardKey: key,
-      ...(board.run.close ? { closeOnExit: true } : {}),
+      repo: name,
+      ...(repo.run.close ? { closeOnExit: true } : {}),
     })
   })
-  ipcMain.handle('run:stop', async (_e, key: string) => {
-    const running = runOf(key)
+  ipcMain.handle('run:stop', async (_e, key: string, name: string) => {
+    const running = runOf(key, name)
     if (running) await ptys.stop(running.id)
   })
   ipcMain.on('pty:write', (_e, id: string, data: string) => ptys.write(id, data))
