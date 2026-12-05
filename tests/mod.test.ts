@@ -34,7 +34,7 @@ import {
   segments,
 } from '../mod/src/guard'
 import { bodyLines, paneRows } from '../mod/src/pane'
-import { asksPerson, REPORTED as MOD_REPORTED, reportArgs, turnStatus } from '../mod/src/status'
+import { asksPerson, dialogFor, REPORTED as MOD_REPORTED, reportArgs, requestAnswered, turnStatus } from '../mod/src/status'
 import { REPORTED } from '../src/main/termstatus'
 import {
   CARDS_VAR,
@@ -261,7 +261,7 @@ describe("the session's status, told to the app", () => {
     expect(turnStatus('complete', { reason: 'error', agentId: 'a1' })).toBeUndefined()
   })
 
-  it('takes an ask put to the person, on a real call, for a permission dialog', () => {
+  it('notes an ask put to the person, on a real call, as one a dialog may open for', () => {
     const call = { tool_use_id: 'tu_1', approver: 'person' }
     expect(asksPerson(call, { decision: 'ask' })).toBe(true)
     expect(asksPerson(call, { decision: 'allow' })).toBe(false)
@@ -270,6 +270,30 @@ describe("the session's status, told to the app", () => {
     expect(asksPerson({ tool_use_id: 'tu_1', approver: 'host' }, { decision: 'ask' })).toBe(false)
     expect(asksPerson({ tool_use_id: 'tu_1' }, { decision: 'ask' })).toBe(false)
     expect(asksPerson(call, undefined)).toBe(false)
+  })
+
+  // In auto mode the classifier settles most asks with no dialog: the tab said `permission` for
+  // the whole run of nearly every command. Only a permission request opens one.
+  it('puts a dialog on the oldest asked call of its tool that has none yet', () => {
+    const asked = new Map([
+      ['tu_1', 'Bash'],
+      ['tu_2', 'Edit'],
+      ['tu_3', 'Bash'],
+    ])
+    expect(dialogFor(asked, new Set(), 'Bash')).toBe('tu_1')
+    expect(dialogFor(asked, new Set(['tu_1']), 'Bash')).toBe('tu_3')
+    expect(dialogFor(asked, new Set(), 'Edit')).toBe('tu_2')
+    expect(dialogFor(asked, new Set(['tu_1', 'tu_3']), 'Bash')).toBeUndefined()
+    expect(dialogFor(asked, new Set(), 'Write')).toBeUndefined()
+    expect(dialogFor(new Map(), new Set(), 'Bash')).toBeUndefined()
+  })
+
+  it('opens no dialog for a permission request a settings hook answered', () => {
+    expect(requestAnswered(undefined)).toBe(false)
+    expect(requestAnswered({})).toBe(false)
+    expect(requestAnswered({ additionalContext: ['x'] })).toBe(false)
+    expect(requestAnswered({ decision: { behavior: 'allow' } })).toBe(true)
+    expect(requestAnswered({ decision: { behavior: 'deny', message: 'no' } })).toBe(true)
   })
 
   it('reports a change only, and only for a session with an id', () => {

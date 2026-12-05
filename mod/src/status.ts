@@ -22,13 +22,32 @@ export function turnStatus(phase: 'start' | 'complete', e: { reason?: unknown; a
 }
 
 /**
- * Whether a `tool.check` verdict puts a real call to the person: then a dialog waits for them
- * until the call's `tool.call` resolves. A query (no `tool_use_id`) opens nothing, and an ask
- * nobody can answer is the mode's to settle.
+ * Whether a `tool.check` verdict puts a real call to the mode's decider with a person behind it. A
+ * query (no `tool_use_id`) opens nothing, and an ask nobody can answer is the mode's to settle.
+ * Such an ask is not yet a dialog: in auto mode the classifier settles most of them unseen, so the
+ * call is only noted here, and `classic.PermissionRequest` says when a dialog does open.
  */
 export function asksPerson(e: { tool_use_id?: unknown; approver?: unknown }, verdict: unknown): boolean {
   if (typeof e.tool_use_id !== 'string' || e.approver !== 'person') return false
   return !!verdict && typeof verdict === 'object' && (verdict as { decision?: unknown }).decision === 'ask'
+}
+
+/**
+ * Whether the hooks beneath a `classic.PermissionRequest` answered it (a settings hook's allow or
+ * deny), in which case no dialog opens.
+ */
+export function requestAnswered(answer: unknown): boolean {
+  return !!answer && typeof answer === 'object' && (answer as { decision?: unknown }).decision !== undefined
+}
+
+/**
+ * The asked call a permission dialog opens for. The request names the tool and its input but no
+ * call id; it comes right after its call's `tool.check`, so the oldest asked call of that tool that
+ * has no dialog yet is the one.
+ */
+export function dialogFor(asked: ReadonlyMap<string, string>, open: ReadonlySet<string>, tool: unknown): string | undefined {
+  for (const [id, name] of asked) if (name === tool && !open.has(id)) return id
+  return undefined
 }
 
 /**

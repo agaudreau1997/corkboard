@@ -27,7 +27,7 @@ import type { On } from '../src/engine'
 import { type BoardCards, guard, guardFiles, type GuardSession, isInside } from '../src/guard'
 import { paneRows } from '../src/pane'
 import { describeSession, envCommands, parseEnv, SESSION_TOOL, type SessionCards, sessionFromEnv, withCards } from '../src/session'
-import { asksPerson, type Reported, REPORT_TOOL, reportArgs, turnStatus } from '../src/status'
+import { asksPerson, dialogFor, type Reported, REPORT_TOOL, reportArgs, requestAnswered, turnStatus } from '../src/status'
 
 /** How often the cards are read again: the app may have moved or changed one meanwhile. */
 const REFRESH_MS = 8000
@@ -42,7 +42,9 @@ let shown: PaneCard[] = []
 let sessionId = ''
 /** The status the app last took, so a report goes out only when it changes. */
 let told: Reported | undefined
-/** The tool calls waiting for the person to allow them. */
+/** The tool calls the engine put to the mode's decider, by id: their tool's name. */
+const asked = new Map<string, string>()
+/** The ones of them a dialog is open for, waiting for the person to allow them. */
 const asking = new Set<string>()
 
 export function register(on: On): void {
@@ -139,6 +141,7 @@ export function register(on: On): void {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     try {
+      asked.clear()
       asking.clear()
       const report = reportArgs(sessionId, turnStatus('complete', e), told)
       if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
@@ -155,19 +158,29 @@ export function register(on: On): void {
     return result
   })
 
-  // A call the engine puts to the person waits in a dialog until its `tool.call` resolves (below).
+  // A call the engine asks about goes to the mode's decider, which is not always the person: in auto
+  // mode the classifier settles most asks without a dialog, so the call is only noted here.
   on('tool.check', async ($, e, next) => {
     const verdict = await next(e)
+    if (asksPerson(e, verdict)) asked.set(String(e.tool_use_id), String(e.tool))
+    return verdict
+  })
+
+  // The dialog itself: the request comes just before it opens, and the call then waits in it until
+  // its `tool.call` resolves (below). A settings hook beneath that answers it opens none.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const answer = await next(e)
     try {
-      if (asksPerson(e, verdict)) {
-        asking.add(String(e.tool_use_id))
+      const id = requestAnswered(answer) ? undefined : dialogFor(asked, asking, e.tool_name)
+      if (id) {
+        asking.add(id)
         const report = reportArgs(sessionId, 'permission', told)
         if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
       }
     } catch {
       // The dialog opens all the same.
     }
-    return verdict
+    return answer
   })
 
   on('session.end', async ($, e, next) => {
@@ -288,6 +301,7 @@ export function register(on: On): void {
     }
     const result = await next(e)
     try {
+      asked.delete(String(e.tool_use_id))
       if (asking.delete(String(e.tool_use_id)) && !asking.size) {
         const report = reportArgs(sessionId, 'working', told)
         if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
