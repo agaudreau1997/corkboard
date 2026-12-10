@@ -13,7 +13,7 @@ import { applyFormat, continueList, editOf, FORMATS, formatForKey, indentItems, 
 import { actions, api, commitsFor, listColor, localTime, projectIdOf, useStore } from '../state'
 import { openContextMenu } from './ContextMenu'
 
-type IndexEntry = { id: string; title: string; boardPath: string; boardTitle: string }
+type IndexEntry = { id: string; title: string; boardPath: string; boardTitle: string; archived?: boolean }
 
 export function CardDetail() {
   const open = useStore(s => s.openCard)
@@ -364,7 +364,10 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
                   <button className="link" onClick={() => void openLinked(id, entry)}>
                     {id}
                   </button>
-                  <span className="link-title">{entry?.title ?? 'not found'}</span>
+                  <span className="link-title">
+                    {entry?.title ?? 'not found'}
+                    {entry?.archived && <span className="muted"> · archived</span>}
+                  </span>
                   <button
                     className="icon-button small"
                     aria-label={`Unlink ${id}`}
@@ -377,7 +380,7 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
             })}
           </div>
           <LinkPicker
-            index={index.filter(e => e.id !== card.id && !card.links.includes(e.id))}
+            index={index.filter(e => e.id !== card.id && !e.archived && !card.links.includes(e.id))}
             onPick={id => save({ links: [...card.links, id] })}
           />
         </section>

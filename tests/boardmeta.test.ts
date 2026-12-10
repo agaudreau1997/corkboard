@@ -91,6 +91,11 @@ describe('board.json', () => {
     expect(describeBoardChange('cork', meta, { ...meta, lists: none })).toEqual(['Stop completing the cards of Done on cork'])
   })
 
+  it('says a board was archived or restored', () => {
+    expect(describeBoardChange('qa', meta, { ...meta, archived: true })).toEqual(['Archive board qa'])
+    expect(describeBoardChange('qa', { ...meta, archived: true }, meta)).toEqual(['Restore board qa'])
+  })
+
   it('moves a list to another board completing its cards there as it did here, and no others', () => {
     const at = (lists: BoardMeta['lists']) => ({ ...meta, lists })
     const completing = (m: Pick<BoardMeta, 'lists' | 'flow'>) => m.lists.filter(l => listCompletes(m, l.id)).map(l => l.id)

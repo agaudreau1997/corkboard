@@ -7,11 +7,20 @@ import { openContextMenu } from './ContextMenu'
 
 type SortKey = 'id' | 'title' | 'list' | 'updated' | 'commits'
 
-export function TableView({ board, matches }: { board: LoadedBoard; matches: (c: Card) => boolean }) {
+export function TableView({
+  board,
+  matches,
+  archivedBoard = false,
+}: {
+  board: LoadedBoard
+  matches: (c: Card) => boolean
+  /** The board is archived: every card of it is shown, archived ones included, from the start. */
+  archivedBoard?: boolean
+}) {
   const commits = useStore(s => s.commits[board.path])
   const selected = useStore(s => s.selected[board.path] ?? NONE)
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'updated', desc: true })
-  const [archived, setArchived] = useState(false)
+  const [archived, setArchived] = useState(archivedBoard)
 
   const listTitle = (id: string | null) =>
     id === null ? 'Map only' : (board.meta.lists.find(l => l.id === id)?.title ?? id)

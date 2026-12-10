@@ -109,6 +109,7 @@ export class BoardTools {
           board: boardKey(p.id, b.path),
           title: b.meta.title,
           cardPrefix: b.meta.key,
+          ...(p.store.isArchived(b.path) ? { archived: true } : {}),
           lists: b.meta.lists.map(l => ({ id: l.id, title: l.title, ...(l.archived ? { archived: true } : {}) })),
           ...(b.meta.flow ? { flow: b.meta.flow } : {}),
           cards: b.cards.filter(c => !c.archived && !isDivider(c)).length,
@@ -158,6 +159,7 @@ export class BoardTools {
       throw new ToolError(`${found.card.id} is on ${key(found)}, and the session's cards are on ${key(at.board)}: a session holds cards of one board.`)
     }
     if (isDivider(found.card) || found.card.archived) throw new ToolError(`${found.card.id} is a divider or archived: there is no work on it to take.`)
+    refuseArchived(found, 'take its cards into a session')
     if (at.cards.includes(found.card.id)) return answer(at)
     const cards = [...at.cards, found.card.id]
     await this.recordCards(at, cards)
@@ -189,15 +191,20 @@ export class BoardTools {
     return this.retitle({ ...at, cards })
   }
 
-  /** Cards whose id or title has the query in it, on one board or all, optionally in one list. */
+  /**
+   * Cards whose id or title has the query in it, on one board or all, optionally in one list. Over
+   * every board, an archived board's cards count as archived: they come only with `archived`. A
+   * board named is searched as it is, archived or not.
+   */
   async searchCards(opts: { query?: string; board?: string; list?: string; archived?: boolean }) {
     const query = opts.query?.trim().toLowerCase() ?? ''
     const boards = opts.board ? [await this.board(opts.board)] : await this.allBoards()
     const out: Omit<CardView, 'description'>[] = []
     let total = 0
     for (const b of boards) {
+      const retired = !opts.board && b.project.store.isArchived(b.rel)
       for (const card of sortCards(b.board.cards)) {
-        if (isDivider(card) || !!card.archived !== !!opts.archived) continue
+        if (isDivider(card) || (!!card.archived || retired) !== !!opts.archived) continue
         if (opts.list !== undefined && card.list !== opts.list) continue
         if (query && !card.id.toLowerCase().includes(query) && !card.title.toLowerCase().includes(query)) continue
         total++
@@ -213,6 +220,7 @@ export class BoardTools {
   async moveCard(opts: { id: string; board?: string; list?: string; flow?: 'doing' | 'done' }): Promise<CardView> {
     const found = await this.find(opts.id, opts.board)
     if ((opts.list === undefined) === (opts.flow === undefined)) throw new ToolError('Give either list or flow.')
+    refuseArchived(found, 'move cards on it')
     const meta = found.board.meta
     let list = opts.list
     if (opts.flow) {
@@ -268,6 +276,7 @@ export class BoardTools {
   }): Promise<CardView> {
     const b = await this.board(opts.board)
     if (opts.list !== undefined && opts.flow !== undefined) throw new ToolError('Give list or flow, not both.')
+    refuseArchived(b, 'add cards to it')
     const meta = b.board.meta
     let list = opts.list
     if (opts.flow) {
@@ -539,4 +548,10 @@ function cleanJira(jira: string | null): string | undefined {
   if (!clean) return undefined
   if (!JIRA_KEY.test(clean)) throw new ToolError(`Not a Jira key: ${jira}. A key looks like SPDI-42.`)
   return clean
+}
+
+/** Refuses a change to an archived board's cards (or a child board's of one): it is retired. */
+function refuseArchived(at: { project: ToolProject; rel: string; board: LoadedBoard }, doing: string): void {
+  if (!at.project.store.isArchived(at.rel)) return
+  throw new ToolError(`The board ${boardKey(at.project.id, at.rel)} is archived: restore it in Corkboard to ${doing}.`)
 }

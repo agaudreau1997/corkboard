@@ -241,6 +241,14 @@ describe('the board tools', () => {
       expect(fileOf(store, game, 'G-3').sessions).toHaveLength(1)
     })
 
+    it("refuses to adopt a card of an archived board, and leaves the session's own cards alone", async () => {
+      const { tools, store, game } = await held()
+      await store.archiveBoard(game, true)
+      await expect(tools.adoptCard({ session: 's1', id: 'G-3' })).rejects.toThrow(/archived/)
+      expect(fileOf(store, game, 'G-3').sessions).toEqual([])
+      expect(await tools.sessionCards('s1')).toEqual({ session: 's1', board: 'game:game', cards: ['G-1', 'G-2'] })
+    })
+
     it('releases a card: its entry comes off, the others stop naming it, and it stays in its list', async () => {
       const { tools, store, game, tabs } = await held()
       expect((await tools.releaseCard({ session: 's1', id: 'G-2' })).cards).toEqual(['G-1'])
@@ -269,6 +277,26 @@ describe('the board tools', () => {
       expect((await tools.adoptCard({ session: 's1', id: 'G-3' })).cards).toEqual(['G-3'])
       expect(entry(store, game, 'G-3')).toMatchObject({ kind: 'local', cwd: '/code', cards: ['G-3'] })
     })
+  })
+
+  it('marks an archived board, searches it only on request, and refuses new or moved cards on it', async () => {
+    const { tools, store, ideas } = await setup()
+    await store.archiveBoard(ideas, true)
+    const boards = (await tools.listBoards())[0].boards
+    expect(boards.find(b => b.board === 'game:game/ideas')).toMatchObject({ archived: true })
+    expect(boards.find(b => b.board === 'game:game')!).not.toHaveProperty('archived')
+    // Over every board its cards count as archived; named, it is searched as it is.
+    expect((await tools.searchCards({ query: 'weather' })).cards).toEqual([])
+    expect((await tools.searchCards({ query: 'weather', archived: true })).cards.map(c => c.id)).toEqual(['ID-1'])
+    expect((await tools.searchCards({ query: 'weather', board: 'game:game/ideas' })).cards.map(c => c.id)).toEqual(['ID-1'])
+    // Its cards still read, and links to them still resolve.
+    expect(await tools.getCard('ID-1')).toMatchObject({ title: 'Weather' })
+    await tools.linkCards({ id: 'G-1', to: 'ID-1', board: 'game:game' })
+    await expect(tools.createCard({ board: 'game:game/ideas', title: 'Fog' })).rejects.toThrow(/archived/)
+    await expect(tools.moveCard({ id: 'ID-1', flow: 'doing' })).rejects.toThrow(/archived/)
+    expect(store.board(ideas).cards.map(c => c.id)).toEqual(['ID-1'])
+    await store.archiveBoard(ideas, false)
+    expect((await tools.moveCard({ id: 'ID-1', flow: 'doing' })).list).toBe('doing')
   })
 
   it('orders cards with after: same board only, never itself, never in a loop', async () => {

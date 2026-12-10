@@ -506,6 +506,11 @@ function registerIpc(): void {
     const s = store(key)
     return s.store.updateMeta(s.rel, patch)
   })
+  ipcMain.handle('boards:archive', async (_e, key: string, archived: boolean) => {
+    const s = store(key)
+    if (archived) s.project.keepMainBoard(s.rel, 'archived')
+    await s.store.archiveBoard(s.rel, archived)
+  })
   ipcMain.handle('boards:remove', (_e, key: string, force?: boolean) => {
     const s = store(key)
     s.project.keepMainBoard(s.rel, 'deleted')
@@ -515,9 +520,13 @@ function registerIpc(): void {
   ipcMain.handle('boards:index', () =>
     [...projects.values()].flatMap(project =>
       project.store.allBoards().flatMap(b =>
-        b.cards
-          .filter(c => !c.archived)
-          .map(c => ({ id: c.id, title: c.title, boardPath: project.key(b.path), boardTitle: b.meta.title })),
+        b.cards.map(c => {
+          // An archived card, or any card of an archived board: a link to it still resolves and
+          // says so, and the pickers leave it out.
+          const archived = !!c.archived || project.store.isArchived(b.path)
+          const entry = { id: c.id, title: c.title, boardPath: project.key(b.path), boardTitle: b.meta.title }
+          return archived ? { ...entry, archived } : entry
+        }),
       ),
     ),
   )

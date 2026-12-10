@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { sideBoards } from '@shared/project'
 import { inOrder } from '@shared/sideorder'
 import type { BoardNode, ProjectNode, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
-import { actions, api, projectIdOf, useStore } from '../state'
+import { actions, api, flatten, projectIdOf, useStore } from '../state'
 import { discussPlaces } from '../menus'
 import { discussBoard, untangleCards } from '../tackle'
 import { openContextMenu, type MenuItem } from './ContextMenu'
@@ -149,8 +149,10 @@ function ProjectRow({ project }: { project: ProjectNode }) {
   const boardOrder = useStore(s => s.config?.order?.boards)
   const drag = useReorderable(project.id)
   const main = project.boards.find(b => b.path === project.mainBoard)
-  // One sibling list, in this machine's order: the main board's children and the other top-level boards.
-  const listed = inOrder(sideBoards(project.boards, project.mainBoard), b => b.path, boardOrder)
+  // One sibling list, in this machine's order: the main board's children and the other top-level
+  // boards, the archived ones left to their own row.
+  const listed = inOrder(live(sideBoards(project.boards, project.mainBoard)), b => b.path, boardOrder)
+  const archived = flatten(project.boards).filter(b => b.archivedSelf)
   const offer = !project.guide && !declined
   const tip = [
     main ? `Opens ${main.title} (${main.key}), the main board` : undefined,
@@ -184,7 +186,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
         onContextMenu={e => openContextMenu(e, projectMenu(project))}
       >
         {drag.handle}
-        <Twisty open={!folded} hidden={!listed.length && !offer && !!main} onToggle={toggle} />
+        <Twisty open={!folded} hidden={!listed.length && !archived.length && !offer && !!main} onToggle={toggle} />
         <ProjectMark project={project} title={project.icon ? undefined : `Colours: ${project.theme?.name ?? 'custom'}`} />
         <span className="project-name">{project.name}</span>
         <span className="dot" aria-label={syncText(project.sync)} />
@@ -203,6 +205,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
       {!folded && (
         <div role="group">
           <BoardList nodes={listed} depth={1} />
+          {archived.length > 0 && <ArchivedBoards project={project} boards={archived} />}
           {/* A project added now always has its main board: only a repo emptied by hand, or made
               by an older build, has none and needs this way in. */}
           {!project.boards.length && (
@@ -218,6 +221,68 @@ function ProjectRow({ project }: { project: ProjectNode }) {
       )}
     </div>
   )
+}
+
+/** The boards of a sibling list that aren't archived: an archived one has the *Archived boards* row. */
+const live = (nodes: BoardNode[]) => nodes.filter(n => !n.archived)
+
+/**
+ * A project's archived boards, folded under one row at the end of its boards: each opens in the
+ * table view (the only view an archived board has) and its menu restores it. A child board
+ * archived along with its parent isn't listed: it comes back with the parent. Kept minimal on
+ * purpose; the side panel's redesign is to replace it.
+ */
+function ArchivedBoards({ project, boards }: { project: ProjectNode; boards: BoardNode[] }) {
+  const key = `${project.id}:#archived`
+  const expanded = useStore(s => s.expanded.includes(key))
+  const activeTab = useStore(s => s.activeTab)
+  const label = (node: BoardNode) => {
+    // Its path under the project, by the boards' titles: where it would come back.
+    const parts = node.path.slice(node.path.indexOf(':') + 1).split('/')
+    const at = (i: number) => flatten(project.boards).find(b => b.path === `${project.id}:${parts.slice(0, i + 1).join('/')}`)
+    return parts.map((p, i) => at(i)?.title ?? p).join(' / ')
+  }
+  return (
+    <div role="treeitem" aria-expanded={expanded} className="archived-boards">
+      <div
+        className="tree-row archived-row"
+        style={{ paddingLeft: 8 + 14 }}
+        onClick={() => actions.toggleExpanded(key)}
+        title="Archived boards keep their folder, key and cards; open one to see it in the table view"
+      >
+        <Twisty open={expanded} onToggle={() => actions.toggleExpanded(key)} />
+        <span className="tree-title">Archived boards ({boards.length})</span>
+      </div>
+      {expanded && (
+        <div role="group">
+          {boards.map(node => (
+            <div
+              key={node.path}
+              role="treeitem"
+              className={`tree-row archived-board${activeTab === node.path ? ' active' : ''}`}
+              style={{ paddingLeft: 8 + 2 * 14 }}
+              onClick={() => void actions.openBoard(node.path, 'table')}
+              onContextMenu={e => openContextMenu(e, archivedBoardMenu(node))}
+              title={`${node.path.slice(node.path.indexOf(':') + 1)} (${node.key})`}
+            >
+              <span className="tree-icon">▦</span>
+              <span className="tree-title">{label(node)}</span>
+              <span className="tree-count">{node.cardCount}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function archivedBoardMenu(node: BoardNode): MenuItem[] {
+  return [
+    { label: 'Open table', onSelect: () => void actions.openBoard(node.path, 'table') },
+    { label: 'Copy key', hint: node.key, onSelect: () => actions.copy(node.key) },
+    'separator',
+    { label: 'Restore', onSelect: () => void actions.archiveBoard(node.path, false) },
+  ]
 }
 
 const renumberText = (r: Renumber) => `${r.from}, made here, is now ${r.to}: another machine had made a card under ${r.from} too.`
@@ -370,6 +435,12 @@ function boardMenu(node: BoardNode): MenuItem[] {
     },
     'separator',
     {
+      label: 'Archive board…',
+      hint: main ? mainHint : undefined,
+      disabled: main,
+      onSelect: () => void archiveBoard(node),
+    },
+    {
       label: 'Delete board…',
       hint: main ? mainHint : undefined,
       danger: true,
@@ -382,6 +453,16 @@ function boardMenu(node: BoardNode): MenuItem[] {
 async function openSettings(path: string) {
   if (!useStore.getState().boards[path]) await actions.loadBoard(path)
   actions.setModal({ kind: 'settings', path })
+}
+
+async function archiveBoard(node: BoardNode) {
+  const children = node.children.length ? ' Its child boards go with it.' : ''
+  const ok = await actions.confirm(
+    `Archive “${node.title}”?`,
+    `It leaves the side panel and the menus; its folder, its key and its cards stay in the board repo as they are.${children} Archived boards, under the project, opens it in the table view and restores it.`,
+    'Archive board',
+  )
+  if (ok) await actions.archiveBoard(node.path, true)
 }
 
 async function deleteBoard(node: BoardNode) {
@@ -406,7 +487,8 @@ function TreeNode({ node, depth }: { node: BoardNode; depth: number }) {
   const open = useStore(s => s.tabs.some(t => t.path === node.path))
   const boardOrder = useStore(s => s.config?.order?.boards)
   const drag = useReorderable(node.path)
-  const hasChildren = node.children.length > 0
+  const children = live(node.children)
+  const hasChildren = children.length > 0
   const isFolder = node.listCount === 0 && hasChildren
 
   return (
@@ -432,7 +514,7 @@ function TreeNode({ node, depth }: { node: BoardNode; depth: number }) {
       </div>
       {hasChildren && expanded && (
         <div role="group">
-          <BoardList nodes={inOrder(node.children, b => b.path, boardOrder)} depth={depth + 1} />
+          <BoardList nodes={inOrder(children, b => b.path, boardOrder)} depth={depth + 1} />
         </div>
       )}
     </div>

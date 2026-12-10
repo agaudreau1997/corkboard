@@ -38,6 +38,7 @@ const api: CorkboardApi = {
     load: path => invoke('boards:load', path),
     create: (parent, title, key) => invoke('boards:create', parent, title, key),
     updateMeta: (path, patch) => invoke('boards:updateMeta', path, patch),
+    archive: (path, archived) => invoke('boards:archive', path, archived),
     remove: (path, force) => invoke('boards:remove', path, force),
     moveToProject: (path, projectId) => invoke('boards:moveToProject', path, projectId),
     index: () => invoke('boards:index'),

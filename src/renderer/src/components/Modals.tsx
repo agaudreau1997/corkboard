@@ -1049,7 +1049,7 @@ function ProjectSettings({ id }: { id: string }) {
           <label className="field">
             <span>Main board</span>
             <select value={mainBoard} onChange={e => setMainBoard(e.target.value)}>
-              {project.boards.map(b => (
+              {project.boards.filter(b => !b.archived).map(b => (
                 <option key={b.path} value={b.path}>
                   {b.title}
                 </option>

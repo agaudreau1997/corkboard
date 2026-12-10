@@ -45,6 +45,12 @@ export type BoardMeta = {
   promptNotes?: string
   /** What the code repo panel's Run button starts in the main code repo; inherited by child boards. */
   run?: BoardRun
+  /**
+   * Retired without being deleted: the board (its child boards with it) leaves the side panel and
+   * the menus, its folder and key stay, and its cards keep their own `archived`, so a restore
+   * brings it back as it was.
+   */
+  archived?: boolean
   created?: string
   trello?: { url: string; id?: string }
 }
@@ -167,6 +173,10 @@ export type BoardNode = {
   jiraPrefixes: string[]
   /** Its lists (archived ones included), for "move to" menus. */
   lists: ListDef[]
+  /** Archived itself (`archivedSelf`) or under an archived parent: out of the side panel and the menus. */
+  archived?: boolean
+  /** Its own `board.json` says archived: the board a restore is for. */
+  archivedSelf?: boolean
   children: BoardNode[]
 }
 

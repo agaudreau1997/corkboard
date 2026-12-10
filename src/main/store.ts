@@ -263,6 +263,8 @@ export class BoardStore {
         cardCount: b.cards.filter(c => !c.archived).length,
         jiraPrefixes: jiraPrefixes(b.cards.map(c => c.jira)),
         lists: b.meta.lists,
+        ...(this.isArchived(p) ? { archived: true } : {}),
+        ...(b.meta.archived === true ? { archivedSelf: true } : {}),
         children: [],
       })
     }
@@ -285,6 +287,18 @@ export class BoardStore {
     const board = this.boards.get(boardPath)
     if (!board) throw new Error(`No board at ${boardPath}`)
     return board
+  }
+
+  /**
+   * Whether a board is archived: its own `board.json` says so, or a parent board's does (a child
+   * board goes with its parent). An archived board is still read, so its key stays taken and links
+   * to its cards resolve.
+   */
+  isArchived(boardPath: string): boolean {
+    for (let at: string | undefined = boardPath; at !== undefined; at = parentPath(at)) {
+      if (this.boards.get(at)?.meta.archived === true) return true
+    }
+    return false
   }
 
   allBoards(): LoadedBoard[] {
@@ -364,6 +378,14 @@ export class BoardStore {
     this.resolveInheritance()
     this.events?.onTreeChanged()
     return meta
+  }
+
+  /**
+   * Archives a board, or restores it: only its `board.json` changes, so its folder, its key and its
+   * cards' own archived state stay as they are, and an older build just goes on showing it.
+   */
+  async archiveBoard(boardPath: string, archived: boolean): Promise<BoardMeta> {
+    return this.updateMeta(boardPath, { archived: archived || undefined })
   }
 
   /**

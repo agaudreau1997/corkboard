@@ -220,6 +220,8 @@ function midTurn(status: TerminalStatus | undefined): boolean {
 }
 
 function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab'> {
+  // An archived board is only ever shown in the table view, the way in to what is archived.
+  if (isArchivedBoard(s, path)) view = 'table'
   const tabs = showBoard(s.tabs, path, { view, views: s.views, perProject: oneTabPerProject(s), fallback: 'board' })
   return { tabs, activeTab: path }
 }
@@ -467,6 +469,9 @@ export const actions = {
     const projects = await api.projects.list()
     const tree = projects.flatMap(p => p.boards)
     set({ projects, tree })
+    // A board archived (here, or on another machine) leaves its tab, unless that tab is the table
+    // view it is still shown in.
+    for (const tab of get().tabs) if (tab.view !== 'table' && findNode(tree, tab.path)?.archived) actions.closeTab(tab.path)
     // A board renamed or edited on disk: reload the open ones.
     for (const path of Object.keys(get().boards)) {
       if (!flatten(tree).some(n => n.path === path)) {
@@ -497,6 +502,23 @@ export const actions = {
     else void actions.loadCommits(path)
   },
 
+  /**
+   * Archives a board (its tab closes: it leaves the side panel for the *Archived boards* row), or
+   * restores one, which stays in front in the table it was restored from.
+   */
+  async archiveBoard(path: string, archived: boolean) {
+    try {
+      await api.boards.archive(path, archived)
+      if (archived) actions.closeTab(path)
+      await actions.refreshTree()
+      if (get().boards[path]) await actions.loadBoard(path)
+      const title = findNode(get().tree, path)?.title ?? path
+      actions.toast(archived ? `Archived “${title}”: it is under Archived boards in the side panel.` : `Restored “${title}”`)
+    } catch (e) {
+      actions.toast((e as Error).message, 'error')
+    }
+  },
+
   closeTab(path: string) {
     set(s => {
       const index = s.tabs.findIndex(t => t.path === path)
@@ -513,6 +535,7 @@ export const actions = {
   },
 
   setView(path: string, view: ViewMode) {
+    if (view !== 'table' && isArchivedBoard(get(), path)) return
     set(s => ({ tabs: s.tabs.map(t => (t.path === path ? { ...t, view } : t)) }))
   },
 
@@ -986,6 +1009,11 @@ export function flatten(nodes: BoardNode[]): BoardNode[] {
 
 export function findNode(nodes: BoardNode[], path: string): BoardNode | undefined {
   return flatten(nodes).find(n => n.path === path)
+}
+
+/** Whether a board is archived, itself or with a parent board. */
+export function isArchivedBoard(s: Pick<State, 'tree'>, path: string): boolean {
+  return !!findNode(s.tree, path)?.archived
 }
 
 /** A list's colour (its own once lists have been moved, else its place's); ideas are gold. */

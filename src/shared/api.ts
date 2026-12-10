@@ -85,12 +85,17 @@ export type CorkboardApi = {
     /** `parent` is a board key, or `<project id>:` for a project's top level. */
     create(parent: string, title: string, key?: string): Promise<string>
     updateMeta(path: string, patch: Partial<BoardMeta>): Promise<BoardMeta>
+    /** Archives a board or restores it; the main board can't be archived. */
+    archive(path: string, archived: boolean): Promise<void>
     /** `force` removes a board with cards and child boards too. */
     remove(path: string, force?: boolean): Promise<void>
     /** Moves a board (its children with it) to the top of another project; answers its new key. */
     moveToProject(path: string, projectId: string): Promise<string>
-    /** Every card id in the repo with its title and board, for link pickers. */
-    index(): Promise<{ id: string; title: string; boardPath: string; boardTitle: string }[]>
+    /**
+     * Every card id in the repo with its title and board, for link pickers; `archived` for an
+     * archived card or one of an archived board, which a link shows and a picker leaves out.
+     */
+    index(): Promise<{ id: string; title: string; boardPath: string; boardTitle: string; archived?: boolean }[]>
   }
   cards: {
     create(

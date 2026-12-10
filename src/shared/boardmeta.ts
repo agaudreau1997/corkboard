@@ -50,6 +50,8 @@ export function describeBoardChange(dir: string, before: BoardMeta | undefined, 
   const lines: string[] = []
   const on = ` on ${dir}`
   if (before.title !== now.title) lines.push(`Rename board ${dir}: ${now.title}`)
+  if (!before.archived && now.archived) lines.push(`Archive board ${dir}`)
+  if (before.archived && !now.archived) lines.push(`Restore board ${dir}`)
   const was = new Map(before.lists.map((l, i) => [l.id, { list: l, color: listColorAt(before.lists, i) }]))
   const is = new Map(now.lists.map((l, i) => [l.id, { list: l, color: listColorAt(now.lists, i) }]))
   for (const [id, { list, color }] of is) {
