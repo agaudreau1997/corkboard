@@ -15,6 +15,7 @@ import {
   sharedPrefixKeys,
   patchSettings,
   projectSettingsText,
+  ticketLink,
 } from '@shared/project'
 import { hasBoards, Project } from '../src/main/projects'
 
@@ -52,6 +53,36 @@ describe('project.json', () => {
     expect(JSON.parse(text)).toEqual({ work: true, icon, x: 1 })
     // Cleared, the icon goes and what else the file holds stays.
     expect(JSON.parse(projectSettingsText({ work: true }, text)!)).toEqual({ work: true, x: 1 })
+  })
+
+  it('reads, writes and keeps a ticket URL that is a web address', () => {
+    const ticketUrl = 'https://example.atlassian.net/browse/<ticket>'
+    expect(parseProjectSettings(JSON.stringify({ work: true, ticketUrl }))).toEqual({ work: true, ticketUrl })
+    expect(parseProjectSettings('{ "ticketUrl": "  http://jira.local/browse/  " }')).toEqual({ ticketUrl: 'http://jira.local/browse/' })
+    expect(parseProjectSettings('{ "ticketUrl": "javascript:alert(1)" }')).toEqual({})
+    expect(parseProjectSettings('{ "ticketUrl": "file:///etc/passwd" }')).toEqual({})
+    expect(parseProjectSettings('{ "ticketUrl": 42 }')).toEqual({})
+    const text = projectSettingsText({ work: true, ticketUrl }, '{ "x": 1 }')!
+    expect(text.indexOf('"work"')).toBeLessThan(text.indexOf('"ticketUrl"'))
+    expect(parseProjectSettings(text)).toEqual({ work: true, ticketUrl })
+    expect(JSON.parse(text)).toEqual({ work: true, ticketUrl, x: 1 })
+    expect(patchSettings({ work: true, ticketUrl }, { ticketUrl: null })).toEqual({ work: true })
+  })
+
+  it('links a work card\'s Jira key to its issue', () => {
+    const project = { work: true, ticketUrl: 'https://example.atlassian.net/browse/<ticket>' }
+    expect(ticketLink(project, 'SPDI-42')).toBe('https://example.atlassian.net/browse/SPDI-42')
+    expect(ticketLink(project, ' spdi-42 ')).toBe('https://example.atlassian.net/browse/SPDI-42')
+    // No placeholder: the key goes at the end, so a pasted `…/browse/` works.
+    expect(ticketLink({ work: true, ticketUrl: 'https://example.atlassian.net/browse/' }, 'OGC-620')).toBe('https://example.atlassian.net/browse/OGC-620')
+    expect(ticketLink({ work: true, ticketUrl: 'https://jira.local/issues?key=<ticket>&x=<ticket>' }, 'A_B-1')).toBe('https://jira.local/issues?key=A_B-1&x=A_B-1')
+    // What is not a key gets no link, and so nothing to encode into the address.
+    for (const jira of [undefined, '', 'N/A', 'NONE', 'none', 'SPDI-42&x=1', 'SPDI 42', '42']) expect(ticketLink(project, jira)).toBeUndefined()
+    expect(ticketLink({ work: true, ticketUrl: 'javascript:alert(<ticket>)' }, 'SPDI-42')).toBeUndefined()
+    expect(ticketLink({ work: true, ticketUrl: 'ftp://x/<ticket>' }, 'SPDI-42')).toBeUndefined()
+    expect(ticketLink({ work: true }, 'SPDI-42')).toBeUndefined()
+    expect(ticketLink({ work: false, ticketUrl: project.ticketUrl }, 'SPDI-42')).toBeUndefined()
+    expect(ticketLink(undefined, 'SPDI-42')).toBeUndefined()
   })
 
   it('reads and writes the main board, a folder at the root, keeping what it does not know', () => {

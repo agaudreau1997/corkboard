@@ -6,13 +6,15 @@
 // flag in board.json would have started it personal and let an id through. The project's `icon`,
 // a small image kept as a data URI, so it travels with the repo like the colours do. And its main
 // `board`, the one a click on the project opens: named here so every machine opens the same one.
+// And, in work mode, its `ticketUrl`: where the project's Jira issues live, so a card's key opens
+// its issue.
 
 import type { ProjectSettings, ProjectSettingsPatch } from './types'
 
 export const PROJECT_FILE = 'project.json'
 
 /** The keys this app knows, in the order it writes them. */
-const KNOWN = ['work', 'board', 'icon'] as const
+const KNOWN = ['work', 'board', 'icon', 'ticketUrl'] as const
 
 /** Whether a value is an image the window can show as it is: a base64 `data:image/...` URI. */
 export function isIcon(value: unknown): value is string {
@@ -37,7 +39,27 @@ function cleanSettings(raw: Record<string, unknown>): ProjectSettings {
     ...(raw.work === true ? { work: true } : {}),
     ...(isTopFolder(raw.board) ? { board: raw.board } : {}),
     ...(isIcon(raw.icon) ? { icon: raw.icon } : {}),
+    ...(isTicketUrl(raw.ticketUrl) ? { ticketUrl: raw.ticketUrl.trim() } : {}),
   }
+}
+
+/** Whether a value can be a ticket URL template: a web address, nothing a click could run. */
+export function isTicketUrl(value: unknown): value is string {
+  return typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value.trim())
+}
+
+/**
+ * The web page of a card's Jira issue, from the project's ticket URL: `<ticket>` replaced by the
+ * key, or the key added at the end when the template has no placeholder (a pasted `…/browse/`).
+ * Undefined outside work mode, without a URL, or for a `jira:` that isn't a key (`N/A`, `NONE`).
+ */
+export function ticketLink(project: { work?: boolean; ticketUrl?: string } | undefined, jira: string | undefined): string | undefined {
+  if (!project?.work || !isTicketUrl(project.ticketUrl)) return undefined
+  const key = normalizeKey(jira)
+  if (!key || !/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) return undefined
+  const template = project.ticketUrl.trim()
+  const encoded = encodeURIComponent(key)
+  return template.includes('<ticket>') ? template.split('<ticket>').join(encoded) : `${template}${encoded}`
 }
 
 /** A folder name at the repo's root: a main board is one of the project's top-level boards. */

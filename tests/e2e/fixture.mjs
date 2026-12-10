@@ -25,7 +25,14 @@ export const ORDERED = { first: 'MB-2', then: 'MB-3' }
  * client work. Its code repo is shared with people who never see the board, so no card id of it
  * may reach the code repo: the checks read a tackle's worktree name and prompt for that.
  */
-export const WORK = { path: 'client-portal', title: 'Client portal', key: 'CP', project: 'Client work' }
+export const WORK = {
+  path: 'client-portal',
+  title: 'Client portal',
+  key: 'CP',
+  project: 'Client work',
+  /** Where its Jira issues open: a card's key opens `…/browse/<key>`. */
+  ticketUrl: 'https://example.atlassian.net/browse/<ticket>',
+}
 /** Its card with a Jira key: tackled in a worktree named after the key, its commit found by the key. */
 export const KEYED = { id: 'CP-1', jira: 'SPDI-42', title: 'Fix the login form' }
 /** Its card with no key yet: the prompt asks for one, the worktree is named after the title. */
@@ -79,7 +86,7 @@ function writeBoard(root, stamp, spec, lists, cards, extra = {}) {
 /** Writes the work project's board repo into `root` (a fresh git repo), its board on `codeRepo`. */
 export function writeWorkFixture(root, codeRepo) {
   writeFileSync(path.join(root, 'README.md'), '# Client boards\n\nA made-up work project for the end-to-end test.\n')
-  writeFileSync(path.join(root, 'project.json'), '{\n  "work": true\n}\n')
+  writeFileSync(path.join(root, 'project.json'), `${JSON.stringify({ work: true, ticketUrl: WORK.ticketUrl }, null, 2)}\n`)
   writeBoard(
     root,
     clock(),

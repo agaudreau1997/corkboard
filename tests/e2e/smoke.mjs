@@ -2431,6 +2431,7 @@ try {
   await openWorkSettings()
   check(await dialog.getByLabel('Work mode').isChecked(), 'the project settings show work mode on, read from project.json')
   check((await dialog.locator('.key-hint').count()) === 0, `and no prefix warning: ${WORK.key} is not the prefix of its Jira keys`)
+  check((await dialog.getByLabel('Jira ticket URL').inputValue()) === WORK.ticketUrl, 'and the Jira ticket URL, under work mode')
   await shot('20-work-settings')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   // A new work board named after the Jira project would share its prefix: the key field says so.
@@ -2454,6 +2455,14 @@ try {
   check((await until(async () => (await page.locator('.drawer .commits li').count()) === 1)) === true, `${KEYED.id} lists the code repo's commit that names ${KEYED.jira} (no Card: trailer)`)
   check((await page.locator('.drawer .commits .subject').textContent()).includes('Fix the login form on Safari'), 'the right commit')
   await shot('21-work-drawer')
+  // The card's Jira issue opens from the drawer and from its menu, at the project's ticket URL.
+  const keyedTicket = WORK.ticketUrl.replace('<ticket>', KEYED.jira)
+  await page.locator('.drawer .field-row').getByRole('button', { name: 'Open', exact: true }).click()
+  check(!!(await until(() => openedUrls().includes(keyedTicket))), `the drawer's Open button opens ${keyedTicket}`)
+  const urlsBeforeMenu = openedUrls().length
+  await keyedCard.click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: /Open Jira ticket/ }).click()
+  check(!!(await until(() => openedUrls().length > urlsBeforeMenu && openedUrls().at(-1) === keyedTicket)), 'and so does the card menu\'s Open Jira ticket')
   // Tackled in a worktree: the branch is the key as written, the prompt names the key, no card id
   // but in the card's file path.
   const callsBeforeWork = sessionCalls().length
@@ -2473,6 +2482,7 @@ try {
   const unkeyedCard = page.locator(`.card[data-card="${UNKEYED.id}"]`)
   await unkeyedCard.click()
   check((await page.locator('.drawer .jira-input').inputValue()) === '', 'a card without a key shows an empty Jira field')
+  check((await page.locator('.drawer .field-row').getByRole('button', { name: 'Open', exact: true }).count()) === 0, 'and no Open button')
   await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
   const unkeyedCall = await until(() => sessionCalls()[callsBeforeWork + 1], 15000)
   const unkeyedArgs = unkeyedCall.split('\0')
@@ -2499,8 +2509,10 @@ try {
   // Work mode off from the settings: project.json goes and the trailer comes back.
   await openWorkSettings()
   await dialog.getByLabel('Work mode').uncheck()
+  check((await dialog.getByLabel('Jira ticket URL').count()) === 0, 'unticking work mode hides the Jira ticket URL')
   await dialog.getByRole('button', { name: 'Save' }).click()
-  check(await until(() => !existsSync(path.join(workRoot, 'project.json'))), 'unticking work mode removes project.json')
+  const workSettings = () => (existsSync(path.join(workRoot, 'project.json')) ? JSON.parse(readFileSync(path.join(workRoot, 'project.json'), 'utf8')) : {})
+  check(await until(() => !workSettings().work && workSettings().ticketUrl === WORK.ticketUrl), 'unticking work mode takes it out of project.json, and keeps the ticket URL for later')
   // The line may sit in a commit with the tackles' moves: the body is read too.
   const workLogHas = text => execFileSync('git', ['log', '--format=%B', '-5'], { cwd: workRoot, stdio: 'pipe' }).toString().includes(text)
   check(!!(await until(() => workLogHas('Turn work mode off'), 12000)), 'and the board repo commits the change by name')
@@ -2508,6 +2520,7 @@ try {
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Copy' }).hover()
   await page.getByRole('menuitem', { name: /Commit trailer/ }).waitFor()
   check((await page.getByRole('menuitem', { name: /Jira key/ }).count()) === 0, 'a personal card offers the Commit trailer again')
+  check((await page.locator('.ctx-menu').getByRole('menuitem', { name: /Open Jira ticket/ }).count()) === 0, 'and no Open Jira ticket outside work mode')
   await page.keyboard.press('Escape')
   await openWorkSettings()
   await dialog.getByLabel('Work mode').check()

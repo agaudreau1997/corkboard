@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
-import { freeBoardKey } from '@shared/project'
+import { freeBoardKey, isTicketUrl } from '@shared/project'
 import { localRepoKey, repoDefs, repoMeta, repoName, rowName, savedRun } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
 import type { BoardMeta, BoardRun, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
@@ -916,6 +916,7 @@ function ProjectSettings({ id }: { id: string }) {
   const [theme, setTheme] = useState<ProjectTheme | null>(project?.theme ?? null)
   const [themeEdited, setThemeEdited] = useState(false)
   const [work, setWork] = useState(!!project?.work)
+  const [ticketUrl, setTicketUrl] = useState(project?.ticketUrl ?? '')
   const [icon, setIcon] = useState(project?.icon)
   const iconInput = useRef<HTMLInputElement>(null)
   const [mainBoard, setMainBoard] = useState(project?.mainBoard)
@@ -934,6 +935,7 @@ function ProjectSettings({ id }: { id: string }) {
       if (themeEdited) await api.projects.setTheme(id, isEmptyTheme(theme) ? null : theme)
       const patch: ProjectSettingsPatch = {
         ...(work !== project.work ? { work } : {}),
+        ...((ticketUrl.trim() || undefined) !== project.ticketUrl ? { ticketUrl: ticketUrl.trim() || null } : {}),
         ...(icon !== project.icon ? { icon: icon ?? null } : {}),
         ...(mainBoard && mainBoard !== project.mainBoard ? { board: mainBoard.slice(mainBoard.indexOf(':') + 1) } : {}),
       }
@@ -1079,6 +1081,25 @@ function ProjectSettings({ id }: { id: string }) {
             </small>
           )}
         </div>
+        {work && (
+          <label className="field">
+            <span>Jira ticket URL</span>
+            <input
+              value={ticketUrl}
+              placeholder="https://example.atlassian.net/browse/<ticket>"
+              spellCheck={false}
+              onChange={e => setTicketUrl(e.target.value)}
+            />
+            {ticketUrl.trim() && !isTicketUrl(ticketUrl) && (
+              <small className="muted key-hint">An http:// or https:// address; anything else is dropped on save.</small>
+            )}
+            <small className="muted">
+              Where a card's Jira key opens: <code>&lt;ticket&gt;</code> is replaced by the key, or the key is added at the
+              end. A card with a key then gets an <em>Open</em> button by its Jira field and an <em>Open Jira ticket</em>{' '}
+              menu item. Kept in <code>project.json</code>.
+            </small>
+          </label>
+        )}
         <ThemeEditor
           theme={theme}
           onChange={next => {

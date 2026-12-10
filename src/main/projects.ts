@@ -113,6 +113,7 @@ export class Project {
       guide: this.hasGuide(),
       work: !!this.store.settings.work,
       ...(this.store.settings.icon ? { icon: this.store.settings.icon } : {}),
+      ...(this.store.settings.ticketUrl ? { ticketUrl: this.store.settings.ticketUrl } : {}),
       ...(main !== undefined ? { mainBoard: this.key(main) } : {}),
       boards: rekey(tree),
     }

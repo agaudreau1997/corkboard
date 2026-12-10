@@ -5,6 +5,7 @@ import { cardCopies } from '@shared/cardcopy'
 import { linkSelection, unlinkSelection } from '@shared/selection'
 import { between, isDivider, LIST_SORTS, listCompletes, listSort, orderList, reorderLists, sortCards } from '@shared/cardfile'
 import type { BoardNode, Card, ListDef, LoadedBoard, TackleMode } from '@shared/types'
+import { ticketLink } from '@shared/project'
 import type { MenuItem } from './components/ContextMenu'
 import { discussCards, discussMode, tackleCards, untangleCards } from './tackle'
 import { actions, api, findNode, flatten, isWork, projectIdOf, useStore } from './state'
@@ -46,6 +47,8 @@ export function cardMenu(board: LoadedBoard, card: Card): MenuItem[] {
   const items: MenuItem[] = [
     { label: 'Open', onSelect: () => actions.openCard(board.path, card.id) },
   ]
+  const ticket = ticketLink(useStore.getState().projects.find(p => p.id === projectIdOf(board.path)), card.jira)
+  if (ticket) items.push({ label: 'Open Jira ticket', hint: card.jira, onSelect: () => api.shell.openExternal(ticket) })
   if (!divider && !card.archived) {
     items.push({ label: 'Tackle', items: cardTackleItems(board, card.id) })
     items.push({ label: 'Discuss', hint: 'no implementing', items: discussItems(board, [card.id]) })
