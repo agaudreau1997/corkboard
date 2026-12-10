@@ -101,10 +101,11 @@ export function shellLine(line: string, extra?: Record<string, string>): ShellLa
 /**
  * The same shell, running `command` (argv) once and exiting, for a `claude -p` the app reads the
  * output of: its prompt holds quotes and newlines, so it goes through the same env the terminals
- * use rather than a shell line, and a login shell still finds an nvm `claude` on the PATH.
+ * use rather than a shell line, and a login shell still finds an nvm `claude` on the PATH. `extra`
+ * goes into its environment (the work account's config folder, for a work project).
  */
-export function shellRun(command: string[]): ShellLaunch {
-  const env: Record<string, string> = { ...(process.env as Record<string, string>) }
+export function shellRun(command: string[], extra?: Record<string, string>): ShellLaunch {
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), ...extra }
   if (WINDOWS) {
     env.CORKBOARD_ARGS = JSON.stringify(command)
     env.CORKBOARD_ARGS_LEGACY = JSON.stringify([command[0], ...command.slice(1).map(legacyArg)])

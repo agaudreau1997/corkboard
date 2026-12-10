@@ -25,6 +25,7 @@ import {
   newSessionUrl,
   openUrl,
 } from './desktop'
+import { accountEnv, resumeEnv } from './accounts'
 import { addWorktree } from './git'
 import type { PtyManager } from './pty'
 import type { BoardStore } from './store'
@@ -37,8 +38,9 @@ export type OpenExternal = (url: string) => Promise<void>
 
 /**
  * Starts sessions for `req`'s cards; `boardKey` is the board's key in the window, for its
- * terminals, `mcpConfig` the MCP server's config file, when the server runs, and `pluginDir` the
- * companion mod's folder, when this build ships one.
+ * terminals, `mcpConfig` the MCP server's config file, when the server runs, `pluginDir` the
+ * companion mod's folder, when this build ships one, and `workClaudeDir` the work account's config
+ * folder, which a work project's sessions run under (accounts.ts).
  */
 export async function tackle(
   req: TackleRequest,
@@ -48,6 +50,7 @@ export async function tackle(
   boardKey?: string,
   mcpConfig?: string,
   pluginDir?: string,
+  workClaudeDir?: string,
 ): Promise<PtyInfo[]> {
   const board = store.board(req.boardPath)
   const cards = req.cardIds
@@ -132,7 +135,7 @@ export async function tackle(
       ref = { id, kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
     }
 
-    const env = envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs)
+    const env = { ...envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs), ...accountEnv(!!store.settings.work, workClaudeDir) }
     const info = ptys.create({ title: name, cwd, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId })
     opened.push(info)
     await recordSession(store, req.boardPath, group, ref)
@@ -331,7 +334,8 @@ function envFor(
  * Answers the terminal it opened, or null when the desktop app took it. A local session gets the
  * MCP server again (its prompt may have told it to use the tools), the companion mod, and the
  * same environment a new session gets, so a resumed session needs no way of its own to work out
- * which cards it holds.
+ * which cards it holds. It runs under the account whose config folder holds its transcript, which
+ * is the only one that knows its id (accounts.ts).
  */
 export async function resume(
   store: BoardStore,
@@ -342,6 +346,7 @@ export async function resume(
   boardKey?: string,
   mcpConfig?: string,
   pluginDir?: string,
+  workClaudeDir?: string,
 ): Promise<PtyInfo | null> {
   if (ref.kind === 'desktop') {
     if (ref.desktopId) await openUrl(continueUrl(ref.desktopId), open)
@@ -355,13 +360,14 @@ export async function resume(
   if (ref.kind === 'cloud') {
     const target = ref.id ?? ref.url
     if (!target) throw new Error('This cloud session never printed its id or URL.')
-    const env = envFor(store, boardPath, cards, boardKey, false)
+    // A cloud session's id is the cloud's, not a folder's: the project's account by the rule.
+    const env = { ...envFor(store, boardPath, cards, boardKey, false), ...accountEnv(!!store.settings.work, workClaudeDir) }
     return ptys.create({ ...tab, env, command: [CLAUDE, '--cloud', target] })
   }
   if (!ref.id) throw new Error('No session id recorded.')
   const worktree = ref.kind === 'local-worktree' ? ref.cwd : undefined
   const dirs = ref.dirs?.filter(d => existsSync(d))
-  const env = envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id, dirs)
+  const env = { ...envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id, dirs), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id) }
   const command = resumeCommand({ claude: CLAUDE, sessionId: ref.id, dirs, mcpConfig, pluginDir })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }

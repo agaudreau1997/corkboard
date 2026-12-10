@@ -2,6 +2,7 @@
 
 import type {
   AppConfig,
+  ClaudeAccounts,
   BoardDelta,
   BoardMap,
   BoardMeta,
@@ -45,6 +46,8 @@ export type CorkboardApi = {
     tryNotify(command: string): Promise<string | null>
     /** One board tab per project, or a tab per board (this machine's). */
     setOneTabPerProject(on: boolean): Promise<void>
+    /** The work Claude account's config folder (this machine's); null or empty: none. */
+    setWorkClaudeDir(dir: string | null): Promise<void>
     /** Replaces the parts of the side panel's order given (this machine's); an empty list clears one. */
     setOrder(patch: SidebarOrder): Promise<void>
   }
@@ -125,6 +128,10 @@ export type CorkboardApi = {
     update(boardPath?: string): Promise<PtyInfo>
     /** Whether claude:// links open the Claude desktop app here. */
     desktopAvailable(): Promise<boolean>
+    /** Who the usual account and the work folder are signed in as (`claude auth status`), and what outranks them. */
+    accounts(): Promise<ClaudeAccounts>
+    /** Runs `claude auth login` for a config folder (the work account's) in a terminal tab. */
+    signIn(dir: string): Promise<PtyInfo>
   }
   /** Corkboard's own updates, from its GitHub releases. */
   updates: {

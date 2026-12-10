@@ -12,6 +12,7 @@ import type {
   BoardMeta,
   Card,
   CardPatch,
+  ClaudeAccounts,
   ClaudeInfo,
   DiscussIn,
   NewProject,
@@ -29,6 +30,8 @@ import type {
 } from '@shared/types'
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
+import { NOT_SIGNED_IN, overrides } from '@shared/account'
+import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
 import { serveImage } from './images'
@@ -185,6 +188,7 @@ async function readSavedConfig(): Promise<AppConfig> {
     ...(saved.discussIn === 'desktop' ? { discussIn: saved.discussIn } : {}),
     ...(saved.order ? { order: saved.order } : {}),
     ...(saved.oneTabPerProject === false ? { oneTabPerProject: false } : {}),
+    ...(saved.workClaudeDir ? { workClaudeDir: saved.workClaudeDir } : {}),
   }
 }
 
@@ -210,6 +214,38 @@ async function writeConfig(update: (config: AppConfig) => AppConfig): Promise<Ap
   await fs.mkdir(app.getPath('userData'), { recursive: true })
   await fs.writeFile(configFile(), `${JSON.stringify(toSave, null, 2)}\n`)
   return next
+}
+
+/** The work account's config folder, when this machine has one (accounts.ts). */
+async function workClaudeDir(): Promise<string | undefined> {
+  return (await readSavedConfig()).workClaudeDir
+}
+
+/** The account a project's `claude` runs under, as environment (accounts.ts). */
+async function accountOf(project: Project): Promise<Record<string, string>> {
+  return accountEnv(!!project.store.settings.work, await workClaudeDir())
+}
+
+/** Who the personal account and the work folder (when set) are signed in as, and what outranks both. */
+async function claudeAccounts(): Promise<ClaudeAccounts> {
+  const dir = await workClaudeDir()
+  const [personal, work] = await Promise.all([
+    authStatus(CLAUDE, {}),
+    dir ? authStatus(CLAUDE, { [CONFIG_VAR]: dir }) : undefined,
+  ])
+  return { personal, ...(dir && work ? { work: { ...work, dir } } : {}), overrides: overrides(process.env) }
+}
+
+/**
+ * Refuses to start a session under the work account while its folder is signed out: Claude would
+ * stop at its login screen. An answer that couldn't be had lets it through, to fail on its own.
+ */
+async function ensureSignedIn(env: Record<string, string>): Promise<void> {
+  const dir = env[CONFIG_VAR]
+  if (!dir) return
+  const account = await authStatus(CLAUDE, { [CONFIG_VAR]: dir })
+  if (account.loggedIn || account.error) return
+  throw new Error(`${NOT_SIGNED_IN} (${dir}): sign in to it from Corkboard settings, then try again.`)
 }
 
 function localReposFor(config: AppConfig, id: string): Record<string, string> {
@@ -415,7 +451,7 @@ function registerIpc(): void {
     if (!repo || !existsSync(repo)) {
       throw new Error(`${project.name} has no code folder on this machine to read: set one in its project settings.`)
     }
-    return suggestTheme(repo, project.name)
+    return suggestTheme(repo, project.name, await accountOf(project))
   })
   ipcMain.handle('projects:addGuide', async (_e, id: string) => {
     const project = projects.get(id)
@@ -473,6 +509,12 @@ function registerIpc(): void {
     await writeConfig(c => {
       const { discussIn: _, ...rest } = c
       return where === 'desktop' ? { ...rest, discussIn: where } : rest
+    })
+  })
+  ipcMain.handle('config:setWorkClaudeDir', async (_e, dir: string | null) => {
+    await writeConfig(c => {
+      const { workClaudeDir: _, ...rest } = c
+      return dir?.trim() ? { ...rest, workClaudeDir: dir.trim() } : rest
     })
   })
   ipcMain.handle('config:setOrder', async (_e, patch: SidebarOrder) => {
@@ -624,19 +666,40 @@ function registerIpc(): void {
     })
   })
   ipcMain.handle('claude:desktopAvailable', () => desktopAvailable())
+  ipcMain.handle('claude:accounts', () => claudeAccounts())
+  // `claude auth login` for a config folder, in a terminal tab: the sign-in opens a browser and may
+  // ask for a code, which the tab takes.
+  ipcMain.handle('claude:signIn', async (_e, dir: string) => {
+    const folder = dir?.trim()
+    if (!folder) throw new Error('Set the work Claude account\'s folder first.')
+    await fs.mkdir(folder, { recursive: true })
+    return ptys.create({
+      title: 'Sign in: work Claude account',
+      cwd: os.homedir(),
+      command: [CLAUDE, 'auth', 'login'],
+      env: { [CONFIG_VAR]: folder },
+      kind: 'shell',
+    })
+  })
 
   ipcMain.handle('updates:status', () => updates?.status ?? updatesOff)
   ipcMain.handle('updates:check', () => updates?.check())
   ipcMain.handle('updates:install', () => updates?.install())
 
-  ipcMain.handle('pty:create', (_e, opts: { title: string; boardPath?: string; cwd?: string }) => {
+  // A board's shell runs under its project's account, so a `claude` typed there is the one its
+  // sessions get.
+  ipcMain.handle('pty:create', async (_e, opts: { title: string; boardPath?: string; cwd?: string }) => {
     let cwd = opts.cwd
-    if (!cwd && opts.boardPath) {
+    let env: Record<string, string> | undefined
+    if (opts.boardPath) {
       const { project } = projectOf(opts.boardPath)
-      const repo = codeRepoOf(opts.boardPath)
-      cwd = repo && existsSync(repo) ? repo : project.root
+      env = await accountOf(project)
+      if (!cwd) {
+        const repo = codeRepoOf(opts.boardPath)
+        cwd = repo && existsSync(repo) ? repo : project.root
+      }
     }
-    return ptys.create({ title: opts.title, cwd: cwd ?? os.homedir(), kind: 'shell', boardKey: opts.boardPath })
+    return ptys.create({ title: opts.title, cwd: cwd ?? os.homedir(), kind: 'shell', boardKey: opts.boardPath, env })
   })
   // A board's runs: one terminal per code repo that names a command, in that repo's main checkout,
   // ending with the command.
@@ -681,7 +744,10 @@ function registerIpc(): void {
   const open = (url: string) => shell.openExternal(url)
   ipcMain.handle('tackle:start', async (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
-    return tackle({ ...req, boardPath: rel }, project.store, ptys, open, req.boardPath, await mcpReady, companionMod)
+    const workDir = await workClaudeDir()
+    // A desktop session runs under whoever is signed in to the desktop app, whatever this says.
+    if (req.mode !== 'desktop') await ensureSignedIn(accountEnv(!!project.store.settings.work, workDir))
+    return tackle({ ...req, boardPath: rel }, project.store, ptys, open, req.boardPath, await mcpReady, companionMod, workDir)
   })
   ipcMain.handle('tackle:prompt', (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
@@ -689,7 +755,11 @@ function registerIpc(): void {
   })
   ipcMain.handle('tackle:resume', async (_e, key: string, ref: SessionRef) => {
     const { project, rel } = projectOf(key)
-    return resume(project.store, ptys, rel, ref, open, key, await mcpReady, companionMod)
+    const workDir = await workClaudeDir()
+    const work = !!project.store.settings.work
+    if (ref.kind === 'cloud') await ensureSignedIn(accountEnv(work, workDir))
+    else if (ref.kind !== 'desktop' && ref.id) await ensureSignedIn(resumeEnv(work, workDir, ref.id))
+    return resume(project.store, ptys, rel, ref, open, key, await mcpReady, companionMod, workDir)
   })
   ipcMain.handle('tackle:openInDesktop', (_e, ref: SessionRef) => openInDesktop(ref, open))
 

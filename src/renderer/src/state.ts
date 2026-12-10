@@ -428,6 +428,12 @@ export const actions = {
     set({ config: await api.config.get() })
   },
 
+  /** The work Claude account's config folder (app settings); empty: none. */
+  async setWorkClaudeDir(dir: string) {
+    await api.config.setWorkClaudeDir(dir.trim() || null)
+    set({ config: await api.config.get() })
+  },
+
   /** Where the card drawer's Discuss opens (app settings). */
   async setDiscussIn(where: DiscussIn) {
     await api.config.setDiscussIn(where)

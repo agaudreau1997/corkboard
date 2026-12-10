@@ -2764,6 +2764,13 @@ button.copy-id:hover {
   min-width: 0;
 }
 
+/* The settings' Claude accounts: who each is signed in as, and its buttons. */
+.account-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* What *Try it* in the settings said about the notification program. */
 .notify-try.success {
   color: var(--green);

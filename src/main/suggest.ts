@@ -27,10 +27,11 @@ const SHOWN = 400
 /**
  * Asks a session in `repo` for the colours and icon of the project named. Throws when there is no
  * answer, when it is in the wrong shape, when `claude` is missing or when it takes too long; an
- * icon that cannot be read leaves the colours standing, with `iconError` saying why.
+ * icon that cannot be read leaves the colours standing, with `iconError` saying why. `env` is the
+ * project's account (accounts.ts), so a work project's suggestion is the work account's session.
  */
-export async function suggestTheme(repo: string, project: string): Promise<ThemeSuggestion> {
-  const answer = await runClaude(repo, suggestPrompt(project))
+export async function suggestTheme(repo: string, project: string, env?: Record<string, string>): Promise<ThemeSuggestion> {
+  const answer = await runClaude(repo, suggestPrompt(project), env)
   const suggestion = parseSuggestion(answer)
   if (!suggestion) {
     const shown = answer.trim().slice(0, SHOWN)
@@ -49,8 +50,8 @@ export async function suggestTheme(repo: string, project: string): Promise<Theme
 }
 
 /** The session's output, with its argv intact whatever the prompt holds (see `shellRun`). */
-function runClaude(cwd: string, prompt: string): Promise<string> {
-  const { file, args, env } = shellRun([CLAUDE, '-p', prompt])
+function runClaude(cwd: string, prompt: string, extra?: Record<string, string>): Promise<string> {
+  const { file, args, env } = shellRun([CLAUDE, '-p', prompt], extra)
   return new Promise((resolve, reject) => {
     const child = execFile(
       file,

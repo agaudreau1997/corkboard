@@ -5,7 +5,7 @@ import type { Card, CodeCommit, LoadedBoard, SessionRef } from '@shared/types'
 import { dueDay, pickDue } from '@shared/due'
 import { cardImages, imageUrl, insertAt } from '@shared/images'
 import { imageFiles, saveImage, saveImages } from '../images'
-import { discussCards, discussMode, tackleCards } from '../tackle'
+import { discussCards, discussMode, sessionFailed, tackleCards } from '../tackle'
 import { normalizeKey, ticketLink } from '@shared/project'
 import { isDivider } from '@shared/cardfile'
 import { findCycle } from '@shared/tackleorder'
@@ -808,7 +808,7 @@ function SessionRow({
         : session.kind === 'local-worktree'
           ? 'Worktree'
           : 'Terminal'
-  const fail = (e: unknown) => actions.toast((e as Error).message, 'error')
+  const fail = (e: unknown) => void sessionFailed(e)
   const others = (session.cards ?? []).length > 1 ? ` · with ${session.cards!.length - 1} more` : ''
   const detail = [session.name, session.id && `session ${session.id}`, session.cwd].filter(Boolean).join('\n')
   return (
