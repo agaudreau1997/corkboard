@@ -18,7 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
-import { CHILDREN, COMMITTED, IDEAS, KEYED, MAIN, ORDERED, SPARE, TO_FIX, UNKEYED, WORK, writeFixture, writeWorkFixture } from './fixture.mjs'
+import { CHILDREN, COMMITTED, IDEAS, KEYED, LABELS, MAIN, ORDERED, SPARE, TO_FIX, UNKEYED, WORK, writeFixture, writeWorkFixture } from './fixture.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const appDir = path.resolve(here, '../..')
@@ -1372,6 +1372,38 @@ try {
 
   await page.keyboard.press('Control+f')
   check(await page.locator('.filter').evaluate(el => el === document.activeElement), 'Ctrl+F focuses the filter')
+
+  // Labels: pills on the faces, a click filters by exactly one, the drawer adds and removes them.
+  const facePills = async id => page.locator(`.card[data-card="${id}"] .card-labels .label-name`).allTextContents()
+  check((await facePills(TO_FIX)).join() === LABELS[TO_FIX].join(), `${TO_FIX}'s face shows its labels as pills (${await facePills(TO_FIX)})`)
+  const pillColours = await page.locator(`.card[data-card="${TO_FIX}"] .label-pill`).evaluateAll(els => els.map(el => getComputedStyle(el).backgroundColor))
+  check(pillColours.length === 2 && pillColours[0] !== pillColours[1], `each label has a colour of its own (${pillColours})`)
+  await page.locator(`.card[data-card="${TO_FIX}"] .label-name`, { hasText: 'bug' }).click()
+  check((await page.locator('.filter').inputValue()) === 'label:bug', 'a click on a pill filters by that label')
+  check((await page.locator('.drawer .card-id').textContent()).trim() === openId, 'and opens nothing')
+  const shownCards = async () => (await page.locator('.kanban .card[data-card]').evaluateAll(els => els.map(el => el.dataset.card))).sort().join()
+  check(!!(await until(async () => (await shownCards()) === [TO_FIX, COMMITTED].sort().join())), `only the cards labelled bug show (${await shownCards()})`)
+  await page.locator(`.card[data-card="${TO_FIX}"] .label-name`, { hasText: 'bug' }).click()
+  check((await page.locator('.filter').inputValue()) === '', 'a second click clears the filter')
+  await page.locator('.segmented').getByRole('tab', { name: 'Table' }).click()
+  const tableLabels = await page.locator('.table-view tr', { hasText: COMMITTED }).locator('.labels-cell .label-name').allTextContents()
+  check(tableLabels.join() === LABELS[COMMITTED].join(), `the table has a Labels column (${tableLabels})`)
+  await page.locator('.segmented').getByRole('tab', { name: 'Board' }).click()
+  await page.locator('.filter').fill(COMMITTED)
+  await page.locator(`.card[data-card="${COMMITTED}"]`).first().click()
+  await page.locator('.drawer .card-id', { hasText: COMMITTED }).waitFor()
+  await page.locator('.drawer .label-add').click()
+  const offers = await page.locator('.drawer .label-offer').allTextContents()
+  check(offers.join() === 'rover', `+ Label offers the board's labels the card hasn't (${offers})`)
+  await page.locator('.drawer .label-picker input').fill('ROVER')
+  await page.locator('.drawer .label-picker input').press('Enter')
+  await page.locator('.drawer .labels-row').getByRole('button', { name: 'Remove the label audio' }).click()
+  const committedFile = path.join(root, MAIN.path, 'cards', `${COMMITTED}.md`)
+  check(
+    !!(await until(() => readFileSync(committedFile, 'utf8').includes('labels:\n  - bug\n  - rover\n'))),
+    "a label typed in another case takes the board's spelling, and × takes one off",
+  )
+  await page.locator('.filter').fill('')
 
   // COMMITTED has a commit in the scratch code repo.
   await page.locator('.filter').fill(COMMITTED)

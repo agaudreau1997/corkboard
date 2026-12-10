@@ -35,6 +35,10 @@ Cards are Markdown files (`cards/<ID>.md`: YAML front matter, then the descripti
 
 *Due* in a card's drawer, beside *List* and *Complete*, sets its due date (`due: 2026-11-02`) and × clears it; a time written there by hand stays until the date is changed. The card's face shows it as ⏰, in the danger colour once the day is past and the card isn't done (complete, or in the board's done list).
 
+*Labels*, under it, are the card's `labels:`. A card's face shows them as small pills, three and then `+2` for the rest, each in a colour taken from its name, so a label looks the same on every machine and under every project theme. In the drawer × takes one off and *+ Label* offers the labels the board's cards use, the most used first, narrowed as you type, or adds the one typed (Enter); typed in another case than a label the board already has, it takes the board's spelling. A click on a pill, on a face, in the table or in the drawer, filters the board to the cards with exactly that label, and a second click shows them all again.
+
+The filter in a board's header (Ctrl+F) keeps the cards whose id, title, description or labels hold the text, in any case. `label:ui` keeps only the cards labelled `ui` (plain `ui` would also find "build"), and `label:"to do"` a label with a space; several terms must all hold.
+
 A list can complete its cards: a card moved into it is ticked *Complete* (`complete: true`), and moved out to a list that doesn't is unticked; a tick given by hand in any other list stays through moves between such lists. *Cards here are complete* in a list's menu, or the *complete* box beside it in the board settings, sets it, in `board.json` so every machine agrees. While no list has it set, the board's done list (*Claude moves finished cards to*) does it, so a board that picked one needs nothing more; marking another list keeps the done list marked, and unmarking every list leaves none. Every move does it, a drag, a menu, a Claude session's `move_card`, a tackle's move, the Android companion's, and stamps `updated:` once, to a board of the same project or another; a `list:` edited by hand in the file is left as it is. A list moved to another board completes its cards there if it did here (beside that board's own, which go on as they were), and its cards keep their ticks: they stay in the same list.
 
 *Do after*, under the drawer's linked cards, names the cards of the same board to be done before this one (`after: [MB-9]`): pick one by id or title (a card that waits on this one isn't offered, since the order would loop), × takes it out, and one already done says so. A card waiting on cards that aren't done shows ⧗ and their number on its face. A tackle of several cards follows the order (see [Tackling](tackling.md#tackle)).
@@ -65,7 +69,7 @@ Double-click opens a title input for a new card (in the backdrop under it, else 
 
 ### Table
 
-Sortable, archived cards on request. An archived board opens here only, every card shown, under its *Archived* banner.
+Sortable, with a column for the labels, archived cards on request. An archived board opens here only, every card shown, under its *Archived* banner.
 
 ## Right-click menus
 

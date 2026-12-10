@@ -26,3 +26,36 @@
 .badge.overdue {
   color: var(--red);
 }
+
+/* The labels: the desktop's pills (its styles.css, `.label-pill`), a size up. Each takes a hue
+   from its name (--label-hue) mixed with the theme's card and text colours, so it reads on a dark
+   theme or a light one. A WebView without color-mix gets the plain chip. */
+.card-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.label-pill {
+  --label-tint: hsl(var(--label-hue, 210) 65% 58%);
+  overflow: hidden;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--line-2);
+  border: 1px solid color-mix(in srgb, var(--label-tint) 45%, transparent);
+  border-radius: 99px;
+  background: var(--bg-3);
+  background: color-mix(in srgb, var(--label-tint) 20%, var(--card));
+  color: var(--text-2);
+  color: color-mix(in srgb, var(--label-tint) 45%, var(--text));
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.label-more {
+  color: var(--muted);
+  font-size: 12px;
+}

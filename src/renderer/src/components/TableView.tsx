@@ -4,8 +4,9 @@ import type { Card, LoadedBoard } from '@shared/types'
 import { cardMenu } from '../menus'
 import { actions, commitsFor, listColor, localTime, useStore, NONE } from '../state'
 import { openContextMenu } from './ContextMenu'
+import { LabelPill } from './Labels'
 
-type SortKey = 'id' | 'title' | 'list' | 'updated' | 'commits'
+type SortKey = 'id' | 'title' | 'list' | 'labels' | 'updated' | 'commits'
 
 export function TableView({
   board,
@@ -35,6 +36,9 @@ export function TableView({
           return c.title.toLowerCase()
         case 'list':
           return board.meta.lists.findIndex(l => l.id === c.list)
+        case 'labels':
+          // Unlabelled cards last going up: a sort by labels is to see the labelled ones.
+          return c.labels.length ? c.labels.map(l => l.toLowerCase()).join(', ') : '\uffff'
         case 'updated':
           return c.updated ?? c.created ?? ''
         case 'commits':
@@ -76,6 +80,7 @@ export function TableView({
               {header('id', 'ID')}
               {header('title', 'Title')}
               {header('list', 'List')}
+              {header('labels', 'Labels')}
               {header('updated', 'Updated')}
               {header('commits', 'Commits')}
             </tr>
@@ -100,6 +105,11 @@ export function TableView({
                   <span className="list-pill" style={{ borderColor: listColor(board, card.list) }}>
                     {listTitle(card.list)}
                   </span>
+                </td>
+                <td className="labels-cell">
+                  {card.labels.map(l => (
+                    <LabelPill key={l} boardPath={board.path} label={l} />
+                  ))}
                 </td>
                 <td className="muted nowrap">{localTime(card.updated ?? card.created, false)}</td>
                 <td className="mono">{commitsFor(commits, card).length || ''}</td>

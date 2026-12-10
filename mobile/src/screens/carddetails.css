@@ -112,6 +112,19 @@ button.chip.offer:active {
   background: var(--hover);
 }
 
+/* An open card's labels take the face's colours (`.label-pill`, CardFace.css) at the chip's size,
+   with room for the remove button. */
+.label-chips .chip.label-pill {
+  overflow: visible;
+  padding: 2px 10px;
+  font-size: 13px;
+  line-height: inherit;
+}
+
+.label-chips button.chip.offer.label-pill:active {
+  background: var(--hover);
+}
+
 .label-picker form {
   display: flex;
   gap: 6px;
