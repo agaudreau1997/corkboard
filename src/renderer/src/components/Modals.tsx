@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { describeAccount } from '@shared/account'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
 import { freeBoardKey } from '@shared/project'
 import { localRepoKey, repoDefs, repoMeta, repoName, rowName, savedRun } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
-import type { BoardMeta, BoardRun, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
+import type { BoardMeta, BoardRun, ClaudeAccounts, CodeRepoFrom, DiscussIn, ListDef, LoadedBoard, ProjectSettingsPatch, ProjectTheme } from '@shared/types'
 import { actions, api, findNode, flatten, oneTabPerProject, projectIdOf, useStore } from '../state'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
@@ -761,6 +762,40 @@ function AddProject() {
  * notifications, and the program run when a terminal tab changes state. *Try it* runs what is typed, saved or not, so a script can be
  * fixed before it is kept.
  */
+/**
+ * Who the usual account and the work folder are signed in as, asked of Claude Code when a dialog
+ * opens (`claude auth status`, a fraction of a second each); `check` asks again.
+ */
+function useAccounts(enabled = true): { accounts: ClaudeAccounts | null; check: () => Promise<void>; checking: boolean } {
+  const [accounts, setAccounts] = useState<ClaudeAccounts | null>(null)
+  const [checking, setChecking] = useState(false)
+  const check = async () => {
+    setChecking(true)
+    try {
+      setAccounts(await api.claude.accounts())
+    } catch (error) {
+      actions.toast((error as Error).message, 'error')
+    } finally {
+      setChecking(false)
+    }
+  }
+  useEffect(() => {
+    if (enabled) void check()
+  }, [enabled])
+  return { accounts, check, checking }
+}
+
+/** The variables that outrank every folder's login, when the app was started with one. */
+function OverridesWarning({ names }: { names: string[] }) {
+  if (!names.length) return null
+  return (
+    <small className="danger account-overrides">
+      Corkboard was started with {names.join(', ')} set, which Claude Code uses ahead of any folder's login: every
+      project, work or not, runs under that one. Unset it where Corkboard is started from to keep the accounts apart.
+    </small>
+  )
+}
+
 function AppSettings() {
   const saved = useStore(s => s.config?.notify)
   const savedOneTab = useStore(oneTabPerProject)
@@ -772,6 +807,7 @@ function AppSettings() {
   const desktopApp = useStore(s => s.desktop)
   const savedWorkDir = useStore(s => s.config?.workClaudeDir ?? '')
   const [workDir, setWorkDir] = useState(savedWorkDir)
+  const { accounts, check, checking } = useAccounts()
   const [tried, setTried] = useState<{ command: string; error: string | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const tryIt = async () => {
@@ -782,13 +818,24 @@ function AppSettings() {
       setBusy(false)
     }
   }
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     try {
       await actions.setNotify({ desktop, command, permission })
       if (oneTab !== savedOneTab) await actions.setOneTabPerProject(oneTab)
       await actions.setDiscussIn(discussIn)
       if (workDir.trim() !== savedWorkDir) await actions.setWorkClaudeDir(workDir)
       actions.setModal(null)
+      return true
+    } catch (error) {
+      actions.toast((error as Error).message, 'error')
+      return false
+    }
+  }
+  // Saves the settings (the folder among them) and signs in, in a terminal tab the dialog would hide.
+  const signIn = async () => {
+    if (!(await save())) return
+    try {
+      await api.claude.signIn(workDir.trim())
     } catch (error) {
       actions.toast((error as Error).message, 'error')
     }
@@ -852,6 +899,29 @@ function AppSettings() {
           signed in to it.
         </small>
       </label>
+      <div className="field accounts">
+        <small className="account-line" data-account="personal">
+          Usual account: {accounts ? describeAccount(accounts.personal) : 'checking…'}
+        </small>
+        {savedWorkDir && workDir.trim() === savedWorkDir && (
+          <small className="account-line" data-account="work">
+            Work account: {accounts?.work ? describeAccount(accounts.work) : 'checking…'}
+          </small>
+        )}
+        <div className="account-actions">
+          <button type="button" className="small" disabled={!workDir.trim()} onClick={() => void signIn()}>
+            Sign in to the work account…
+          </button>
+          <button type="button" className="small" disabled={checking} onClick={() => void check()}>
+            Check again
+          </button>
+        </div>
+        <small className="muted">
+          <em>Sign in</em> saves these settings and runs <code>claude auth login</code> for the work folder in a terminal
+          tab; <em>Check again</em> once it's done.
+        </small>
+        <OverridesWarning names={accounts?.overrides ?? []} />
+      </div>
       <div className="field">
         <span className="check-row">
           <label className="check">
@@ -954,6 +1024,7 @@ function ProjectSettings({ id }: { id: string }) {
   const iconInput = useRef<HTMLInputElement>(null)
   const [mainBoard, setMainBoard] = useState(project?.mainBoard)
   const [suggesting, setSuggesting] = useState(false)
+  const { accounts } = useAccounts(work)
   // The window wears the theme as it is edited, and its own again once the settings close. A
   // suggestion on screen shows its own theme instead, and this puts the edited one back after it.
   useEffect(() => {
@@ -1104,6 +1175,16 @@ function ProjectSettings({ id }: { id: string }) {
             card's Jira key instead; a card shows the commits that name its key. Kept in <code>project.json</code> in the
             board repo, so every machine follows it, as long as it runs a build that knows the flag.
           </small>
+          {work && (
+            <small className="muted account-line" data-account="project">
+              {!accounts
+                ? 'Sessions run under: checking…'
+                : accounts.work
+                  ? `Sessions run under the work account: ${describeAccount(accounts.work)}${accounts.work.loggedIn ? '' : ' (sign in from Corkboard settings)'}`
+                  : `Sessions run under your usual account: ${describeAccount(accounts.personal)}. Set a work Claude account in Corkboard settings to keep them apart.`}
+            </small>
+          )}
+          {work && accounts && <OverridesWarning names={accounts.overrides} />}
           {work && clashing.length > 0 && (
             <small className="muted key-hint">
               The card prefix of {clashing.map(b => `${b.title} (${b.key})`).join(', ')} is also the prefix of{' '}

@@ -9,9 +9,13 @@
 // transcript and uses the folder that holds it: a session started before the setting changed, or
 // before the project's work mode did, still opens.
 
+import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { parseAuthStatus } from '@shared/account'
+import type { ClaudeAccount } from '@shared/types'
+import { shellRun } from './shell'
 
 /** The environment variable Claude Code reads its config folder from. */
 export const CONFIG_VAR = 'CLAUDE_CONFIG_DIR'
@@ -56,4 +60,22 @@ export function resumeEnv(work: boolean, workDir: string | undefined, sessionId:
     ? [[dir, rule], [personal, {}]]
     : [[personal, {}], [dir, { [CONFIG_VAR]: dir }]]
   return order.find(([folder]) => hasTranscript(folder, sessionId))?.[1] ?? rule
+}
+
+/**
+ * Who the account an environment picks is signed in as: `claude auth status` (`claude` is the
+ * executable, `CORKBOARD_CLAUDE_BIN`'s stand-in in the tests), through the terminals' shell so an
+ * nvm `claude` is found. An answer that couldn't be had comes back with `error`.
+ */
+export function authStatus(claude: string, extra: Record<string, string>): Promise<ClaudeAccount> {
+  const { file, args, env } = shellRun([claude, 'auth', 'status', '--json'], extra)
+  return new Promise(resolve => {
+    const child = execFile(file, args, { env, timeout: 20_000, windowsHide: true }, (error, stdout, stderr) => {
+      // Signed out, it prints the same JSON and exits 1: the output decides, not the exit code.
+      const account = parseAuthStatus(stdout)
+      if (account) return resolve(account)
+      resolve({ loggedIn: false, error: (stderr.trim().split('\n').at(-1) ?? '') || error?.message || 'no answer' })
+    })
+    child.stdin?.end()
+  })
 }

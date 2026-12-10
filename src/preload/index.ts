@@ -62,6 +62,8 @@ const api: CorkboardApi = {
     info: () => invoke('claude:info'),
     update: boardPath => invoke('claude:update', boardPath),
     desktopAvailable: () => invoke('claude:desktopAvailable'),
+    accounts: () => invoke('claude:accounts'),
+    signIn: dir => invoke('claude:signIn', dir),
   },
   updates: {
     status: () => invoke('updates:status'),

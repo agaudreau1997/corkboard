@@ -95,7 +95,9 @@ const urlLog = path.join(scratch, 'opened-urls.txt')
 const openedUrls = () => (existsSync(urlLog) ? readFileSync(urlLog, 'utf8').split('\n').filter(Boolean) : [])
 const fakeCalls = () => (existsSync(fakeLog) ? readFileSync(fakeLog, 'utf8').split('\n--\n').filter(Boolean) : [])
 /** The stand-in's calls that started sessions (the app also asks it for --version, and for a theme). */
-const sessionCalls = () => fakeCalls().filter(c => !c.startsWith('--version') && !c.startsWith('-p'))
+const sessionCalls = () => fakeCalls().filter(c => !c.startsWith('--version') && !c.startsWith('-p') && !c.startsWith('auth'))
+/** Its `claude auth …` calls: the settings asking who is signed in, a tackle checking, a sign-in. */
+const authCalls = () => fakeCalls().filter(c => c.startsWith('auth'))
 /** Its headless calls: `claude -p`, which the project settings ask for a theme and an icon. */
 const suggestCalls = () => fakeCalls().filter(c => c.startsWith('-p'))
 // The colours and the logo the stand-in answers with, as a session that read the code repo would.
@@ -138,7 +140,7 @@ const fakeScript = path.join(scratch, 'fake-claude.mjs')
 writeFileSync(
   fakeScript,
   [
-    "import { appendFileSync } from 'node:fs'",
+    "import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'",
     "import nodePath from 'node:path'",
     'const argv = process.argv.slice(2)',
     `appendFileSync(${JSON.stringify(fakeLog)}, argv.map(a => a + '\\0').join('') + '\\n--\\n')`,
@@ -146,7 +148,23 @@ writeFileSync(
     // sessionCalls() keeps and no others (a --version probe, a headless -p of a suggestion), so
     // the two files line up.
     "const mine = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('CORKBOARD_') || k === 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS' || k === 'CLAUDE_CONFIG_DIR'))",
-    `if (argv[0] !== '--version' && argv[0] !== '-p') appendFileSync(${JSON.stringify(envLog)}, JSON.stringify(mine) + '\\n')`,
+    `if (argv[0] !== '--version' && argv[0] !== '-p' && argv[0] !== 'auth') appendFileSync(${JSON.stringify(envLog)}, JSON.stringify(mine) + '\\n')`,
+    // `auth status` and `auth login`, per config folder: the usual account is signed in, a folder
+    // of CLAUDE_CONFIG_DIR once `auth login` has left its mark there. Signed out, the JSON comes all
+    // the same, with exit 1, as the real one does.
+    "if (argv[0] === 'auth') {",
+    '  const dir = process.env.CLAUDE_CONFIG_DIR',
+    "  const mark = dir && nodePath.join(dir, 'signed-in')",
+    "  if (argv[1] === 'login') {",
+    '    mkdirSync(dir, { recursive: true })',
+    "    writeFileSync(mark, '')",
+    "    console.log('Login successful.')",
+    '    process.exit(0)',
+    '  }',
+    '  const signedIn = !dir || existsSync(mark)',
+    "  console.log(JSON.stringify(signedIn ? { loggedIn: true, email: dir ? 'work@example.com' : 'personal@example.com', subscriptionType: dir ? 'team' : 'max' } : { loggedIn: false, authMethod: 'none' }))",
+    '  process.exit(signedIn ? 0 : 1)',
+    '}',
     "const cloud = argv[0] === '--cloud'",
     "let prompt = 'none'",
     'for (let i = 0; i < argv.length; ) {',
@@ -298,7 +316,8 @@ const packaged = process.env.CORKBOARD_E2E_EXECUTABLE
 // The work account's config folder the settings are given; the app starts with no account folder
 // of its own, as a personal session's environment then shows none.
 const workClaudeDir = path.join(scratch, 'claude-work')
-const { CLAUDE_CONFIG_DIR: _ownConfigDir, ...appEnv } = process.env
+// Nor with a variable that would sign every session in ahead of the folders (the settings warn).
+const { CLAUDE_CONFIG_DIR: _ownConfigDir, ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, CLAUDE_CODE_OAUTH_TOKEN: _oauth, ...appEnv } = process.env
 // Launched twice: the second time checks what this machine remembers (the side panel's order and
 // its rail) after a quit.
 const launchApp = () => electron.launch({
@@ -1816,6 +1835,9 @@ try {
   check((await discussSetting.inputValue()) === 'terminal', 'Discuss opens in a terminal to begin with')
   await discussSetting.selectOption('desktop')
   check((await settings.getByLabel(/Work Claude account/).inputValue()) === '', 'no work Claude account to begin with')
+  const personalLine = settings.locator('.account-line[data-account="personal"]')
+  check(!!(await until(async () => (await personalLine.textContent()).includes('personal@example.com (max)'))), `the settings name who the usual account is (${await personalLine.textContent()})`)
+  check((await settings.locator('.account-overrides').count()) === 0, 'and warn of no override, the app having none')
   await settings.getByLabel(/Work Claude account/).fill(workClaudeDir)
   await settings.getByRole('button', { name: 'Save' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
@@ -2437,6 +2459,8 @@ try {
   }
   await openWorkSettings()
   check(await dialog.getByLabel('Work mode').isChecked(), 'the project settings show work mode on, read from project.json')
+  const projectAccount = dialog.locator('.account-line[data-account="project"]')
+  check(!!(await until(async () => (await projectAccount.textContent()).includes('work account: Not signed in'))), `and that its sessions run under the work account, not signed in yet (${await projectAccount.textContent()})`)
   check((await dialog.locator('.key-hint').count()) === 0, `and no prefix warning: ${WORK.key} is not the prefix of its Jira keys`)
   await shot('20-work-settings')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -2464,6 +2488,14 @@ try {
   // Tackled in a worktree: the branch is the key as written, the prompt names the key, no card id
   // but in the card's file path.
   const callsBeforeWork = sessionCalls().length
+  // The work account isn't signed in yet: the tackle offers the sign-in and starts nothing.
+  await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  const signInDialog = page.getByRole('dialog').filter({ hasText: 'Sign in to the work Claude account?' })
+  check(!!(await until(async () => (await signInDialog.count()) === 1)), 'a work tackle under a signed-out work account offers the sign-in')
+  check(sessionCalls().length === callsBeforeWork, 'and starts no session that would stop at a login screen')
+  await signInDialog.getByRole('button', { name: 'Sign in' }).click()
+  check(!!(await until(() => existsSync(path.join(workClaudeDir, 'signed-in')), 15000)), 'Sign in runs claude auth login for the work folder, in a terminal tab')
+  check(authCalls().some(c => c.startsWith('auth\0login')), 'through the stand-in')
   await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
   const keyedCall = await until(() => sessionCalls()[callsBeforeWork], 15000)
   const keyedArgs = keyedCall.split('\0')
@@ -2514,6 +2546,7 @@ try {
   check(await until(() => readFileSync(path.join(workRoot, WORK.path, 'cards', `${UNKEYED.id}.md`), 'utf8').includes('jira: SPDI-77')), 'a key typed in the drawer lands in the card file, upper case')
   // Work mode off from the settings: project.json goes and the trailer comes back.
   await openWorkSettings()
+  check(!!(await until(async () => (await projectAccount.textContent()).includes('work account: work@example.com (team)'))), `signed in, the project settings name the work account (${await projectAccount.textContent()})`)
   await dialog.getByLabel('Work mode').uncheck()
   await dialog.getByRole('button', { name: 'Save' }).click()
   check(await until(() => !existsSync(path.join(workRoot, 'project.json'))), 'unticking work mode removes project.json')

@@ -21,12 +21,14 @@ The Claude desktop app can't be told which account to use: a tackle or a discuss
 
 A new folder starts empty: no global `CLAUDE.md` (and any rule kept there, such as keeping card ids out of work repos), no plugins, no permissions, no user MCP servers. Set it up once:
 
-- Sign in: `CLAUDE_CONFIG_DIR=~/.claude-work claude auth login` (PowerShell: `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-work"; claude auth login`).
+- Sign in: *Sign in to the work account…* under the field saves the settings and runs `claude auth login` for the folder in a terminal tab (by hand: `CLAUDE_CONFIG_DIR=~/.claude-work claude auth login`).
 - Its `CLAUDE.md`: one line, `@~/.claude/CLAUDE.md`, imports your usual one; or give it its own.
 - Install the plugins and add the MCP servers it needs, with the same variable set.
 - Don't symlink `.claude.json` or the credentials from your usual folder: they hold the account.
 
-An `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in the app's own environment outranks a folder's login, and then both kinds of project use that one.
+The settings say who each account is signed in as (`claude auth status`): the usual one and the work folder's, with *Check again* once a sign-in is done. A work project's *Project settings* name the account its sessions run under, so a wrong login shows before a tackle. A tackle, discussion, untangle or resume in a terminal under a work folder that isn't signed in starts nothing (Claude would stop at its login screen) and offers the sign-in instead.
+
+An `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` in the app's own environment outranks a folder's login, and then both kinds of project use that one: the settings warn when Corkboard was started with one, and leave it be.
 
 **Pick a card prefix of the board's own**, not the Jira project's. A board's key comes from its title, so a board named after the client takes the client's Jira prefix (cards `OGC-1`…, Jira keys `OGC-548`…), and then a card id and a Jira key look alike; once the card numbers reach the Jira numbers they can be the same string. The guard copes, by reading the keys set on the cards, but it is better avoided: in a work project the *New board* dialog asks for a different prefix under its *Card key* field, and when the key it would take is the prefix of a Jira key the project's cards already carry, it says so and offers one of the board's own (`OGCB` for `OGC`). The project settings list the boards whose prefix is already their Jira project's while work mode is on; changing an existing board's prefix means renumbering its cards.
 

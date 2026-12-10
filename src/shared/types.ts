@@ -496,6 +496,26 @@ export type Renumber = { board: string; from: string; to: string; uid?: string; 
 
 export type ClaudeInfo = { version?: string; path?: string; error?: string }
 
+/**
+ * Who a Claude config folder is signed in as (`claude auth status`); `error` when that couldn't be
+ * asked (no `claude`, a timeout), which says nothing either way.
+ */
+export type ClaudeAccount = {
+  loggedIn: boolean
+  email?: string
+  orgName?: string
+  subscriptionType?: string
+  error?: string
+}
+
+/** The settings' view of the accounts: the usual one, the work folder's when one is set, and overrides. */
+export type ClaudeAccounts = {
+  personal: ClaudeAccount
+  work?: ClaudeAccount & { dir: string }
+  /** The override variables the app's environment sets (`OVERRIDE_VARS`). */
+  overrides: string[]
+}
+
 /** Corkboard's own updates, from the GitHub releases, as the side panel shows them. */
 export type UpdateStatus = {
   /** The version running. */

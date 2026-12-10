@@ -1,7 +1,32 @@
+import { NOT_SIGNED_IN } from '@shared/account'
 import { isDivider, listSort, orderList, sortCards } from '@shared/cardfile'
 import { findCycle, tackleGroups, unmetPrerequisites } from '@shared/tackleorder'
 import type { AppConfig, Card, TackleMode } from '@shared/types'
-import { actions, api, isWork, useStore } from './state'
+import { actions, api, errorText, isWork, useStore } from './state'
+
+/**
+ * Says why a session didn't start. One the main process refused because the work account's folder
+ * is signed out offers the sign-in instead, which opens in a terminal tab.
+ */
+export async function sessionFailed(error: unknown): Promise<void> {
+  const text = errorText(error)
+  const dir = useStore.getState().config?.workClaudeDir
+  if (!text.startsWith(NOT_SIGNED_IN) || !dir) {
+    actions.toast(text, 'error')
+    return
+  }
+  const ok = await actions.confirm(
+    'Sign in to the work Claude account?',
+    `This is a work project, and its sessions run under the work account's folder (${dir}), which isn't signed in: a session would stop at Claude's login screen. Sign in, in a terminal tab, then start it again.`,
+    'Sign in',
+  )
+  if (!ok) return
+  try {
+    await api.claude.signIn(dir)
+  } catch (failure) {
+    actions.toast(errorText(failure), 'error')
+  }
+}
 
 /** Starts Claude on cards; a cloud run asks first, since it works from GitHub's copy and is billed. */
 export async function tackleCards(
@@ -78,7 +103,7 @@ export async function tackleCards(
       actions.toast('Opened in Claude desktop; the card links to the session once its prompt is sent.')
     }
   } catch (error) {
-    actions.toast((error as Error).message, 'error')
+    await sessionFailed(error)
   }
 }
 
@@ -114,7 +139,7 @@ export async function discussCards(
     await api.tackle.start({ boardPath, cardIds: ids, mode, split: 'together', ...scope, purpose: 'discuss' })
     if (mode === 'desktop') actions.toast('Opened a discussion in Claude desktop: nothing gets implemented unless you ask.')
   } catch (error) {
-    actions.toast((error as Error).message, 'error')
+    await sessionFailed(error)
   }
 }
 
@@ -127,7 +152,7 @@ export async function untangleCards(boardPath: string, cardIds: string[]): Promi
     await api.tackle.start({ boardPath, cardIds, mode: 'local', split: 'together', purpose: 'untangle' })
     return true
   } catch (error) {
-    actions.toast((error as Error).message, 'error')
+    await sessionFailed(error)
     return false
   }
 }
