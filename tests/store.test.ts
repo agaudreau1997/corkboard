@@ -648,13 +648,17 @@ describe('git', () => {
     expect(await committer.flush()).toBe("Edit the project's settings")
     writeFileSync(path.join(root, 'project.json'), '{ "work": false, "jira": { "site": "https://x" } }\n')
     expect(await committer.flush()).toBe('Turn work mode off')
+    writeFileSync(path.join(root, 'project.json'), '{ "ticketUrl": "https://x/browse/<ticket>", "jira": { "site": "https://x" } }\n')
+    expect(await committer.flush()).toBe('Set the Jira ticket URL')
+    writeFileSync(path.join(root, 'project.json'), '{ "jira": { "site": "https://x" } }\n')
+    expect(await committer.flush()).toBe('Remove the Jira ticket URL')
     rmSync(path.join(root, 'project.json'))
     expect(await committer.flush()).toBe("Remove the project's settings")
     await store.updateMeta(p, { lists: [...store.board(p).meta.lists, { id: 'later', title: 'Later' }] })
     expect(await committer.flush()).toBe('Add list Later on game')
     const log = await git(root, ['log', '--format=%s'])
     expect(log.trim().split('\n').slice(-3)).toEqual(['Archive G-1', 'Move G-1: todo → done', 'Board: 2 changes'])
-    expect(committed.length).toBe(14)
+    expect(committed.length).toBe(16)
   })
 
   it('waits for a commit in flight, then commits what came after it', async () => {

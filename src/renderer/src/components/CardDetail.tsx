@@ -6,7 +6,7 @@ import { dueDay, pickDue } from '@shared/due'
 import { cardImages, imageUrl, insertAt } from '@shared/images'
 import { imageFiles, saveImage, saveImages } from '../images'
 import { discussCards, discussMode, tackleCards } from '../tackle'
-import { normalizeKey } from '@shared/project'
+import { normalizeKey, ticketLink } from '@shared/project'
 import { isDivider } from '@shared/cardfile'
 import { findCycle } from '@shared/tackleorder'
 import { applyFormat, continueList, editOf, FORMATS, formatForKey, indentItems, type TextState } from '@shared/mdformat'
@@ -65,6 +65,7 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
   const width = useStore(s => s.drawerWidth)
   const commits = useMemo(() => commitsFor(allCommits, card), [allCommits, card.id, card.jira])
   const work = useStore(s => !!s.projects.find(p => p.id === projectIdOf(board.path))?.work)
+  const ticket = useStore(s => ticketLink(s.projects.find(p => p.id === projectIdOf(board.path)), card.jira))
   const [title, setTitle] = useState(card.title)
   const [body, setBody] = useState(card.body)
   const [jira, setJira] = useState(card.jira ?? '')
@@ -238,6 +239,11 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
               }}
               onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
             />
+            {ticket && (
+              <button className="small" title={ticket} onClick={() => api.shell.openExternal(ticket)}>
+                Open
+              </button>
+            )}
           </div>
         )}
 

@@ -413,6 +413,8 @@ export type ProjectNode = {
   work: boolean
   /** Its icon (`project.json`), a data URI; without one the project shows its colour swatch. */
   icon?: string
+  /** Its Jira issue link template (`project.json`'s `ticketUrl`, see `ticketLink`). */
+  ticketUrl?: string
   /**
    * The key of its main board (`project.json`'s `board`, or the first top-level one), which the
    * project's row opens; none only in a repo with no board at all.
@@ -441,6 +443,11 @@ export type ProjectSettings = {
    * `data:image/...;base64,` URI of an image scaled down to 64 px when it was picked.
    */
   icon?: string
+  /**
+   * Work mode's link to a card's Jira issue: `https://example.atlassian.net/browse/<ticket>`, its
+   * `<ticket>` replaced by the card's key (or the key added at the end when it has none).
+   */
+  ticketUrl?: string
 }
 
 /** A change to the settings: a key given replaces it, `null` clears it, one left out stays. */
