@@ -13,10 +13,10 @@ import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { IMAGE_TYPES, sniffImage } from '@shared/images'
+import { type AgentDefinition, agentBin, CLAUDE_CODE } from '@shared/agents'
 import { MAX_ICON_BYTES, parseSuggestion, suggestPrompt } from '@shared/suggest'
 import type { ThemeSuggestion } from '@shared/types'
 import { shellRun } from './shell'
-import { CLAUDE } from './tackle'
 
 /** Test seam: how long the session gets before the app gives up on it. */
 const TIMEOUT_MS = Number(process.env.CORKBOARD_SUGGEST_TIMEOUT_MS ?? 180_000)
@@ -30,15 +30,21 @@ const SHOWN = 400
  * icon that cannot be read leaves the colours standing, with `iconError` saying why. `env` is the
  * project's account (accounts.ts), so a work project's suggestion is the work account's session.
  */
-export async function suggestTheme(repo: string, project: string, env?: Record<string, string>): Promise<ThemeSuggestion> {
-  const answer = await runClaude(repo, suggestPrompt(project), env)
+export async function suggestTheme(
+  repo: string,
+  project: string,
+  env?: Record<string, string>,
+  agent: AgentDefinition = CLAUDE_CODE,
+): Promise<ThemeSuggestion> {
+  if (!agent.headless) throw new Error(`${agent.name} has no run that answers one prompt, so it can't suggest a theme.`)
+  const answer = await runHeadless(agent, repo, suggestPrompt(project), env)
   const suggestion = parseSuggestion(answer)
   if (!suggestion) {
     const shown = answer.trim().slice(0, SHOWN)
     throw new Error(
       shown
-        ? `Claude answered, but not with the colours this asked for:\n\n${shown}`
-        : 'Claude answered nothing at all.',
+        ? `${agent.name} answered, but not with the colours this asked for:\n\n${shown}`
+        : `${agent.name} answered nothing at all.`,
     )
   }
   if (!suggestion.iconPath) return suggestion
@@ -50,8 +56,8 @@ export async function suggestTheme(repo: string, project: string, env?: Record<s
 }
 
 /** The session's output, with its argv intact whatever the prompt holds (see `shellRun`). */
-function runClaude(cwd: string, prompt: string, extra?: Record<string, string>): Promise<string> {
-  const { file, args, env } = shellRun([CLAUDE, '-p', prompt], extra)
+function runHeadless(agent: AgentDefinition, cwd: string, prompt: string, extra?: Record<string, string>): Promise<string> {
+  const { file, args, env } = shellRun([agentBin(agent, process.env), ...agent.headless!(prompt)], extra)
   return new Promise((resolve, reject) => {
     const child = execFile(
       file,
@@ -61,7 +67,7 @@ function runClaude(cwd: string, prompt: string, extra?: Record<string, string>):
         if (!error) return resolve(stdout)
         // A timeout reaches here as a kill, with whatever the session had written so far.
         if ((error as { killed?: boolean }).killed) {
-          return reject(new Error(`Claude took longer than ${Math.round(TIMEOUT_MS / 1000)} seconds, so the app stopped waiting.`))
+          return reject(new Error(`${agent.name} took longer than ${Math.round(TIMEOUT_MS / 1000)} seconds, so the app stopped waiting.`))
         }
         reject(new Error(stderr.trim().slice(-SHOWN) || error.message))
       },

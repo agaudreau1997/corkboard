@@ -1,0 +1,152 @@
+// The agent CLIs a session can run: what each takes on its command line, and which of the app's
+// features it can serve. Claude Code is the reference, and the first definition; another agent
+// fills in what its CLI offers, and a field it leaves out turns that feature off here, in one
+// place, rather than in every caller: no resume button without `resume`, the tab's generic status
+// without `titleStatus`, no trust check without `trust`, the file rules in the prompt without
+// `mcp`, and so on.
+//
+// Pure (no Electron, no Node I/O), so the renderer and the tests can read it. What can't be pure
+// (finding a session id an agent only writes once it has started, reading its trust file) is in
+// the main process, keyed by the agent's id.
+
+import type { TerminalStatus } from './types'
+
+export type AgentId = 'claude'
+
+/** The app's MCP server, as a session is handed it: a config file, or its URL and token. */
+export type SessionMcp = {
+  /** The config file Claude Code reads (`--mcp-config`), readable by the user only. */
+  file: string
+  url: string
+  /** Never written into an argv: an agent that takes the URL inline reads it from the environment. */
+  token: string
+}
+
+/** What a new local session starts with. */
+export type StartOptions = {
+  /** The program, as the test seam or the default names it. */
+  bin: string
+  /** The part of the board repo the session is handed (`boardDirFor` in tackle.ts). */
+  boardDir: string
+  /** The other code repos' folders (worktrees of them, for a worktree session). */
+  dirs?: string[]
+  name: string
+  /** The id the app minted for it, for an agent that takes one up front (`sessionId: 'given'`). */
+  sessionId?: string
+  /** The worktree an agent that makes its own (`worktree`) should make and start in. */
+  worktree?: string
+  /** The MCP server, for an agent that can be handed it (`mcp`). */
+  mcp?: SessionMcp
+  /** The companion mod's folder, for an agent that takes it (`mod`). */
+  pluginDir?: string
+  prompt: string
+}
+
+/** What a recorded session is opened again with. */
+export type ResumeOptions = {
+  bin: string
+  sessionId: string
+  /** The board's folder, then the other code repos' folders the session was given. */
+  dirs?: string[]
+  mcp?: SessionMcp
+  pluginDir?: string
+}
+
+export type AgentDefinition = {
+  id: AgentId
+  /** As the menus and the tabs name it. */
+  name: string
+  /** The program's name on the PATH. */
+  bin: string
+  /** The environment variable that stands another program in for it (the tests' seam). */
+  binVar: string
+  /** The argv of a local session, the program first. */
+  start: (opts: StartOptions) => string[]
+  /**
+   * How the session's id is known: `given`, minted by the app and passed up front; `found`, read
+   * from what the agent writes once it has started (the main process knows where).
+   */
+  sessionId: 'given' | 'found'
+  /** The argv that opens a recorded session again. None: the session can't be resumed. */
+  resume?: (opts: ResumeOptions) => string[]
+  /** It can be handed the app's MCP server for one session. Not: its prompt gives the file rules. */
+  mcp?: boolean
+  /** It makes the worktree it starts in itself, from a name. Not: the app makes it. */
+  worktree?: boolean
+  /** Its status from the terminal title it sets. None: the tab's generic status. */
+  titleStatus?: (title: string) => TerminalStatus
+  /** The environment variable that points it at another config folder (an account). */
+  account?: { configVar: string }
+  /** The app checks whether it trusts the folders it is handed before it starts. */
+  trust?: boolean
+  /** The argv of a run that answers one prompt and exits, without the program. None: no such run. */
+  headless?: (prompt: string) => string[]
+  /** It takes the companion mod. */
+  mod?: boolean
+  /** It has a desktop app the `claude://` links open. */
+  desktop?: boolean
+  /** The argv of a cloud session (a new one from a prompt, or one opened again by id or URL), without the program. */
+  cloud?: (promptOrTarget: string) => string[]
+  /** The instructions file it reads by itself in a folder. */
+  instructions: string
+}
+
+/**
+ * Claude Code. `--add-dir` and `--mcp-config` take lists and swallow every argument up to the
+ * next option, so they come first: placed last, `--add-dir` ate the prompt, and Claude started
+ * with no prompt at all. `--plugin-dir` takes one path but is repeatable, so it keeps their
+ * company. The prompt is last, after options that take exactly one value.
+ */
+export const CLAUDE_CODE: AgentDefinition = {
+  id: 'claude',
+  name: 'Claude Code',
+  bin: 'claude',
+  binVar: 'CORKBOARD_CLAUDE_BIN',
+  start: o => {
+    const command = [o.bin, '--add-dir', o.boardDir, ...(o.dirs ?? [])]
+    if (o.mcp) command.push('--mcp-config', o.mcp.file)
+    if (o.pluginDir) command.push('--plugin-dir', o.pluginDir)
+    command.push('-n', o.name)
+    if (o.sessionId) command.push('--session-id', o.sessionId)
+    if (o.worktree) command.push('-w', o.worktree)
+    command.push(o.prompt)
+    return command
+  },
+  sessionId: 'given',
+  resume: o => {
+    const command = [o.bin]
+    if (o.dirs?.length) command.push('--add-dir', ...o.dirs)
+    if (o.mcp) command.push('--mcp-config', o.mcp.file)
+    if (o.pluginDir) command.push('--plugin-dir', o.pluginDir)
+    command.push('--resume', o.sessionId)
+    return command
+  },
+  mcp: true,
+  worktree: true,
+  // Claude Code (read from 2.1.289) titles the terminal "◐ <topic>" / "◑ <topic>" while it works,
+  // flipping between the two, and "✳ <topic>" when it stops: at its prompt, or asking something.
+  titleStatus: title => {
+    if (title.startsWith('◐') || title.startsWith('◑')) return 'working'
+    if (title.startsWith('✳')) return 'waiting'
+    return 'shell'
+  },
+  account: { configVar: 'CLAUDE_CONFIG_DIR' },
+  trust: true,
+  headless: prompt => ['-p', prompt],
+  mod: true,
+  desktop: true,
+  cloud: target => ['--cloud', target],
+  instructions: 'CLAUDE.md',
+}
+
+export const AGENTS: AgentDefinition[] = [CLAUDE_CODE]
+
+/** An agent by id; an unknown one, or none (a session an older build recorded), is Claude Code. */
+export function agentOf(id?: string): AgentDefinition {
+  return AGENTS.find(a => a.id === id) ?? CLAUDE_CODE
+}
+
+/** The program an agent runs as: its test seam's stand-in when one is set, else its own name. */
+export function agentBin(agent: AgentDefinition, env: Record<string, string | undefined>): string {
+  return env[agent.binVar] || agent.bin
+}

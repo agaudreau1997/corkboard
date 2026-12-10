@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { type AgentDefinition, agentBin, CLAUDE_CODE, type SessionMcp } from '@shared/agents'
 import { BOARD_GUIDE_FILE } from '@shared/boardguide'
 import { isDivider, slugify } from '@shared/cardfile'
 import { discussPrompt, type PromptRepo, type Purpose, sessionName, tacklePrompt, untanglePrompt } from '@shared/prompts'
@@ -30,15 +31,15 @@ import { addWorktree } from './git'
 import type { PtyManager } from './pty'
 import type { BoardStore } from './store'
 
-/** Test seam: a stand-in for the `claude` executable. */
-export const CLAUDE = process.env.CORKBOARD_CLAUDE_BIN || 'claude'
+/** The `claude` executable, or its stand-in (the test seam, `CORKBOARD_CLAUDE_BIN`). */
+export const CLAUDE = agentBin(CLAUDE_CODE, process.env)
 const CLOUD_URL = /https:\/\/claude\.ai\/code\/[A-Za-z0-9_\-/]+/
 
 export type OpenExternal = (url: string) => Promise<void>
 
 /**
  * Starts sessions for `req`'s cards; `boardKey` is the board's key in the window, for its
- * terminals, `mcpConfig` the MCP server's config file, when the server runs, `pluginDir` the
+ * terminals, `mcp` the MCP server, when it runs, `pluginDir` the
  * companion mod's folder, when this build ships one, and `workClaudeDir` the work account's config
  * folder, which a work project's sessions run under (accounts.ts).
  */
@@ -48,10 +49,12 @@ export async function tackle(
   ptys: PtyManager,
   open: OpenExternal,
   boardKey?: string,
-  mcpConfig?: string,
+  mcpServer?: SessionMcp | string,
   pluginDir?: string,
   workClaudeDir?: string,
 ): Promise<PtyInfo[]> {
+  const agent: AgentDefinition = CLAUDE_CODE
+  const bin = agentBin(agent, process.env)
   const board = store.board(req.boardPath)
   const cards = req.cardIds
     .map(id => board.cards.find(c => c.id === id))
@@ -62,6 +65,8 @@ export async function tackle(
   if (purpose === 'discuss' && (req.mode === 'cloud' || req.mode === 'local-worktree')) {
     throw new Error('A discussion runs in Claude desktop or a terminal.')
   }
+  if (req.mode === 'cloud' && !agent.cloud) throw new Error(`${agent.name} has no cloud sessions.`)
+  if (req.mode === 'desktop' && !agent.desktop) throw new Error(`${agent.name} has no desktop app.`)
   if (purpose === 'untangle') {
     if (req.mode !== 'local') throw new Error('An untangle runs in a terminal.')
     if (!cards.some(c => c.renumbered?.length)) throw new Error('None of these cards was renumbered by a sync.')
@@ -82,10 +87,11 @@ export async function tackle(
     // Only a session in a terminal or a worktree can be handed the server or the mod: the cloud
     // can't reach this machine, and a claude:// link carries neither an MCP config nor an argv.
     const here = req.mode === 'local' || req.mode === 'local-worktree'
-    const mcp = here ? mcpConfig : undefined
-    const mod = here ? pluginDir : undefined
-    // Minted before the prompt, which names it for the tools about the session's own cards.
-    const sessionId = here ? randomUUID() : undefined
+    const mcp = here && agent.mcp ? sessionMcp(mcpServer) : undefined
+    const mod = here && agent.mod ? pluginDir : undefined
+    // Minted before the prompt, which names it for the tools about the session's own cards. An
+    // agent that takes none up front has its id found once it has started.
+    const sessionId = here && agent.sessionId === 'given' ? randomUUID() : undefined
     // The repos its cards touch, the one it starts in first; the others are handed over when the
     // session runs here, in worktrees of their own for a worktree session.
     const repos = reposFor(store, req.boardPath, group)
@@ -93,6 +99,13 @@ export async function tackle(
     const worktree = req.mode === 'local-worktree' ? worktreeName(group, groupTitle && req.listTitle, !!store.settings.work) : undefined
     const worktreeDir = worktree ? path.join(cwd, '.claude', 'worktrees', worktree) : undefined
     const others = repos.slice(1)
+    // An agent that can't make its worktree itself starts in one the app made, as it makes the
+    // other repos' ones.
+    if (worktree && !agent.worktree) {
+      await addWorktree(cwd, worktree).catch(error => {
+        throw new Error(`Could not make a worktree of ${cwd}: ${(error as Error).message}`)
+      })
+    }
     const dirs = here
       ? await Promise.all(
           others.map(r =>
@@ -128,15 +141,26 @@ export async function tackle(
 
     if (cloud) {
       ref = { kind: 'cloud', started, cwd, cards: ids, name }
-      command = [CLAUDE, '--cloud', prompt]
+      command = [bin, ...agent.cloud!(prompt)]
     } else {
-      const id = sessionId ?? randomUUID()
-      command = localCommand({ claude: CLAUDE, boardDir: boardDirFor(store, req.boardPath, purpose), dirs, name, sessionId: id, worktree, mcpConfig: mcp, pluginDir: mod, prompt })
-      ref = { id, kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
+      command = agent.start({
+        bin,
+        boardDir: boardDirFor(store, req.boardPath, purpose),
+        dirs,
+        name,
+        sessionId,
+        worktree: agent.worktree ? worktree : undefined,
+        mcp,
+        pluginDir: mod,
+        prompt,
+      })
+      ref = { ...(sessionId ? { id: sessionId } : {}), kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
     }
 
     const env = { ...envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs), ...accountEnv(!!store.settings.work, workClaudeDir) }
-    const info = ptys.create({ title: name, cwd, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId })
+    // An agent that makes its own worktree is started in the repo; one the app made is started in it.
+    const startDir = worktreeDir && !agent.worktree ? worktreeDir : cwd
+    const info = ptys.create({ title: name, cwd: startDir, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId })
     opened.push(info)
     await recordSession(store, req.boardPath, group, ref)
 
@@ -257,12 +281,12 @@ function sessionDir(store: BoardStore, boardPath: string): string {
   return board.codeRepo && existsSync(board.codeRepo) ? board.codeRepo : store.root
 }
 
-/**
- * The argv of a local session. `--add-dir` and `--mcp-config` take lists and swallow every
- * argument up to the next option, so they come first: placed last, `--add-dir` ate the prompt,
- * and Claude started with no prompt at all. `--plugin-dir` takes one path but is repeatable, so
- * it keeps their company. The prompt is last, after options that take exactly one value.
- */
+/** The MCP server as a session gets it; a config file alone is Claude Code's whole need. */
+function sessionMcp(server?: SessionMcp | string): SessionMcp | undefined {
+  return typeof server === 'string' ? { file: server, url: '', token: '' } : server
+}
+
+/** The argv of a local Claude Code session (`CLAUDE_CODE.start`), its MCP server given as a config file. */
 export function localCommand(opts: {
   claude: string
   /** The part of the board repo the session is handed (`boardDirFor`). */
@@ -278,19 +302,11 @@ export function localCommand(opts: {
   pluginDir?: string
   prompt: string
 }): string[] {
-  const command = [opts.claude, '--add-dir', opts.boardDir, ...(opts.dirs ?? [])]
-  if (opts.mcpConfig) command.push('--mcp-config', opts.mcpConfig)
-  if (opts.pluginDir) command.push('--plugin-dir', opts.pluginDir)
-  command.push('-n', opts.name, '--session-id', opts.sessionId)
-  if (opts.worktree) command.push('-w', opts.worktree)
-  command.push(opts.prompt)
-  return command
+  const { claude, mcpConfig, ...rest } = opts
+  return CLAUDE_CODE.start({ ...rest, bin: claude, mcp: sessionMcp(mcpConfig) })
 }
 
-/**
- * The argv that opens a recorded session again, with the same folders, server and mod as a new
- * one, the lists first for the same reason.
- */
+/** The argv that opens a recorded Claude Code session again (`CLAUDE_CODE.resume`). */
 export function resumeCommand(opts: {
   claude: string
   sessionId: string
@@ -299,12 +315,8 @@ export function resumeCommand(opts: {
   mcpConfig?: string
   pluginDir?: string
 }): string[] {
-  const command = [opts.claude]
-  if (opts.dirs?.length) command.push('--add-dir', ...opts.dirs)
-  if (opts.mcpConfig) command.push('--mcp-config', opts.mcpConfig)
-  if (opts.pluginDir) command.push('--plugin-dir', opts.pluginDir)
-  command.push('--resume', opts.sessionId)
-  return command
+  const { claude, mcpConfig, ...rest } = opts
+  return CLAUDE_CODE.resume!({ ...rest, bin: claude, mcp: sessionMcp(mcpConfig) })
 }
 
 /**
@@ -386,10 +398,12 @@ export async function resume(
   ref: SessionRef,
   open: OpenExternal,
   boardKey?: string,
-  mcpConfig?: string,
+  mcpServer?: SessionMcp | string,
   pluginDir?: string,
   workClaudeDir?: string,
 ): Promise<PtyInfo | null> {
+  const agent: AgentDefinition = CLAUDE_CODE
+  const bin = agentBin(agent, process.env)
   if (ref.kind === 'desktop') {
     if (ref.desktopId) await openUrl(continueUrl(ref.desktopId), open)
     else if (ref.id) await openUrl(importUrl(ref.id), open)
@@ -404,15 +418,18 @@ export async function resume(
     if (!target) throw new Error('This cloud session never printed its id or URL.')
     // A cloud session's id is the cloud's, not a folder's: the project's account by the rule.
     const env = { ...envFor(store, boardPath, cards, boardKey, false), ...accountEnv(!!store.settings.work, workClaudeDir) }
-    return ptys.create({ ...tab, env, command: [CLAUDE, '--cloud', target] })
+    if (!agent.cloud) throw new Error(`${agent.name} has no cloud sessions.`)
+    return ptys.create({ ...tab, env, command: [bin, ...agent.cloud(target)] })
   }
+  if (!agent.resume) throw new Error(`${agent.name} sessions can't be resumed.`)
   if (!ref.id) throw new Error('No session id recorded.')
   const worktree = ref.kind === 'local-worktree' ? ref.cwd : undefined
   const dirs = resumeAddDirs(store, boardPath, ref)
   // The mod's environment names the code repos alone, as a new session's does.
   const repos = dirs.slice(1)
-  const env = { ...envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id, repos), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id) }
-  const command = resumeCommand({ claude: CLAUDE, sessionId: ref.id, dirs, mcpConfig, pluginDir })
+  const mod = agent.mod ? pluginDir : undefined
+  const env = { ...envFor(store, boardPath, cards, boardKey, !!mod, ref.id, repos), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id) }
+  const command = agent.resume({ bin, sessionId: ref.id, dirs, mcp: agent.mcp ? sessionMcp(mcpServer) : undefined, pluginDir: mod })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }
 

@@ -2,13 +2,15 @@
 // from 2.1.289) titles the terminal "◐ <topic>" / "◑ <topic>" while it works, flipping between
 // the two, and "✳ <topic>" when it stops: at its prompt, or asking something. On exit it clears
 // the title (`ESC ] 0 ; BEL`), and a shell prompt may set its own. Being in-band, this works for
-// a `claude` typed by hand in a shell tab too, and on every platform.
+// a `claude` typed by hand in a shell tab too, and on every platform. Each agent writes its titles
+// its own way: how to read them is its definition's `titleStatus` (src/shared/agents.ts).
 //
 // A session that has the companion mod reports its status itself (`report_status`, on the app's
 // MCP server), finer than a title can say: waiting for a permission and stopped on an error apart
 // from waiting for you. From its first report on, the tab follows the reports and not the titles,
 // all but the one that says Claude left: a session that crashes never reports its end.
 
+import { type AgentDefinition, CLAUDE_CODE } from '@shared/agents'
 import type { TerminalStatus } from '@shared/types'
 
 // OSC 0 (title and icon) or 2 (title), ended by BEL or ST (`ESC \`).
@@ -34,9 +36,9 @@ export type ReportedStatus = (typeof REPORTED)[number]
 /** A tab's status, and whether its session reports it (then the titles no longer decide it). */
 export type TabStatus = { status: TerminalStatus; reported: boolean }
 
-/** The tab's status once its output set `title`. */
-export function afterTitle(tab: TabStatus, title: string): TabStatus {
-  const status = statusFromTitle(title)
+/** The tab's status once its output set `title`; `agent` is the one the tab was started for. */
+export function afterTitle(tab: TabStatus, title: string, agent?: AgentDefinition): TabStatus {
+  const status = statusFromTitle(title, agent)
   if (tab.reported && status !== 'shell') return tab
   return { status, reported: false }
 }
@@ -46,10 +48,13 @@ export function afterReport(report: ReportedStatus): TabStatus {
   return report === 'ended' ? { status: 'shell', reported: false } : { status: report, reported: true }
 }
 
-export function statusFromTitle(title: string): TerminalStatus {
-  if (title.startsWith('◐') || title.startsWith('◑')) return 'working'
-  if (title.startsWith('✳')) return 'waiting'
-  return 'shell'
+/**
+ * A title's status, read the way `agent` writes its titles (its definition's `titleStatus`). A
+ * shell tab has none, and is read as Claude Code's, the agent typed by hand most. An agent that
+ * sets no title leaves its tab at the generic status.
+ */
+export function statusFromTitle(title: string, agent: AgentDefinition = CLAUDE_CODE): TerminalStatus {
+  return agent.titleStatus?.(title) ?? 'shell'
 }
 
 /**

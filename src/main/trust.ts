@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { type AgentDefinition, CLAUDE_CODE } from '@shared/agents'
 import { CONFIG_VAR } from './accounts'
 
 /**
@@ -49,9 +50,17 @@ export function untrustedIn(config: unknown, dirs: string[]): string[] {
   })
 }
 
-/** The folders of `dirs` the account `account` picks doesn't trust yet; none when its file can't be read. */
-export function untrustedDirs(dirs: string[], account: Record<string, string>, env: NodeJS.ProcessEnv = process.env): string[] {
-  if (!dirs.length) return []
+/**
+ * The folders of `dirs` the account `account` picks doesn't trust yet; none when its file can't be
+ * read, or for an agent the app doesn't check (its definition has no `trust`): that one asks on its own.
+ */
+export function untrustedDirs(
+  dirs: string[],
+  account: Record<string, string>,
+  env: NodeJS.ProcessEnv = process.env,
+  agent: AgentDefinition = CLAUDE_CODE,
+): string[] {
+  if (!dirs.length || !agent.trust) return []
   let config: unknown
   try {
     config = JSON.parse(readFileSync(claudeJsonPath(account, env), 'utf8'))

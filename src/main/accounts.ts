@@ -14,11 +14,12 @@ import { existsSync, readdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parseAuthStatus } from '@shared/account'
+import { type AgentDefinition, CLAUDE_CODE } from '@shared/agents'
 import type { ClaudeAccount } from '@shared/types'
 import { shellRun } from './shell'
 
-/** The environment variable Claude Code reads its config folder from. */
-export const CONFIG_VAR = 'CLAUDE_CONFIG_DIR'
+/** The environment variable Claude Code reads its config folder from (its definition's `account`). */
+export const CONFIG_VAR = CLAUDE_CODE.account!.configVar
 
 /** The personal account's folder: the one a `claude` started with no variable of ours uses. */
 export function personalConfigDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -27,11 +28,12 @@ export function personalConfigDir(env: NodeJS.ProcessEnv = process.env): string 
 
 /**
  * What a project's `claude` gets on top of the app's environment: the work folder for a work
- * project when one is set, else nothing (the personal account, as before).
+ * project when one is set, else nothing (the personal account, as before). The work folder is a
+ * Claude Code one: an agent without its `account` runs under its one login whatever the project.
  */
-export function accountEnv(work: boolean, workDir?: string): Record<string, string> {
+export function accountEnv(work: boolean, workDir?: string, agent: AgentDefinition = CLAUDE_CODE): Record<string, string> {
   const dir = workDir?.trim()
-  return work && dir ? { [CONFIG_VAR]: dir } : {}
+  return work && dir && agent.account?.configVar === CONFIG_VAR ? { [CONFIG_VAR]: dir } : {}
 }
 
 /** Whether a config folder holds the transcript of a session (under any project folder). */
@@ -51,8 +53,14 @@ export function hasTranscript(configDir: string, sessionId: string): boolean {
  * rule picks first and the other account's next; the rule's own when neither has it (a session
  * that never got to write one).
  */
-export function resumeEnv(work: boolean, workDir: string | undefined, sessionId: string): Record<string, string> {
-  const rule = accountEnv(work, workDir)
+export function resumeEnv(
+  work: boolean,
+  workDir: string | undefined,
+  sessionId: string,
+  agent: AgentDefinition = CLAUDE_CODE,
+): Record<string, string> {
+  const rule = accountEnv(work, workDir, agent)
+  if (agent.account?.configVar !== CONFIG_VAR) return rule
   const dir = workDir?.trim()
   if (!dir) return rule
   const personal = personalConfigDir()

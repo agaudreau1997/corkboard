@@ -31,6 +31,7 @@ import type {
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { NOT_SIGNED_IN, overrides } from '@shared/account'
+import type { SessionMcp } from '@shared/agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
@@ -969,8 +970,8 @@ function appWindow(size: Pick<Electron.BrowserWindowConstructorOptions, 'width' 
 // ---- the MCP server --------------------------------------------------------------------------
 
 let mcp: McpHost | undefined
-/** The config file the sessions get, once the server listens; undefined when it could not start. */
-let mcpReady: Promise<string | undefined> = Promise.resolve(undefined)
+/** The server as the sessions get it, once it listens; undefined when it could not start. */
+let mcpReady: Promise<SessionMcp | undefined> = Promise.resolve(undefined)
 
 /** The `show_card` tool: raise the window, as a clicked notification does, and open the card. */
 function showCard(key: string, id: string): void {
@@ -985,7 +986,7 @@ function showCard(key: string, id: string): void {
  * Starts the MCP server for the sessions the app starts. Without it they still run, told to edit
  * the card files as before.
  */
-async function startMcp(): Promise<string | undefined> {
+async function startMcp(): Promise<SessionMcp | undefined> {
   try {
     const userData = app.getPath('userData')
     const projectsNow = async () => {
@@ -993,11 +994,12 @@ async function startMcp(): Promise<string | undefined> {
       return [...projects.values()]
     }
     const sessions = { report: ptys.report.bind(ptys), tab: ptys.tab.bind(ptys), retitle: ptys.retitle.bind(ptys) }
-    const host = new McpHost(projectsNow, await mcpToken(userData), app.getVersion(), showCard, sessions)
+    const token = await mcpToken(userData)
+    const host = new McpHost(projectsNow, token, app.getVersion(), showCard, sessions)
     await host.start(mcpPort(app.isPackaged))
     mcp = host
     console.log(`MCP server on ${host.url}`)
-    return await host.writeConfig(userData)
+    return { file: await host.writeConfig(userData), url: host.url, token }
   } catch (error) {
     console.error('The MCP server did not start:', (error as Error).message)
     return undefined
