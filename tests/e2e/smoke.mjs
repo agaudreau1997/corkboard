@@ -2835,6 +2835,18 @@ try {
   check((sessionEnvs()[callsBeforeRepos] ?? {}).CORKBOARD_REPOS === engineTree, "the mod's environment names the other repo")
   check(!('CLAUDE_CONFIG_DIR' in (sessionEnvs()[callsBeforeRepos] ?? {})), 'and a personal project\'s session runs under the usual account, a work one set or not')
   check(!!(await until(() => readFileSync(cardFileOf(COMMITTED), 'utf8').includes(`- ${engineTree}`))), 'the card records the folder for a resume')
+  // Resumed, it gets the same folders a new session does: its board's, then the engine's worktree,
+  // the engine still asked about first.
+  const callsBeforeResume = sessionCalls().length
+  await page.locator('.drawer .session').first().getByRole('button', { name: 'Resume' }).click()
+  check(!!(await until(async () => (await engineTrust.count()) === 1)), 'a resume asks about the untrusted repo too')
+  await engineTrust.getByRole('button', { name: 'Start anyway' }).click()
+  const resumeArgs = (await until(() => sessionCalls()[callsBeforeResume], 15000))?.split('\0') ?? []
+  check(
+    resumeArgs[0] === '--add-dir' && resumeArgs[1] === path.join(root, MAIN.path) && resumeArgs[2] === engineTree && resumeArgs.includes('--resume'),
+    `a resume hands back the board's folder and the engine's worktree (${resumeArgs.slice(0, 4).join(' ')})`,
+  )
+  check((sessionEnvs()[callsBeforeResume] ?? {}).CORKBOARD_REPOS === engineTree, "and the mod's environment names the engine alone")
   // Kept to the engine: its session starts there, alone.
   await repoChips.filter({ hasText: 'engine' }).click()
   check(!!(await until(() => readFileSync(cardFileOf(COMMITTED), 'utf8').includes('repos:\n  - engine'))), 'picking a repo writes repos: on the card')

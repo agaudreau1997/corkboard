@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   between,
@@ -632,5 +633,21 @@ describe('the local session command', () => {
       'claude', '--add-dir', '/c/godot', '--mcp-config', '/p/mcp.json', '--resume', 'id',
     ])
     expect(resumeCommand({ claude: 'claude', sessionId: 'id' })).toEqual(['claude', '--resume', 'id'])
+  })
+
+  it("gives a resumed session its board's folder, then the code repos still here, ahead of the options", async () => {
+    const { resumeAddDirs, resumeCommand } = await import('../src/main/tackle')
+    const os = await import('node:os')
+    const store = { root: '/b' } as import('../src/main/store').BoardStore
+    const here = os.tmpdir()
+    const ref = { id: 'id', kind: 'local' as const, started: '', dirs: [here, '/no/such/repo'] }
+    const dirs = resumeAddDirs(store, 'game', ref)
+    expect(dirs).toEqual([path.join('/b', 'game'), here])
+    expect(resumeAddDirs(store, 'game', { ...ref, purpose: 'untangle' })[0]).toBe('/b')
+    expect(resumeAddDirs(store, 'game', { ...ref, kind: 'cloud' })).toEqual([])
+    const argv = resumeCommand({ claude: 'claude', sessionId: 'id', dirs, mcpConfig: '/p/mcp.json', pluginDir: '/p/mod' })
+    const parsed = parse(argv)
+    expect(parsed.dirs).toEqual(dirs)
+    expect(argv.slice(-2)).toEqual(['--resume', 'id'])
   })
 })

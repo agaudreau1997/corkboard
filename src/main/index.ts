@@ -772,10 +772,11 @@ function registerIpc(): void {
     return [...new Set(dirs.map(d => trustTarget(d, [project.store.root])))]
   })
   ipcMain.handle('tackle:resumeUntrusted', async (_e, key: string, ref: SessionRef) => {
-    const { project } = projectOf(key)
+    const { project, rel } = projectOf(key)
     if (!ref.id) return []
     const account = resumeEnv(!!project.store.settings.work, await workClaudeDir(), ref.id)
-    return untrustedDirs(resumeAddDirs(ref), account)
+    const dirs = untrustedDirs(resumeAddDirs(project.store, rel, ref), account)
+    return [...new Set(dirs.map(d => trustTarget(d, [project.store.root])))]
   })
   // `claude` in a folder, under the account a board's sessions (or one resumed session) run under:
   // Claude Code's own trust question comes up there, and an answer given there is kept.

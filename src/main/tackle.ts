@@ -183,10 +183,14 @@ export function addDirsFor(req: TackleRequest, store: BoardStore): string[] {
   return [...new Set([boardDirFor(store, req.boardPath, req.purpose), ...others])]
 }
 
-/** The folders a resumed session is handed with `--add-dir`: those it was given that are still here. */
-export function resumeAddDirs(ref: SessionRef): string[] {
+/**
+ * The folders a resumed session is handed with `--add-dir`, as a new one is: its board's folder
+ * (`boardDirFor`, for what it was started for), then the other code repos it was given that are
+ * still here.
+ */
+export function resumeAddDirs(store: BoardStore, boardPath: string, ref: SessionRef): string[] {
   if (ref.kind !== 'local' && ref.kind !== 'local-worktree') return []
-  return ref.dirs?.filter(d => existsSync(d)) ?? []
+  return [boardDirFor(store, boardPath, ref.purpose), ...(ref.dirs?.filter(d => existsSync(d)) ?? [])]
 }
 
 /**
@@ -283,11 +287,14 @@ export function localCommand(opts: {
   return command
 }
 
-/** The argv that opens a recorded session again, with the same server and mod as a new one. */
+/**
+ * The argv that opens a recorded session again, with the same folders, server and mod as a new
+ * one, the lists first for the same reason.
+ */
 export function resumeCommand(opts: {
   claude: string
   sessionId: string
-  /** The other code repos' folders the session was given. */
+  /** The board's folder, then the other code repos' folders the session was given (`resumeAddDirs`). */
   dirs?: string[]
   mcpConfig?: string
   pluginDir?: string
@@ -401,8 +408,10 @@ export async function resume(
   }
   if (!ref.id) throw new Error('No session id recorded.')
   const worktree = ref.kind === 'local-worktree' ? ref.cwd : undefined
-  const dirs = resumeAddDirs(ref)
-  const env = { ...envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id, dirs), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id) }
+  const dirs = resumeAddDirs(store, boardPath, ref)
+  // The mod's environment names the code repos alone, as a new session's does.
+  const repos = dirs.slice(1)
+  const env = { ...envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id, repos), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id) }
   const command = resumeCommand({ claude: CLAUDE, sessionId: ref.id, dirs, mcpConfig, pluginDir })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }
