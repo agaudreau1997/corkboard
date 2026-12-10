@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import * as pty from 'node-pty'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { shellLaunch, shellLine } from './shell'
+import { agentOf } from '@shared/agents'
 import { afterReport, afterTitle, foregroundGroup, type ReportedStatus, scanTitles, type TabStatus } from './termstatus'
 
 type Entry = {
@@ -89,7 +90,7 @@ export class PtyManager {
     const { titles, carry } = scanTitles(entry.titleCarry, data)
     entry.titleCarry = carry
     if (!titles.length) return
-    this.setStatus(entry, afterTitle(entry, titles[titles.length - 1]))
+    this.setStatus(entry, afterTitle(entry, titles[titles.length - 1], agentOf(entry.info.agent)))
   }
 
   /**

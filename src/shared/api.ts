@@ -1,6 +1,7 @@
 // The bridge the preload script exposes as `window.corkboard`.
 
 import type {
+  AgentInfo,
   AppConfig,
   ClaudeAccounts,
   BoardDelta,
@@ -50,6 +51,14 @@ export type CorkboardApi = {
     setWorkClaudeDir(dir: string | null): Promise<void>
     /** Replaces the parts of the side panel's order given (this machine's); an empty list clears one. */
     setOrder(patch: SidebarOrder): Promise<void>
+    /** The agent CLI sessions run by default on this machine; null: Claude Code. */
+    setDefaultAgent(id: string | null): Promise<void>
+    /** A project's own agent on this machine; null: the default. */
+    setProjectAgent(projectId: string, id: string | null): Promise<void>
+  }
+  /** The agent CLIs and whether this machine has each; `fresh` asks the programs again. */
+  agents: {
+    list(fresh?: boolean): Promise<AgentInfo[]>
   }
   /** One project per board repo; its boards are named `<project id>:<path>`. */
   projects: {

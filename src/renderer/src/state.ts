@@ -5,7 +5,9 @@ import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelectio
 import { inOrder, reordered } from '@shared/sideorder'
 import { foldTabs, hasPlace, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
+import { type AgentDefinition, chosenAgent } from '@shared/agents'
 import type {
+  AgentInfo,
   AppConfig,
   BoardDelta,
   BoardNode,
@@ -119,6 +121,8 @@ type State = UiPrefs & {
   update: UpdateStatus | null
   /** Whether claude:// links reach the Claude desktop app on this machine. */
   desktop: boolean
+  /** The agent CLIs and which of them this machine has (none until asked). */
+  agents: AgentInfo[]
   contextMenu: { x: number; y: number; items: MenuItem[] } | null
   /** Set to open the card drawer with its link picker focused. */
   focusLinks: number
@@ -158,6 +162,7 @@ export const useStore = create<State>(() => ({
   claude: null,
   update: null,
   desktop: false,
+  agents: [],
   contextMenu: null,
   focusLinks: 0,
   themePreview: null,
@@ -387,6 +392,7 @@ export const actions = {
     void actions.refreshClaude()
     void api.updates.status().then(update => set({ update }))
     void api.claude.desktopAvailable().then(desktop => set({ desktop }))
+    void actions.refreshAgents()
     const config = await api.config.get()
     set({ config })
     await actions.afterProjectsLoaded()
@@ -435,6 +441,21 @@ export const actions = {
   },
 
   /** Where the card drawer's Discuss opens (app settings). */
+  /** Asks again which agent CLIs this machine has (`fresh`: the programs themselves, not the last answer). */
+  async refreshAgents(fresh = false) {
+    set({ agents: await api.agents.list(fresh) })
+  },
+
+  async setDefaultAgent(id: string | null) {
+    await api.config.setDefaultAgent(id)
+    set({ config: await api.config.get() })
+  },
+
+  async setProjectAgent(projectId: string, id: string | null) {
+    await api.config.setProjectAgent(projectId, id)
+    set({ config: await api.config.get() })
+  },
+
   async setDiscussIn(where: DiscussIn) {
     await api.config.setDiscussIn(where)
     set({ config: await api.config.get() })
@@ -1067,6 +1088,17 @@ export function commitsFor(commits: CodeCommit[] | undefined, card: Pick<Card, '
 }
 
 /** Whether a board's project is in work mode (card ids stay out of its code repo; Jira keys are named). */
+/** The agent a board's sessions run unless a menu picks another: its project's, else the app's default. */
+export function boardAgent(boardPath: string): AgentDefinition {
+  return chosenAgent(useStore.getState().config, projectIdOf(boardPath))
+}
+
+/** Whether this machine has an agent's program (asked at start; Claude Code until the answer comes). */
+export function agentInstalled(id: string): boolean {
+  const agents = useStore.getState().agents
+  return agents.length ? !!agents.find(a => a.id === id)?.installed : id === 'claude'
+}
+
 export function isWork(boardPath: string): boolean {
   return !!useStore.getState().projects.find(p => p.id === projectIdOf(boardPath))?.work
 }

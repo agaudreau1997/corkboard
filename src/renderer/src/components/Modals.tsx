@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { describeAccount } from '@shared/account'
+import { AGENTS, agentOf } from '@shared/agents'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
 import { freeBoardKey, isTicketUrl } from '@shared/project'
@@ -806,6 +807,33 @@ function OverridesWarning({ names }: { names: string[] }) {
   )
 }
 
+/**
+ * The agent CLIs as a select's options: each one this machine has, then those it lacks, greyed (one
+ * already chosen stays pickable, so a setting made elsewhere still shows). The list is asked for
+ * again when the settings open: a program installed meanwhile shows up.
+ */
+function AgentOptions({ current }: { current?: string }) {
+  const agents = useStore(s => s.agents)
+  useEffect(() => {
+    void actions.refreshAgents(true)
+  }, [])
+  return (
+    <>
+      {AGENTS.map(a => {
+        const info = agents.find(i => i.id === a.id)
+        const installed = info ? info.installed : a.id === 'claude'
+        return (
+          <option key={a.id} value={a.id} disabled={!installed && a.id !== current}>
+            {a.name}
+            {info?.version ? ` ${info.version}` : ''}
+            {installed ? '' : ' (not installed)'}
+          </option>
+        )
+      })}
+    </>
+  )
+}
+
 function AppSettings() {
   const saved = useStore(s => s.config?.notify)
   const savedOneTab = useStore(oneTabPerProject)
@@ -817,6 +845,8 @@ function AppSettings() {
   const desktopApp = useStore(s => s.desktop)
   const savedWorkDir = useStore(s => s.config?.workClaudeDir ?? '')
   const [workDir, setWorkDir] = useState(savedWorkDir)
+  const savedAgent = useStore(s => s.config?.defaultAgent ?? 'claude')
+  const [agent, setAgent] = useState(savedAgent)
   const { accounts, check, checking } = useAccounts()
   const [tried, setTried] = useState<{ command: string; error: string | null } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -833,6 +863,7 @@ function AppSettings() {
       await actions.setNotify({ desktop, command, permission })
       if (oneTab !== savedOneTab) await actions.setOneTabPerProject(oneTab)
       await actions.setDiscussIn(discussIn)
+      if (agent !== savedAgent) await actions.setDefaultAgent(agent === 'claude' ? null : agent)
       if (workDir.trim() !== savedWorkDir) await actions.setWorkClaudeDir(workDir)
       actions.setModal(null)
       return true
@@ -862,6 +893,19 @@ function AppSettings() {
         The app's own, for every project: kept on this computer, never synced, so each of these is marked{' '}
         <MachineOnly />.
       </p>
+      <label className="field">
+        <span>
+          Agent <MachineOnly />
+        </span>
+        <select aria-label="Default agent" value={agent} onChange={e => setAgent(e.target.value)}>
+          <AgentOptions current={savedAgent} />
+        </select>
+        <small className="muted">
+          The agent CLI the tackle and discuss buttons start, unless a project picks its own (Project settings,{' '}
+          <em>Agent</em>). The right-click menus offer every agent found on this machine. Claude desktop, Claude Cloud,
+          the companion mod and the work account are Claude Code's.
+        </small>
+      </label>
       <label className="field">
         <span>
           Discuss opens in <MachineOnly />
@@ -1034,6 +1078,9 @@ function ProjectSettings({ id }: { id: string }) {
   const [icon, setIcon] = useState(project?.icon)
   const iconInput = useRef<HTMLInputElement>(null)
   const [mainBoard, setMainBoard] = useState(project?.mainBoard)
+  const savedAgent = useStore(s => s.config?.projectAgents?.[id] ?? '')
+  const defaultAgent = useStore(s => agentOf(s.config?.defaultAgent))
+  const [agent, setAgent] = useState(savedAgent)
   const [suggesting, setSuggesting] = useState(false)
   const { accounts } = useAccounts(work)
   // The window wears the theme as it is edited, and its own again once the settings close. A
@@ -1056,6 +1103,7 @@ function ProjectSettings({ id }: { id: string }) {
       }
       if (Object.keys(patch).length) await api.projects.setSettings(id, patch)
       await api.projects.update(id, { name, codeRepo: codeRepo.trim() || null })
+      if (agent !== savedAgent) await actions.setProjectAgent(id, agent || null)
       await actions.refreshTree()
       for (const key of Object.keys(useStore.getState().boards)) if (key.startsWith(`${id}:`)) await actions.loadBoard(key)
       actions.setModal(null)
@@ -1158,6 +1206,19 @@ function ProjectSettings({ id }: { id: string }) {
           <small className="muted">
             Every board's fallback: a board's sessions start here unless it, or a parent board, names a code repo of its
             own that exists on this machine (Board settings, <em>Code repo</em>).
+          </small>
+        </label>
+        <label className="field">
+          <span>
+            Agent <MachineOnly />
+          </span>
+          <select aria-label="Project agent" value={agent} onChange={e => setAgent(e.target.value)}>
+            <option value="">The app's default ({defaultAgent.name})</option>
+            <AgentOptions current={savedAgent} />
+          </select>
+          <small className="muted">
+            The agent CLI this project's tackle and discuss buttons start. This machine's choice, not the board repo's:
+            another machine may not have the agent.
           </small>
         </label>
         {project.boards.length > 0 && (

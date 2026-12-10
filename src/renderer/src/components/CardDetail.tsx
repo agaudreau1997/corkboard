@@ -8,6 +8,7 @@ import { imageFiles, saveImage, saveImages } from '../images'
 import { discussCards, discussMode, resumeSession, sessionFailed, tackleCards } from '../tackle'
 import { normalizeKey, ticketLink } from '@shared/project'
 import { isDivider } from '@shared/cardfile'
+import { agentOf, chosenAgent } from '@shared/agents'
 import { findCycle } from '@shared/tackleorder'
 import { applyFormat, continueList, editOf, FORMATS, formatForKey, indentItems, type TextState } from '@shared/mdformat'
 import { actions, api, commitsFor, listColor, localTime, projectIdOf, useStore } from '../state'
@@ -61,8 +62,11 @@ function ResizeHandle() {
 
 function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
   const allCommits = useStore(s => s.commits[board.path])
-  const desktop = useStore(s => s.desktop)
-  const discussIn = useStore(discussMode)
+  // The project's agent: Claude desktop and the cloud only for one that has them.
+  const agent = useStore(s => chosenAgent(s.config, projectIdOf(board.path)))
+  const severalAgents = useStore(s => s.agents.filter(a => a.installed).length > 1)
+  const desktop = useStore(s => s.desktop) && !!agent.desktop
+  const discussIn = useStore(s => (agent.desktop ? discussMode(s) : 'local'))
   const width = useStore(s => s.drawerWidth)
   const commits = useMemo(() => commitsFor(allCommits, card), [allCommits, card.id, card.jira])
   const work = useStore(s => !!s.projects.find(p => p.id === projectIdOf(board.path))?.work)
@@ -260,17 +264,24 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
           )}
           <button
             className={desktop ? '' : 'accent'}
-            title="A Claude Code session in the terminal panel"
+            title={`A ${agent.name} session in the terminal panel`}
             onClick={() => void tackleCards(board.path, [card.id], 'local')}
           >
             Terminal
           </button>
-          <button title="A terminal session in its own git worktree" onClick={() => void tackleCards(board.path, [card.id], 'local-worktree')}>
+          <button title={`A ${agent.name} session in its own git worktree`} onClick={() => void tackleCards(board.path, [card.id], 'local-worktree')}>
             Worktree
           </button>
-          <button title="A claude.ai/code session on the pushed branch" onClick={() => void tackleCards(board.path, [card.id], 'cloud')}>
-            Cloud
-          </button>
+          {agent.cloud && (
+            <button title="A claude.ai/code session on the pushed branch" onClick={() => void tackleCards(board.path, [card.id], 'cloud')}>
+              Cloud
+            </button>
+          )}
+          {severalAgents && (
+            <span className="muted small tackle-agent" title="The project's agent; the right-click menu's Tackle offers the others">
+              {agent.name}
+            </span>
+          )}
           <span className="spacer" />
           <button
             className="ghost"
@@ -809,6 +820,9 @@ function SessionRow({
           ? 'Worktree'
           : 'Terminal'
   const fail = (e: unknown) => void sessionFailed(e)
+  const agent = agentOf(session.agent)
+  // An agent whose session id is found once it has started has none until then.
+  const resumable = !!agent.resume && !!(session.id || session.url)
   const others = (session.cards ?? []).length > 1 ? ` · with ${session.cards!.length - 1} more` : ''
   const detail = [session.name, session.id && `session ${session.id}`, session.cwd].filter(Boolean).join('\n')
   return (
@@ -816,6 +830,7 @@ function SessionRow({
       {session.purpose === 'discuss' && <span className="kind k-discuss">Discuss</span>}
       {session.purpose === 'untangle' && <span className="kind k-discuss">Untangle</span>}
       <span className={`kind k-${session.kind}`}>{kind}</span>
+      {session.agent && <span className="kind k-agent">{agent.name}</span>}
       <span className="muted">{localTime(session.started)}</span>
       <span className="muted">{others}</span>
       <span className="spacer" />
@@ -836,15 +851,24 @@ function SessionRow({
         )
       ) : (
         <>
-          {desktop && session.id && session.kind !== 'cloud' && (
+          {desktop && agent.desktop && session.id && session.kind !== 'cloud' && (
             <button className="small" title="Open this session in the Claude desktop app" onClick={() => void api.tackle.openInDesktop(session).catch(fail)}>
               Desktop
             </button>
           )}
-          {(session.id || session.url) && (
+          {resumable ? (
             <button className="small" title="Resume it in a terminal tab" onClick={() => void resumeSession(boardPath, session)}>
               Resume
             </button>
+          ) : (
+            (!agent.resume || agent.sessionId === 'found') && (
+            <span
+              className="muted small"
+              title={agent.resume ? `${agent.name} hasn't shown this session's id yet` : `${agent.name} sessions can't be resumed from here`}
+            >
+              No resume
+            </span>
+            )
           )}
         </>
       )}

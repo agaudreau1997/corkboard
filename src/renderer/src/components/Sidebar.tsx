@@ -402,7 +402,7 @@ function boardMenu(node: BoardNode): MenuItem[] {
       label: 'Discuss / triage',
       hint: 'no implementing',
       disabled: !node.cardCount,
-      items: discussPlaces(mode => () => void discussBoard(node.path, mode)),
+      items: discussPlaces(node.path, (mode, agent) => () => void discussBoard(node.path, mode, agent)),
     },
     'separator',
     { label: 'New board inside…', onSelect: () => actions.setModal({ kind: 'newBoard', parent: node.path }) },

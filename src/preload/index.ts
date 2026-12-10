@@ -21,6 +21,11 @@ const api: CorkboardApi = {
     setOneTabPerProject: on => invoke('config:setOneTabPerProject', on),
     setOrder: patch => invoke('config:setOrder', patch),
     setWorkClaudeDir: dir => invoke('config:setWorkClaudeDir', dir),
+    setDefaultAgent: id => invoke('config:setDefaultAgent', id),
+    setProjectAgent: (projectId, id) => invoke('config:setProjectAgent', projectId, id),
+  },
+  agents: {
+    list: fresh => invoke('agents:list', fresh),
   },
   projects: {
     list: () => invoke('projects:list'),

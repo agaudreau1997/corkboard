@@ -2270,6 +2270,16 @@ button.copy-id:hover {
   color: var(--purple);
 }
 
+/* The agent a session ran, when it isn't Claude Code. */
+.k-agent {
+  color: var(--text-2);
+}
+
+/* The project's agent, beside the tackle buttons once this machine has several. */
+.tackle-agent {
+  align-self: center;
+}
+
 .drawer-foot {
   display: flex;
   gap: 6px;

@@ -31,7 +31,8 @@ import type {
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { NOT_SIGNED_IN, overrides } from '@shared/account'
-import type { SessionMcp } from '@shared/agents'
+import { type AgentDefinition, agentOf, chosenAgent, type SessionMcp } from '@shared/agents'
+import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
@@ -216,6 +217,11 @@ async function writeConfig(update: (config: AppConfig) => AppConfig): Promise<Ap
   await fs.mkdir(app.getPath('userData'), { recursive: true })
   await fs.writeFile(configFile(), `${JSON.stringify(toSave, null, 2)}\n`)
   return next
+}
+
+/** The agent a project's session runs: the one asked for, else the project's, else the default (agents.ts). */
+async function agentFor(project: Project, asked?: string): Promise<AgentDefinition> {
+  return chosenAgent(await readSavedConfig(), project.id, asked)
 }
 
 /** The work account's config folder, when this machine has one (accounts.ts). */
@@ -453,7 +459,10 @@ function registerIpc(): void {
     if (!repo || !existsSync(repo)) {
       throw new Error(`${project.name} has no code folder on this machine to read: set one in its project settings.`)
     }
-    return suggestTheme(repo, project.name, await accountOf(project))
+    // The project's agent answers, when it has a run that answers one prompt; Claude Code otherwise.
+    const chosen = await agentFor(project)
+    const agent = chosen.headless ? chosen : agentOf()
+    return suggestTheme(repo, project.name, accountEnv(!!project.store.settings.work, await workClaudeDir(), agent), agent)
   })
   ipcMain.handle('projects:addGuide', async (_e, id: string) => {
     const project = projects.get(id)
@@ -513,6 +522,21 @@ function registerIpc(): void {
       return where === 'desktop' ? { ...rest, discussIn: where } : rest
     })
   })
+  ipcMain.handle('config:setDefaultAgent', async (_e, id: string | null) => {
+    await writeConfig(c => {
+      const { defaultAgent: _, ...rest } = c
+      return id && id !== 'claude' ? { ...rest, defaultAgent: id } : rest
+    })
+  })
+  ipcMain.handle('config:setProjectAgent', async (_e, projectId: string, id: string | null) => {
+    await writeConfig(c => {
+      const { projectAgents, ...rest } = c
+      const { [projectId]: _, ...others } = projectAgents ?? {}
+      const next = id ? { ...others, [projectId]: id } : others
+      return Object.keys(next).length ? { ...rest, projectAgents: next } : rest
+    })
+  })
+  ipcMain.handle('agents:list', (_e, fresh?: boolean) => installedAgents(!!fresh))
   ipcMain.handle('config:setWorkClaudeDir', async (_e, dir: string | null) => {
     await writeConfig(c => {
       const { workClaudeDir: _, ...rest } = c
@@ -747,36 +771,40 @@ function registerIpc(): void {
   ipcMain.handle('tackle:start', async (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
     const workDir = await workClaudeDir()
+    const agent = await agentFor(project, req.agent)
     // A desktop session runs under whoever is signed in to the desktop app, whatever this says.
-    if (req.mode !== 'desktop') await ensureSignedIn(accountEnv(!!project.store.settings.work, workDir))
-    return tackle({ ...req, boardPath: rel }, project.store, ptys, open, req.boardPath, await mcpReady, companionMod, workDir)
+    if (req.mode !== 'desktop') await ensureSignedIn(accountEnv(!!project.store.settings.work, workDir, agent))
+    return tackle({ ...req, boardPath: rel, agent: agent.id }, project.store, ptys, open, req.boardPath, await mcpReady, companionMod, workDir)
   })
-  ipcMain.handle('tackle:prompt', (_e, req: TackleRequest) => {
+  ipcMain.handle('tackle:prompt', async (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
-    return promptFor({ ...req, boardPath: rel }, project.store)
+    return promptFor({ ...req, boardPath: rel, agent: (await agentFor(project, req.agent)).id }, project.store)
   })
   ipcMain.handle('tackle:resume', async (_e, key: string, ref: SessionRef) => {
     const { project, rel } = projectOf(key)
     const workDir = await workClaudeDir()
     const work = !!project.store.settings.work
-    if (ref.kind === 'cloud') await ensureSignedIn(accountEnv(work, workDir))
-    else if (ref.kind !== 'desktop' && ref.id) await ensureSignedIn(resumeEnv(work, workDir, ref.id))
+    const agent = agentOf(ref.agent)
+    if (ref.kind === 'cloud') await ensureSignedIn(accountEnv(work, workDir, agent))
+    else if (ref.kind !== 'desktop' && ref.id) await ensureSignedIn(resumeEnv(work, workDir, ref.id, agent))
     return resume(project.store, ptys, rel, ref, open, key, await mcpReady, companionMod, workDir)
   })
   // The `--add-dir` folders a session would start with that its account doesn't trust yet, which
   // Claude Code would ask about before it starts (trust.ts).
   ipcMain.handle('tackle:untrusted', async (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
-    const account = accountEnv(!!project.store.settings.work, await workClaudeDir())
+    const agent = await agentFor(project, req.agent)
+    const account = accountEnv(!!project.store.settings.work, await workClaudeDir(), agent)
     // A board's folder is trusted where the board repo is: once covers every board.
-    const dirs = untrustedDirs(addDirsFor({ ...req, boardPath: rel }, project.store), account)
+    const dirs = untrustedDirs(addDirsFor({ ...req, boardPath: rel }, project.store), account, process.env, agent)
     return [...new Set(dirs.map(d => trustTarget(d, [project.store.root])))]
   })
   ipcMain.handle('tackle:resumeUntrusted', async (_e, key: string, ref: SessionRef) => {
     const { project, rel } = projectOf(key)
     if (!ref.id) return []
-    const account = resumeEnv(!!project.store.settings.work, await workClaudeDir(), ref.id)
-    const dirs = untrustedDirs(resumeAddDirs(project.store, rel, ref), account)
+    const agent = agentOf(ref.agent)
+    const account = resumeEnv(!!project.store.settings.work, await workClaudeDir(), ref.id, agent)
+    const dirs = untrustedDirs(resumeAddDirs(project.store, rel, ref), account, process.env, agent)
     return [...new Set(dirs.map(d => trustTarget(d, [project.store.root])))]
   })
   // `claude` in a folder, under the account a board's sessions (or one resumed session) run under:

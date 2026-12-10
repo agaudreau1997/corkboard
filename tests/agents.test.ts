@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentBin, agentOf, AGENTS, CLAUDE_CODE } from '../src/shared/agents'
+import { agentBin, agentOf, AGENTS, chosenAgent, CLAUDE_CODE } from '../src/shared/agents'
 
 describe('agent definitions', () => {
   it('reads a session recorded without an agent, or with one this build lacks, as Claude Code', () => {
@@ -29,5 +29,18 @@ describe('agent definitions', () => {
     })
     expect(argv).toEqual(['claude', '--add-dir', '/b', '/r', '--mcp-config', '/m.json', '-n', 'X-1 a', '--session-id', 'id', 'Tackle'])
     expect(argv.join(' ')).not.toContain('secret')
+  })
+})
+
+describe('the agent a session runs', () => {
+  it("is the menu's choice, else the project's, else the app's default, else Claude Code", () => {
+    expect(chosenAgent(undefined, 'p')).toBe(CLAUDE_CODE)
+    expect(chosenAgent({}, 'p')).toBe(CLAUDE_CODE)
+    for (const other of AGENTS) {
+      expect(chosenAgent({ defaultAgent: other.id }, 'p')).toBe(other)
+      expect(chosenAgent({ defaultAgent: 'claude', projectAgents: { p: other.id } }, 'p')).toBe(other)
+      expect(chosenAgent({ projectAgents: { q: other.id } }, 'p')).toBe(CLAUDE_CODE)
+      expect(chosenAgent({ defaultAgent: other.id, projectAgents: { p: 'claude' } }, 'p', other.id)).toBe(other)
+    }
   })
 })

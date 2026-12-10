@@ -6,9 +6,10 @@ import { linkSelection, unlinkSelection } from '@shared/selection'
 import { between, isDivider, LIST_SORTS, listCompletes, listSort, orderList, reorderLists, sortCards } from '@shared/cardfile'
 import type { BoardNode, Card, ListDef, LoadedBoard, TackleMode } from '@shared/types'
 import { ticketLink } from '@shared/project'
+import { type AgentDefinition, AGENTS } from '@shared/agents'
 import type { MenuItem } from './components/ContextMenu'
 import { discussCards, discussMode, tackleCards, untangleCards } from './tackle'
-import { actions, api, findNode, flatten, isWork, projectIdOf, useStore } from './state'
+import { actions, agentInstalled, api, boardAgent, findNode, flatten, isWork, projectIdOf, useStore } from './state'
 
 /**
  * Every other board as "Parent / Child" (behind its project's name when there are several), the
@@ -189,7 +190,7 @@ async function copyPrompt(board: LoadedBoard, id: string, purpose: 'tackle' | 'd
 
 /** Where cards can be talked through: one card, or a list or selection to triage together. */
 export function discussItems(board: LoadedBoard, ids: string[], listTitle?: string): MenuItem[] {
-  return discussPlaces(mode => () => void discussCards(board.path, ids, mode, { listTitle }))
+  return discussPlaces(board.path, (mode, agent) => () => void discussCards(board.path, ids, mode, { listTitle, agent }))
 }
 
 /** Every two cards of a selection linked to each other, or unlinked; each greyed when it would change nothing. */
@@ -212,46 +213,82 @@ export function linkItems(board: LoadedBoard, ids: string[]): MenuItem[] {
   ]
 }
 
-/** Both places a discussion can open, the one the app settings pick first (the drawer's). */
-export function discussPlaces(go: (mode: 'desktop' | 'local') => () => void): MenuItem[] {
-  const state = useStore.getState()
-  const terminal: MenuItem = { label: 'In a terminal', onSelect: go('local') }
-  if (!state.desktop) return [terminal]
-  const desktop: MenuItem = { label: 'In Claude desktop', onSelect: go('desktop') }
-  return discussMode(state) === 'desktop' ? [desktop, terminal] : [terminal, desktop]
-}
-
-/** Where one card can be tackled. */
-export function cardTackleItems(board: LoadedBoard, id: string): MenuItem[] {
-  const go = (mode: TackleMode) => () => void tackleCards(board.path, [id], mode)
-  const desktop = useStore.getState().desktop
+/**
+ * A session menu's items for every agent: the places the board's own agent can run first, as they
+ * always were, then, once this machine has another agent, a submenu of each other agent's places
+ * (one it lacks greyed), and *Agents…* for the settings that pick the default. With Claude Code
+ * alone the menu is its places, as before agents could be chosen.
+ */
+function withAgents(boardPath: string, places: (agent: AgentDefinition) => MenuItem[]): MenuItem[] {
+  const main = boardAgent(boardPath)
+  const others = AGENTS.filter(a => a.id !== main.id)
+  if (!others.some(a => agentInstalled(a.id))) return places(main)
   return [
-    ...(desktop ? [{ label: 'In Claude desktop', hint: 'a new Code session', onSelect: go('desktop') }] : []),
-    { label: 'In a terminal', hint: 'here, in the code repo', onSelect: go('local') },
-    { label: 'In a terminal, in a worktree', onSelect: go('local-worktree') },
-    { label: 'In Claude Cloud', onSelect: go('cloud') },
-  ]
-}
-
-/** Where several cards (a list, a selection) can be tackled: together or one session each. */
-export function tackleAllItems(board: LoadedBoard, ids: string[], listTitle?: string): MenuItem[] {
-  const go = (mode: TackleMode, split: 'together' | 'each') => () =>
-    void tackleCards(board.path, ids, mode, { split, listTitle })
-  const desktop = useStore.getState().desktop
-  return [
-    ...(desktop
-      ? [
-          { label: 'In Claude desktop, one session', hint: 'in order', onSelect: go('desktop', 'together') },
-          { label: 'In Claude desktop, one session per card', onSelect: go('desktop', 'each') },
-          'separator' as const,
-        ]
-      : []),
-    { label: 'In a terminal, one session', hint: 'in order', onSelect: go('local', 'together') },
-    { label: 'In terminals, in parallel', hint: 'a worktree each', onSelect: go('local-worktree', 'each') },
+    { heading: `${main.name} · default${agentInstalled(main.id) ? '' : ' · not installed'}` },
+    ...places(main),
     'separator',
-    { label: 'In Claude Cloud, one session', onSelect: go('cloud', 'together') },
-    { label: 'In Claude Cloud, one session per card', onSelect: go('cloud', 'each') },
+    ...others.map(
+      (a): MenuItem =>
+        agentInstalled(a.id) ? { label: `With ${a.name}`, items: places(a) } : { label: `With ${a.name}`, hint: 'not installed', disabled: true },
+    ),
+    'separator',
+    { label: 'Agents…', hint: 'settings', onSelect: () => actions.setModal({ kind: 'appSettings' }) },
   ]
+}
+
+/**
+ * The places a discussion can open, the one the app settings pick first (the drawer's): Claude
+ * desktop only for an agent that has it.
+ */
+export function discussPlaces(boardPath: string, go: (mode: 'desktop' | 'local', agent: string) => () => void): MenuItem[] {
+  const state = useStore.getState()
+  return withAgents(boardPath, agent => {
+    const terminal: MenuItem = { label: 'In a terminal', onSelect: go('local', agent.id) }
+    if (!state.desktop || !agent.desktop) return [terminal]
+    const desktop: MenuItem = { label: 'In Claude desktop', onSelect: go('desktop', agent.id) }
+    return discussMode(state) === 'desktop' ? [desktop, terminal] : [terminal, desktop]
+  })
+}
+
+/** Where one card can be tackled, by each agent. */
+export function cardTackleItems(board: LoadedBoard, id: string): MenuItem[] {
+  const desktop = useStore.getState().desktop
+  return withAgents(board.path, agent => {
+    const go = (mode: TackleMode) => () => void tackleCards(board.path, [id], mode, { agent: agent.id })
+    return [
+      ...(desktop && agent.desktop ? [{ label: 'In Claude desktop', hint: 'a new Code session', onSelect: go('desktop') }] : []),
+      { label: 'In a terminal', hint: 'here, in the code repo', onSelect: go('local') },
+      { label: 'In a terminal, in a worktree', onSelect: go('local-worktree') },
+      ...(agent.cloud ? [{ label: 'In Claude Cloud', onSelect: go('cloud') }] : []),
+    ]
+  })
+}
+
+/** Where several cards (a list, a selection) can be tackled, by each agent: together or one session each. */
+export function tackleAllItems(board: LoadedBoard, ids: string[], listTitle?: string): MenuItem[] {
+  const desktop = useStore.getState().desktop
+  return withAgents(board.path, agent => {
+    const go = (mode: TackleMode, split: 'together' | 'each') => () =>
+      void tackleCards(board.path, ids, mode, { split, listTitle, agent: agent.id })
+    return [
+      ...(desktop && agent.desktop
+        ? [
+            { label: 'In Claude desktop, one session', hint: 'in order', onSelect: go('desktop', 'together') },
+            { label: 'In Claude desktop, one session per card', onSelect: go('desktop', 'each') },
+            'separator' as const,
+          ]
+        : []),
+      { label: 'In a terminal, one session', hint: 'in order', onSelect: go('local', 'together') },
+      { label: 'In terminals, in parallel', hint: 'a worktree each', onSelect: go('local-worktree', 'each') },
+      ...(agent.cloud
+        ? [
+            'separator' as const,
+            { label: 'In Claude Cloud, one session', onSelect: go('cloud', 'together') },
+            { label: 'In Claude Cloud, one session per card', onSelect: go('cloud', 'each') },
+          ]
+        : []),
+    ]
+  })
 }
 
 function endOf(board: LoadedBoard, listId: string): number {

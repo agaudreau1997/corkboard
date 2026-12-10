@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { type AgentDefinition, agentBin, CLAUDE_CODE, type SessionMcp } from '@shared/agents'
+import { type AgentDefinition, agentBin, agentOf, CLAUDE_CODE, type SessionMcp } from '@shared/agents'
 import { BOARD_GUIDE_FILE } from '@shared/boardguide'
 import { isDivider, slugify } from '@shared/cardfile'
 import { discussPrompt, type PromptRepo, type Purpose, sessionName, tacklePrompt, untanglePrompt } from '@shared/prompts'
@@ -53,7 +53,7 @@ export async function tackle(
   pluginDir?: string,
   workClaudeDir?: string,
 ): Promise<PtyInfo[]> {
-  const agent: AgentDefinition = CLAUDE_CODE
+  const agent: AgentDefinition = agentOf(req.agent)
   const bin = agentBin(agent, process.env)
   const board = store.board(req.boardPath)
   const cards = req.cardIds
@@ -122,7 +122,9 @@ export async function tackle(
       : undefined
     const prompt = buildPrompt(store, req, group, !!mcp, sessionId, promptRepos)
     const name = sessionName(group, groupTitle, purpose)
-    const recorded = purpose === 'tackle' ? {} : { purpose }
+    // What a ref records beyond the defaults: Claude Code and a tackle are what an older build wrote.
+    const recorded = { ...(purpose === 'tackle' ? {} : { purpose }), ...(agent.id === CLAUDE_CODE.id ? {} : { agent: agent.id }) }
+    const tabAgent = agent.id === CLAUDE_CODE.id ? {} : { agent: agent.id }
     const started = new Date().toISOString()
     let ref: SessionRef
     let command: string[]
@@ -157,10 +159,10 @@ export async function tackle(
       ref = { ...(sessionId ? { id: sessionId } : {}), kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
     }
 
-    const env = { ...envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs), ...accountEnv(!!store.settings.work, workClaudeDir) }
+    const env = { ...envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs), ...accountEnv(!!store.settings.work, workClaudeDir, agent) }
     // An agent that makes its own worktree is started in the repo; one the app made is started in it.
     const startDir = worktreeDir && !agent.worktree ? worktreeDir : cwd
-    const info = ptys.create({ title: name, cwd: startDir, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId })
+    const info = ptys.create({ title: name, cwd: startDir, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId, ...tabAgent })
     opened.push(info)
     await recordSession(store, req.boardPath, group, ref)
 
@@ -402,7 +404,7 @@ export async function resume(
   pluginDir?: string,
   workClaudeDir?: string,
 ): Promise<PtyInfo | null> {
-  const agent: AgentDefinition = CLAUDE_CODE
+  const agent: AgentDefinition = agentOf(ref.agent)
   const bin = agentBin(agent, process.env)
   if (ref.kind === 'desktop') {
     if (ref.desktopId) await openUrl(continueUrl(ref.desktopId), open)
@@ -412,12 +414,12 @@ export async function resume(
   }
   const cwd = ref.cwd && existsSync(ref.cwd) ? ref.cwd : sessionDir(store, boardPath)
   const cards = ref.cards ?? []
-  const tab = { title: cards.join(' ') || 'session', cwd, cardIds: ref.cards, kind: ref.kind, resumed: true, boardKey }
+  const tab = { title: cards.join(' ') || 'session', cwd, cardIds: ref.cards, kind: ref.kind, resumed: true, boardKey, ...(ref.agent ? { agent: agent.id } : {}) }
   if (ref.kind === 'cloud') {
     const target = ref.id ?? ref.url
     if (!target) throw new Error('This cloud session never printed its id or URL.')
     // A cloud session's id is the cloud's, not a folder's: the project's account by the rule.
-    const env = { ...envFor(store, boardPath, cards, boardKey, false), ...accountEnv(!!store.settings.work, workClaudeDir) }
+    const env = { ...envFor(store, boardPath, cards, boardKey, false), ...accountEnv(!!store.settings.work, workClaudeDir, agent) }
     if (!agent.cloud) throw new Error(`${agent.name} has no cloud sessions.`)
     return ptys.create({ ...tab, env, command: [bin, ...agent.cloud(target)] })
   }
@@ -428,7 +430,7 @@ export async function resume(
   // The mod's environment names the code repos alone, as a new session's does.
   const repos = dirs.slice(1)
   const mod = agent.mod ? pluginDir : undefined
-  const env = { ...envFor(store, boardPath, cards, boardKey, !!mod, ref.id, repos), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id) }
+  const env = { ...envFor(store, boardPath, cards, boardKey, !!mod, ref.id, repos), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id, agent) }
   const command = agent.resume({ bin, sessionId: ref.id, dirs, mcp: agent.mcp ? sessionMcp(mcpServer) : undefined, pluginDir: mod })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }

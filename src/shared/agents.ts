@@ -9,7 +9,7 @@
 // (finding a session id an agent only writes once it has started, reading its trust file) is in
 // the main process, keyed by the agent's id.
 
-import type { TerminalStatus } from './types'
+import type { AppConfig, TerminalStatus } from './types'
 
 export type AgentId = 'claude'
 
@@ -149,4 +149,16 @@ export function agentOf(id?: string): AgentDefinition {
 /** The program an agent runs as: its test seam's stand-in when one is set, else its own name. */
 export function agentBin(agent: AgentDefinition, env: Record<string, string | undefined>): string {
   return env[agent.binVar] || agent.bin
+}
+
+/**
+ * The agent a project's session runs: the one asked for (a menu's choice), else the project's own
+ * on this machine, else the app's default, else Claude Code.
+ */
+export function chosenAgent(
+  config: Pick<AppConfig, 'defaultAgent' | 'projectAgents'> | undefined,
+  projectId: string,
+  asked?: string,
+): AgentDefinition {
+  return agentOf(asked ?? config?.projectAgents?.[projectId] ?? config?.defaultAgent)
 }

@@ -103,6 +103,8 @@ export type SessionRef = {
    * renumbered card's old id) rather than a tackle.
    */
   purpose?: 'discuss' | 'untangle'
+  /** The agent CLI it ran (src/shared/agents.ts), so a resume starts the same one; none: Claude Code. */
+  agent?: string
 }
 
 export type Card = {
@@ -282,6 +284,8 @@ export type TackleRequest = {
    * old ids, instead of working on them.
    */
   purpose?: 'tackle' | 'discuss' | 'untangle'
+  /** The agent CLI to run (an `AgentId`); none: the project's, else the app's default. */
+  agent?: string
 }
 
 /**
@@ -313,6 +317,8 @@ export type PtyInfo = {
    * status reports name, and how they find their tab.
    */
   sessionId?: string
+  /** The agent CLI a session tab runs (none: Claude Code): how its titles are read. */
+  agent?: string
 }
 
 /**
@@ -362,7 +368,17 @@ export type AppConfig = {
    * work-mode project runs under. Absent: every project uses the personal account.
    */
   workClaudeDir?: string
+  /** The agent CLI sessions run by default on this machine (an `AgentId`); absent: Claude Code. */
+  defaultAgent?: string
+  /**
+   * A project's own agent on this machine, by project id, over the default: an agent is a program
+   * installed here, so the choice is never the board repo's.
+   */
+  projectAgents?: Record<string, string>
 }
+
+/** An agent CLI as this machine has it: whether its program is on the PATH, and its version. */
+export type AgentInfo = { id: string; name: string; installed: boolean; version?: string }
 
 export type DiscussIn = 'terminal' | 'desktop'
 

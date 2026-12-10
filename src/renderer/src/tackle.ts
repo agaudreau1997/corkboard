@@ -2,7 +2,8 @@ import { NOT_SIGNED_IN } from '@shared/account'
 import { isDivider, listSort, orderList, sortCards } from '@shared/cardfile'
 import { findCycle, tackleGroups, unmetPrerequisites } from '@shared/tackleorder'
 import type { AppConfig, Card, SessionRef, TackleMode, TackleRequest } from '@shared/types'
-import { actions, api, errorText, isWork, useStore } from './state'
+import { agentOf } from '@shared/agents'
+import { actions, api, boardAgent, errorText, isWork, useStore } from './state'
 
 /**
  * Says why a session didn't start. One the main process refused because the work account's folder
@@ -92,7 +93,7 @@ export async function tackleCards(
   boardPath: string,
   cardIds: string[],
   mode: TackleMode,
-  opts: { split?: 'together' | 'each'; listTitle?: string } = {},
+  opts: { split?: 'together' | 'each'; listTitle?: string; agent?: string } = {},
 ): Promise<void> {
   const board = useStore.getState().boards[boardPath]
   if (!board) return
@@ -143,7 +144,7 @@ export async function tackleCards(
   } else if (opts.split === 'each' && sessions > 1) {
     const ok = await actions.confirm(
       `Start ${sessions} parallel sessions?`,
-      `Each card gets its own Claude Code session in its own git worktree (.claude/worktrees/${isWork(boardPath) ? '<Jira key>' : 'card-<id>'}), each in a terminal tab.${together}${warning}`,
+      `Each card gets its own ${(opts.agent ? agentOf(opts.agent) : boardAgent(boardPath)).name} session in its own git worktree (.claude/worktrees/${isWork(boardPath) ? '<Jira key>' : 'card-<id>'}), each in a terminal tab.${together}${warning}`,
       `Start ${sessions} sessions`,
     )
     if (!ok) return
@@ -182,7 +183,7 @@ export async function discussCards(
   boardPath: string,
   cardIds: string[],
   mode: 'desktop' | 'local',
-  scope: { listTitle?: string; boardTitle?: string } = {},
+  scope: { listTitle?: string; boardTitle?: string; agent?: string } = {},
 ): Promise<void> {
   const board = useStore.getState().boards[boardPath]
   if (!board) return
@@ -219,7 +220,7 @@ export async function untangleCards(boardPath: string, cardIds: string[]): Promi
  * Triages a whole board in one conversation: the cards of each list in board order, then the
  * map-only ideas. Archived lists and cards are left out. The board loads first when it is not open.
  */
-export async function discussBoard(boardPath: string, mode: 'desktop' | 'local'): Promise<void> {
+export async function discussBoard(boardPath: string, mode: 'desktop' | 'local', agent?: string): Promise<void> {
   if (!useStore.getState().boards[boardPath]) await actions.loadBoard(boardPath)
   const board = useStore.getState().boards[boardPath]
   if (!board) return
@@ -229,5 +230,5 @@ export async function discussBoard(boardPath: string, mode: 'desktop' | 'local')
     ...lists.flatMap(list => orderList(live.filter(c => c.list === list.id), listSort(board.meta, list))),
     ...sortCards(live.filter(c => c.list === null)),
   ].map(c => c.id)
-  await discussCards(boardPath, ids, mode, { boardTitle: board.meta.title })
+  await discussCards(boardPath, ids, mode, { boardTitle: board.meta.title, agent })
 }

@@ -50,6 +50,17 @@ describe('card files', () => {
     expect(serializeCard(parseCard(text))).toBe(text)
   })
 
+  it("keeps the agent a session ran, and reads one an older build wrote as Claude Code's", () => {
+    const ran = { id: 'abc', kind: 'local' as const, started: '2026-12-10T10:00:00.000Z', cards: ['RS-886'], agent: 'codex' }
+    const older = { id: 'def', kind: 'local' as const, started: '2026-12-01T10:00:00.000Z', cards: ['RS-886'] }
+    const card: Card = { ...base, sessions: [older, ran] }
+    const text = serializeCard(card)
+    expect(text).toContain('agent: codex')
+    expect(parseCard(text)).toEqual(card)
+    expect(serializeCard(parseCard(text))).toBe(text)
+    expect(parseCard(text).sessions[0].agent).toBeUndefined()
+  })
+
   it('writes the known keys first and leaves empty ones out', () => {
     const text = serializeCard(base)
     expect(text).toBe(
