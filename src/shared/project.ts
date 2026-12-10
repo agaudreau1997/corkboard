@@ -47,10 +47,12 @@ function isTopFolder(value: unknown): value is string {
 
 /**
  * The project's main board among its top-level boards (in the side panel's order, by title): the
- * one `project.json` names while it exists, else the only one, else the first.
+ * one `project.json` names while it exists, else the only one, else the first. An archived board
+ * is passed over (one archived by hand while it was the main one included), unless every board is.
  */
-export function mainBoardOf(settings: ProjectSettings, topLevel: { path: string }[]): string | undefined {
-  return topLevel.find(b => b.path === settings.board)?.path ?? topLevel[0]?.path
+export function mainBoardOf(settings: ProjectSettings, topLevel: { path: string; archived?: boolean }[]): string | undefined {
+  const live = topLevel.filter(b => !b.archived)
+  return (live.find(b => b.path === settings.board) ?? live[0] ?? topLevel[0])?.path
 }
 
 /**

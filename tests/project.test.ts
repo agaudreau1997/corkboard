@@ -73,6 +73,13 @@ describe('project.json', () => {
     expect(mainBoardOf({ board: 'x' }, [])).toBeUndefined()
   })
 
+  it('passes over an archived board for the main one, unless every board is', () => {
+    const top = [{ path: 'qa', archived: true }, { path: 'ogc' }]
+    expect(mainBoardOf({}, top)).toBe('ogc')
+    expect(mainBoardOf({ board: 'qa' }, top)).toBe('ogc')
+    expect(mainBoardOf({}, [{ path: 'qa', archived: true }])).toBe('qa')
+  })
+
   it('lists the main board’s children, then the other top-level boards, under the project', () => {
     type Node = { path: string; children: Node[] }
     const node = (path: string, children: Node[] = []): Node => ({ path, children })

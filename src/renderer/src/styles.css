@@ -1604,6 +1604,21 @@ button.copy-id:hover {
   min-height: 0;
 }
 
+/* An archived board, over its table: what it is, and the way back. */
+.archived-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-3);
+  font-size: 13px;
+}
+
+.archived-banner > .muted {
+  flex: 1;
+}
+
 .table-toolbar {
   display: flex;
   gap: 16px;
@@ -2949,6 +2964,16 @@ button.danger-fill:hover {
 
 .theme-pointer .muted {
   flex: 1;
+}
+
+/* The project's archived boards, folded under one quieter row after its boards. */
+.archived-row .tree-title,
+.archived-board .tree-title {
+  color: var(--muted);
+}
+
+.archived-board.active .tree-title {
+  color: var(--text);
 }
 
 .guide-offer {

@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import { cardMatcher } from '@shared/search'
-import { actions, projectIdOf, useStore, type ViewMode, NONE } from '../state'
+import { actions, findNode, projectIdOf, useStore, type ViewMode, NONE } from '../state'
 import { ProjectMark } from './ProjectMark'
 import { KanbanView } from './KanbanView'
 import { MapView } from './MapView'
@@ -21,6 +21,9 @@ export function BoardPane({ path }: { path: string }) {
   const selected = useStore(s => s.selected[path] ?? NONE)
   const repoRows = useStore(s => (s.repo?.path === path ? s.repo.statuses.length : 0))
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
+  // Archived, itself or with a parent board: only the table shows it, under a banner.
+  const node = useStore(s => findNode(s.tree, path))
+  const archived = !!node?.archived
   const [filter, setFilter] = useState('')
   const filterInput = useRef<HTMLInputElement>(null)
 
@@ -56,6 +59,8 @@ export function BoardPane({ path }: { path: string }) {
               role="tab"
               aria-selected={view === v.id}
               className={view === v.id ? 'on' : ''}
+              disabled={archived && v.id !== 'table'}
+              title={archived && v.id !== 'table' ? 'An archived board opens in the table only' : undefined}
               onClick={() => actions.setView(path, v.id)}
             >
               {v.label}
@@ -139,10 +144,40 @@ export function BoardPane({ path }: { path: string }) {
           </button>
         </div>
       </header>
-      {view === 'board' && <KanbanView board={board} matches={matches} />}
-      {view === 'map' && <MapView board={board} matches={matches} />}
-      {view === 'table' && <TableView board={board} matches={matches} />}
+      {archived && <ArchivedBanner path={path} self={!!node?.archivedSelf} />}
+      {view === 'board' && !archived && <KanbanView board={board} matches={matches} />}
+      {view === 'map' && !archived && <MapView board={board} matches={matches} />}
+      {(view === 'table' || archived) && <TableView key={String(archived)} board={board} matches={matches} archivedBoard={archived} />}
       <RepoPanel path={path} repos={board.repos} />
     </section>
+  )
+}
+
+/**
+ * Says an archived board is archived, and restores it. A child board archived with its parent
+ * names the parent instead: the restore is the parent's.
+ */
+function ArchivedBanner({ path, self }: { path: string; self: boolean }) {
+  const parent = useStore(s => {
+    if (self) return undefined
+    const nodes = []
+    for (let at = path; at.includes('/'); ) {
+      at = at.slice(0, at.lastIndexOf('/'))
+      nodes.push(findNode(s.tree, at))
+    }
+    return nodes.find(n => n?.archivedSelf)
+  })
+  return (
+    <div className="archived-banner" role="status">
+      <strong>Archived</strong>
+      {self ? (
+        <>
+          <span className="muted">Out of the side panel and the menus; its cards are as they were left.</span>
+          <button onClick={() => void actions.archiveBoard(path, false)}>Restore</button>
+        </>
+      ) : (
+        <span className="muted">With {parent ? `“${parent.title}”` : 'its parent board'}: restoring that one brings this one back.</span>
+      )}
+    </div>
   )
 }

@@ -9,11 +9,14 @@ import type { MenuItem } from './components/ContextMenu'
 import { discussCards, discussMode, tackleCards, untangleCards } from './tackle'
 import { actions, api, findNode, flatten, isWork, projectIdOf, useStore } from './state'
 
-/** Every other board as "Parent / Child" (behind its project's name when there are several). */
+/**
+ * Every other board as "Parent / Child" (behind its project's name when there are several), the
+ * archived ones left out: nothing moves onto a retired board.
+ */
 function otherBoards(current: string): { node: BoardNode; label: string; lists: ListDef[] }[] {
   const { tree, projects } = useStore.getState()
   return flatten(tree)
-    .filter(n => n.path !== current)
+    .filter(n => n.path !== current && !n.archived)
     .map(node => {
       const parts = node.path.split('/')
       let label = parts.map((_, i) => findNode(tree, parts.slice(0, i + 1).join('/'))?.title ?? parts[i]).join(' / ')

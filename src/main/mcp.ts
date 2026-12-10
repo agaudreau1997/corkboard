@@ -182,7 +182,7 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
   mcp.registerTool(
     'list_boards',
     {
-      description: 'The projects open in Corkboard and their boards: each board key, card id prefix, lists (id and title) and flow (the doing and done lists).',
+      description: 'The projects open in Corkboard and their boards: each board key, card id prefix, lists (id and title) and flow (the doing and done lists). An archived board is marked archived: its cards can be read, not added to or moved.',
       annotations: { readOnlyHint: true },
     },
     () => run(() => tools.listBoards()),
@@ -208,7 +208,7 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
   mcp.registerTool(
     'search_cards',
     {
-      description: 'Cards whose id or title contains the query (any case), on one board or all of them, optionally in one list. Archived cards only with archived: true.',
+      description: "Cards whose id or title contains the query (any case), on one board or all of them, optionally in one list. Archived cards only with archived: true; over all boards, an archived board's cards count as archived.",
       inputSchema: {
         query: z.string().optional(),
         board: z.string().optional().describe('A board key, from list_boards.'),

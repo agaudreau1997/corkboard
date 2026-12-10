@@ -370,6 +370,39 @@ describe('BoardStore', () => {
     expect(store.tree().map(n => n.path)).toEqual(['game'])
   })
 
+  it('archives a board and its child boards, keeps its key taken, and restores it as it was', async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const main = await store.createBoard('', 'OGC', 'OGC')
+    const qa = await store.createBoard('', 'QA', 'QA')
+    const sub = await store.createBoard(qa, 'Smoke', 'SMK')
+    await store.createCard(qa, { title: 'x', list: 'todo' })
+    await store.createCard(qa, { title: 'y', list: 'todo' })
+    await store.updateCard(qa, 'QA-2', { archived: true })
+    const before = readFileSync(path.join(root, qa, 'board.json'), 'utf8')
+
+    await store.archiveBoard(qa, true)
+    expect(JSON.parse(readFileSync(path.join(root, qa, 'board.json'), 'utf8')).archived).toBe(true)
+    expect([main, qa, sub].map(p => store.isArchived(p))).toEqual([false, true, true])
+    const nodes = new Map(store.tree().flatMap(n => [n, ...n.children]).map(n => [n.path, n]))
+    expect(nodes.get(qa)).toMatchObject({ archived: true, archivedSelf: true })
+    expect(nodes.get(sub)).toMatchObject({ archived: true })
+    expect(nodes.get(sub)!.archivedSelf).toBeUndefined()
+    expect(nodes.get(main)!.archived).toBeUndefined()
+    // Its key and its child's stay taken: their ids are in commits.
+    expect(store.uniqueKey('QA')).toBe('QA2')
+    expect(store.uniqueKey('SMK')).toBe('SMK2')
+    // Read again from disk, it is still archived.
+    const again = new BoardStore(root)
+    await again.init()
+    expect(again.isArchived(sub)).toBe(true)
+
+    await store.archiveBoard(qa, false)
+    expect(readFileSync(path.join(root, qa, 'board.json'), 'utf8')).toBe(before)
+    expect(store.isArchived(sub)).toBe(false)
+    expect(store.board(qa).cards.map(c => !!c.archived)).toEqual([false, true])
+  })
+
   it('deletes a board whose cards are all archived without force', async () => {
     const store = new BoardStore(root)
     await store.init()
