@@ -12,6 +12,7 @@ import { findCycle } from '@shared/tackleorder'
 import { applyFormat, continueList, editOf, FORMATS, formatForKey, indentItems, type TextState } from '@shared/mdformat'
 import { actions, api, commitsFor, listColor, localTime, projectIdOf, useStore } from '../state'
 import { openContextMenu } from './ContextMenu'
+import { LabelEditor } from './Labels'
 
 type IndexEntry = { id: string; title: string; boardPath: string; boardTitle: string }
 
@@ -240,6 +241,8 @@ function Drawer({ board, card }: { board: LoadedBoard; card: Card }) {
             />
           </div>
         )}
+
+        <LabelEditor board={board} card={card} save={save} />
 
         {(board.repos?.length ?? 0) > 1 && <CardRepos board={board} card={card} save={save} />}
 

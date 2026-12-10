@@ -8,10 +8,12 @@
 import { useEffect, useState } from 'react'
 import { cardNumber, isDivider } from '@shared/cardfile'
 import { dueDay } from '@shared/due'
+import { labelToAdd, offeredLabels } from '@shared/labels'
 import { findCycle, unmetPrerequisites } from '@shared/tackleorder'
 import type { Card } from '@shared/types'
 import type { CardChange } from '../repo/editor'
 import type { Linked } from '../repo/linked'
+import { hueStyle } from './CardFace'
 import { formatDue } from './parts'
 import './carddetails.css'
 
@@ -105,17 +107,21 @@ function Labels(props: { card: Card; cards: Card[]; canChange: boolean; busy: bo
     setTyped('')
   }, [card.labels.join()])
   if (!canChange && !card.labels.length) return null
-  // The board's labels in use, the most used first, that the card doesn't have yet.
-  const uses = new Map<string, number>()
-  for (const c of cards) if (!c.archived) for (const l of c.labels) uses.set(l, (uses.get(l) ?? 0) + 1)
-  const offered = [...uses.keys()].filter(l => !card.labels.includes(l)).sort((a, b) => uses.get(b)! - uses.get(a)! || a.localeCompare(b))
-  const add = (label: string) => label.trim() && onChange({ labels: { add: [label.trim()] } })
+  // The board's labels in use, the most used first, that the card doesn't have yet: the desktop's.
+  const offered = offeredLabels(card, cards, typed)
+  // A label typed in another case than the board's is the board's.
+  const add = (text: string) => {
+    const label = labelToAdd(text, cards)
+    if (!label) return
+    if (card.labels.some(l => l.toLowerCase() === label.toLowerCase())) setTyped('')
+    else onChange({ labels: { add: [label] } })
+  }
   return (
     <section>
       <h3>Labels</h3>
       <div className="label-chips">
         {card.labels.map(l => (
-          <span key={l} className="chip label">
+          <span key={l} className="chip label label-pill" style={hueStyle(l)}>
             {l}
             {canChange && (
               <button type="button" className="remove" aria-label={`Remove the label ${l}`} disabled={busy} onClick={() => onChange({ labels: { remove: [l] } })}>
@@ -149,7 +155,7 @@ function Labels(props: { card: Card; cards: Card[]; canChange: boolean; busy: bo
           {offered.length > 0 && (
             <div className="label-chips">
               {offered.map(l => (
-                <button key={l} type="button" className="chip offer" disabled={busy} onClick={() => add(l)}>
+                <button key={l} type="button" className="chip offer label-pill" style={hueStyle(l)} disabled={busy} onClick={() => add(l)}>
                   {l}
                 </button>
               ))}

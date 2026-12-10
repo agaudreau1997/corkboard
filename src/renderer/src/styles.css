@@ -1308,6 +1308,129 @@ code,
   background: var(--card-edit);
 }
 
+/* A card's labels (Labels.tsx): small pills, each tinted with a hue taken from its name
+   (`labelHue`, set as --label-hue) and mixed with the theme's card and text colours, so a label
+   reads the same on every machine and stays legible on a dark theme or a light one. */
+.card-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.label-pill {
+  --label-tint: hsl(var(--label-hue, 210) 65% 58%);
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--label-tint) 45%, transparent);
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--label-tint) 20%, var(--card));
+  color: color-mix(in srgb, var(--label-tint) 45%, var(--text));
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.label-pill.on {
+  border-color: var(--label-tint);
+  background: color-mix(in srgb, var(--label-tint) 38%, var(--card));
+  color: var(--text);
+}
+
+.label-pill button {
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.label-pill .label-name {
+  overflow: hidden;
+  padding: 0 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.label-pill .label-name:hover {
+  text-decoration: underline;
+}
+
+.label-pill .label-remove {
+  margin: 0 3px 0 -4px;
+  padding: 0 3px;
+  opacity: 0.7;
+}
+
+.label-pill .label-remove:hover {
+  opacity: 1;
+}
+
+.label-more {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.labels-row .card-labels {
+  margin-top: 0;
+}
+
+.labels-row .label-pill {
+  font-size: 12px;
+}
+
+.label-editor {
+  flex: 1;
+  min-width: 0;
+}
+
+.label-add,
+.label-offer {
+  padding: 0 8px;
+  border: 1px dashed var(--line-2);
+  border-radius: 99px;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.label-offer {
+  --label-tint: hsl(var(--label-hue, 210) 65% 58%);
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--label-tint) 45%, transparent);
+  color: color-mix(in srgb, var(--label-tint) 45%, var(--text));
+}
+
+.label-add:hover,
+.label-offer:hover {
+  background: var(--hover);
+}
+
+.label-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.label-picker input {
+  flex: 1;
+  min-width: 140px;
+}
+
+.label-picker .offered {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.labels-cell .label-pill {
+  margin: 1px 4px 1px 0;
+}
+
 .card-meta {
   display: flex;
   flex-wrap: wrap;

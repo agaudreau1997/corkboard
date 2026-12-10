@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useRef } from 'react'
 import { cardMatcher } from '@shared/search'
 import { actions, projectIdOf, useStore, type ViewMode, NONE } from '../state'
 import { ProjectMark } from './ProjectMark'
@@ -21,7 +21,7 @@ export function BoardPane({ path }: { path: string }) {
   const selected = useStore(s => s.selected[path] ?? NONE)
   const repoRows = useStore(s => (s.repo?.path === path ? s.repo.statuses.length : 0))
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
-  const [filter, setFilter] = useState('')
+  const filter = useStore(s => s.filters[path] ?? '')
   const filterInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -68,7 +68,7 @@ export function BoardPane({ path }: { path: string }) {
           type="search"
           placeholder="Filter cards (Ctrl+F)"
           value={filter}
-          onChange={e => setFilter(e.target.value)}
+          onChange={e => actions.setFilter(path, e.target.value)}
         />
         <div className="spacer" />
         {selected.length > 0 && (

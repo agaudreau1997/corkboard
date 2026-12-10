@@ -43,6 +43,7 @@ import { useGrabScroll } from '../grabScroll'
 import { cardMenu, listMenu } from '../menus'
 import { actions, api, commitsFor, listColor, NONE, useStore } from '../state'
 import { openContextMenu } from './ContextMenu'
+import { FaceLabels } from './Labels'
 
 const COLUMN_LIMIT = 60
 /** Drop zones in the tray that slides up while a card is dragged. */
@@ -814,6 +815,7 @@ export function CardFace({
       ) : (
         <div className="card-title">{card.title}</div>
       )}
+      <FaceLabels boardPath={board.path} labels={card.labels} />
       <div className="card-meta">
         <span className="card-id">{card.id}</span>
         {badges.map(b => (

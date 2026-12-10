@@ -17,6 +17,8 @@ export const SPARE = { path: 'old-prototype', title: 'Old prototype', key: 'OP',
 export const TO_FIX = 'MB-201'
 /** A card in Done that a commit in the scratch code repo names. */
 export const COMMITTED = 'MB-202'
+/** The labels the fixture's two labelled cards start with: `bug` on both, the rest on one. */
+export const LABELS = { [TO_FIX]: ['bug', 'rover'], [COMMITTED]: ['audio', 'bug'] }
 /** Two cards of To do, the second to be done after the first: a parallel tackle gives them one session. */
 export const ORDERED = { first: 'MB-2', then: 'MB-3' }
 
@@ -71,6 +73,7 @@ function writeBoard(root, stamp, spec, lists, cards, extra = {}) {
       ...(card.archived ? ['archived: true'] : []),
       ...(card.after ? [`after: [${card.after.join(', ')}]`] : []),
       ...(card.jira ? [`jira: ${card.jira}`] : []),
+      ...(card.labels ? [`labels: [${card.labels.join(', ')}]`] : []),
     ]
     writeFileSync(path.join(dir, 'cards', `${id}.md`), `---\n${front.join('\n')}\n---\n${card.body ? `\n${card.body}\n` : ''}`)
   }
@@ -128,11 +131,11 @@ export function writeFixture(root) {
       ...many('todo', 3).map((card, i) => (i === 2 ? { ...card, after: [ORDERED.first] } : card)),
       ...many('todo', 4, { archived: true, from: 3 }),
       ...many('doing', 3, { archived: true, from: 7 }),
-      { id: TO_FIX, list: 'tofix', title: 'The rover gets stuck under the hangar ramp', body: STUCK_BODY },
+      { id: TO_FIX, list: 'tofix', title: 'The rover gets stuck under the hangar ramp', body: STUCK_BODY, labels: LABELS[TO_FIX] },
       ...many('tofix', 3, { archived: true, from: 10 }),
       // Past the 60 cards a list shows before *Show all*.
       ...many('done', 74, { from: 13 }),
-      { id: COMMITTED, list: 'done', title: 'Give the drill a sound of its own' },
+      { id: COMMITTED, list: 'done', title: 'Give the drill a sound of its own', labels: LABELS[COMMITTED] },
       ...many('tutorial', 8, { from: 2 }),
       ...many('alpha', 9, { from: 20 }),
       { list: 'alpha', title: '-----' },

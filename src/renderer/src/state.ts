@@ -96,6 +96,8 @@ type State = UiPrefs & {
   boards: Record<string, LoadedBoard>
   commits: Record<string, CodeCommit[]>
   selected: Record<string, string[]>
+  /** Per board, the text of its filter (`cardMatcher`): typed, or set by a click on a label. */
+  filters: Record<string, string>
   /** Per board, the card last Ctrl- or Shift-clicked: where a Shift-click's range starts. */
   anchor: Record<string, string>
   openCard: { boardPath: string; id: string } | null
@@ -139,6 +141,7 @@ export const useStore = create<State>(() => ({
   boards: {},
   commits: {},
   selected: {},
+  filters: {},
   anchor: {},
   openCard: null,
   terminals: [],
@@ -579,6 +582,10 @@ export const actions = {
       const { [boardPath]: _, ...anchor } = s.anchor
       return { selected: { ...s.selected, [boardPath]: [] }, anchor }
     })
+  },
+
+  setFilter(boardPath: string, text: string) {
+    set(s => ({ filters: { ...s.filters, [boardPath]: text } }))
   },
 
   openCard(boardPath: string, id: string) {

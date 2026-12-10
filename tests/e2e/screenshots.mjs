@@ -46,8 +46,9 @@ const SHOWN = {
   quit: 'MB-305',
 }
 
-function cardFile({ id, title, list, pos, body = '', links = [], sessions = [], updated }) {
+function cardFile({ id, title, list, pos, body = '', labels = [], links = [], sessions = [], updated }) {
   const lines = ['---', `id: ${id}`, `title: ${JSON.stringify(title)}`, `list: ${list}`, `pos: ${pos}`, `created: ${minutesAgo(60 * 24 * 6)}`, `updated: ${updated}`]
+  if (labels.length) lines.push('labels:', ...labels.map(l => `  - ${l}`))
   if (links.length) lines.push('links:', ...links.map(l => `  - ${l}`))
   if (sessions.length) {
     lines.push('sessions:')
@@ -74,6 +75,7 @@ function dressBoards() {
     list: 'doing',
     pos: 1024,
     updated: minutesAgo(12),
+    labels: ['rover', 'lighting'],
     links: [TO_FIX],
     body: [
       'The lights flicker whenever the rover is parked under the hangar roof, and only there.',
@@ -86,8 +88,8 @@ function dressBoards() {
       { id: '9a4e7b21-3c6d-4f80-8b12-5d9e0f1a2c37', kind: 'local-worktree', started: minutesAgo(95), cwd: codeRepo, cards: [SHOWN.headlights], name: `${SHOWN.headlights} Rover headlights flicker inside the hangar` },
     ],
   })
-  write({ id: SHOWN.oxygen, title: 'The oxygen meter reads empty after loading a save', list: 'doing', pos: 2048, updated: minutesAgo(30), body: 'Reload any save made outside: the meter shows 0 until the first breath.' })
-  write({ id: SHOWN.footsteps, title: 'Footsteps on the metal floors', list: 'next', pos: 1024, updated: minutesAgo(200) })
+  write({ id: SHOWN.oxygen, title: 'The oxygen meter reads empty after loading a save', list: 'doing', pos: 2048, updated: minutesAgo(30), labels: ['bug', 'ui'], body: 'Reload any save made outside: the meter shows 0 until the first breath.' })
+  write({ id: SHOWN.footsteps, title: 'Footsteps on the metal floors', list: 'next', pos: 1024, updated: minutesAgo(200), labels: ['audio'] })
   write({ id: SHOWN.pause, title: 'Pause menu that keeps the game running in co-op', list: 'next', pos: 2048, updated: minutesAgo(210), links: [SHOWN.quit] })
   write({ id: SHOWN.quit, title: "Save the rover's position on quit", list: 'next', pos: 3072, updated: minutesAgo(220) })
 
