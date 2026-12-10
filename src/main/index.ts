@@ -29,6 +29,7 @@ import type {
 } from '@shared/types'
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
+import { accountEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
 import { serveImage } from './images'
@@ -185,6 +186,7 @@ async function readSavedConfig(): Promise<AppConfig> {
     ...(saved.discussIn === 'desktop' ? { discussIn: saved.discussIn } : {}),
     ...(saved.order ? { order: saved.order } : {}),
     ...(saved.oneTabPerProject === false ? { oneTabPerProject: false } : {}),
+    ...(saved.workClaudeDir ? { workClaudeDir: saved.workClaudeDir } : {}),
   }
 }
 
@@ -210,6 +212,16 @@ async function writeConfig(update: (config: AppConfig) => AppConfig): Promise<Ap
   await fs.mkdir(app.getPath('userData'), { recursive: true })
   await fs.writeFile(configFile(), `${JSON.stringify(toSave, null, 2)}\n`)
   return next
+}
+
+/** The work account's config folder, when this machine has one (accounts.ts). */
+async function workClaudeDir(): Promise<string | undefined> {
+  return (await readSavedConfig()).workClaudeDir
+}
+
+/** The account a project's `claude` runs under, as environment (accounts.ts). */
+async function accountOf(project: Project): Promise<Record<string, string>> {
+  return accountEnv(!!project.store.settings.work, await workClaudeDir())
 }
 
 function localReposFor(config: AppConfig, id: string): Record<string, string> {
@@ -415,7 +427,7 @@ function registerIpc(): void {
     if (!repo || !existsSync(repo)) {
       throw new Error(`${project.name} has no code folder on this machine to read: set one in its project settings.`)
     }
-    return suggestTheme(repo, project.name)
+    return suggestTheme(repo, project.name, await accountOf(project))
   })
   ipcMain.handle('projects:addGuide', async (_e, id: string) => {
     const project = projects.get(id)
@@ -473,6 +485,12 @@ function registerIpc(): void {
     await writeConfig(c => {
       const { discussIn: _, ...rest } = c
       return where === 'desktop' ? { ...rest, discussIn: where } : rest
+    })
+  })
+  ipcMain.handle('config:setWorkClaudeDir', async (_e, dir: string | null) => {
+    await writeConfig(c => {
+      const { workClaudeDir: _, ...rest } = c
+      return dir?.trim() ? { ...rest, workClaudeDir: dir.trim() } : rest
     })
   })
   ipcMain.handle('config:setOrder', async (_e, patch: SidebarOrder) => {
@@ -620,14 +638,20 @@ function registerIpc(): void {
   ipcMain.handle('updates:check', () => updates?.check())
   ipcMain.handle('updates:install', () => updates?.install())
 
-  ipcMain.handle('pty:create', (_e, opts: { title: string; boardPath?: string; cwd?: string }) => {
+  // A board's shell runs under its project's account, so a `claude` typed there is the one its
+  // sessions get.
+  ipcMain.handle('pty:create', async (_e, opts: { title: string; boardPath?: string; cwd?: string }) => {
     let cwd = opts.cwd
-    if (!cwd && opts.boardPath) {
+    let env: Record<string, string> | undefined
+    if (opts.boardPath) {
       const { project } = projectOf(opts.boardPath)
-      const repo = codeRepoOf(opts.boardPath)
-      cwd = repo && existsSync(repo) ? repo : project.root
+      env = await accountOf(project)
+      if (!cwd) {
+        const repo = codeRepoOf(opts.boardPath)
+        cwd = repo && existsSync(repo) ? repo : project.root
+      }
     }
-    return ptys.create({ title: opts.title, cwd: cwd ?? os.homedir(), kind: 'shell', boardKey: opts.boardPath })
+    return ptys.create({ title: opts.title, cwd: cwd ?? os.homedir(), kind: 'shell', boardKey: opts.boardPath, env })
   })
   // A board's runs: one terminal per code repo that names a command, in that repo's main checkout,
   // ending with the command.
@@ -672,7 +696,7 @@ function registerIpc(): void {
   const open = (url: string) => shell.openExternal(url)
   ipcMain.handle('tackle:start', async (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
-    return tackle({ ...req, boardPath: rel }, project.store, ptys, open, req.boardPath, await mcpReady, companionMod)
+    return tackle({ ...req, boardPath: rel }, project.store, ptys, open, req.boardPath, await mcpReady, companionMod, await workClaudeDir())
   })
   ipcMain.handle('tackle:prompt', (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
@@ -680,7 +704,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('tackle:resume', async (_e, key: string, ref: SessionRef) => {
     const { project, rel } = projectOf(key)
-    return resume(project.store, ptys, rel, ref, open, key, await mcpReady, companionMod)
+    return resume(project.store, ptys, rel, ref, open, key, await mcpReady, companionMod, await workClaudeDir())
   })
   ipcMain.handle('tackle:openInDesktop', (_e, ref: SessionRef) => openInDesktop(ref, open))
 

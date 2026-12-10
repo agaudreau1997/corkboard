@@ -145,7 +145,7 @@ writeFileSync(
     // The session's own environment, for the companion mod's variables. Written for the calls
     // sessionCalls() keeps and no others (a --version probe, a headless -p of a suggestion), so
     // the two files line up.
-    "const mine = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('CORKBOARD_') || k === 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS'))",
+    "const mine = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('CORKBOARD_') || k === 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS' || k === 'CLAUDE_CONFIG_DIR'))",
     `if (argv[0] !== '--version' && argv[0] !== '-p') appendFileSync(${JSON.stringify(envLog)}, JSON.stringify(mine) + '\\n')`,
     "const cloud = argv[0] === '--cloud'",
     "let prompt = 'none'",
@@ -295,6 +295,10 @@ async function mcpTool(url, token, name, args) {
 }
 
 const packaged = process.env.CORKBOARD_E2E_EXECUTABLE
+// The work account's config folder the settings are given; the app starts with no account folder
+// of its own, as a personal session's environment then shows none.
+const workClaudeDir = path.join(scratch, 'claude-work')
+const { CLAUDE_CONFIG_DIR: _ownConfigDir, ...appEnv } = process.env
 // Launched twice: the second time checks what this machine remembers (the side panel's order and
 // its rail) after a quit.
 const launchApp = () => electron.launch({
@@ -303,7 +307,7 @@ const launchApp = () => electron.launch({
   ...(packaged ? { executablePath: path.resolve(packaged), args: [] } : { args: [appDir] }),
   cwd: appDir,
   env: {
-    ...process.env,
+    ...appEnv,
     CORKBOARD_ROOT: root,
     CORKBOARD_USER_DATA: path.join(scratch, 'profile'),
     CORKBOARD_HIDDEN: process.env.CORKBOARD_HIDDEN ?? '1',
@@ -1803,7 +1807,7 @@ try {
   check((await settings.getByRole('heading', { level: 2 }).textContent()) === 'Corkboard settings', "the gear in the side panel's header opens the app's settings, named so")
   check(await settings.getByRole('checkbox', { name: 'Desktop notifications' }).isChecked(), 'desktop notifications are on to begin with')
   await settings.getByRole('button', { name: 'Browse…' }).click()
-  check(!!(await until(async () => (await settings.locator('input:not([type=checkbox])').inputValue()) === fakeNotify)), 'Browse… fills in the notification program')
+  check(!!(await until(async () => (await settings.getByLabel(/Notification program/).inputValue()) === fakeNotify)), 'Browse… fills in the notification program')
   await settings.getByRole('button', { name: 'Try it' }).click()
   check(!!(await until(async () => (await settings.locator('.notify-try.success').count()) === 1, 10000)), 'Try it runs it and says so')
   check(notifications().some(l => l.startsWith('test shell')), 'and the program got the test event')
@@ -1811,12 +1815,15 @@ try {
   const discussSetting = settings.getByRole('combobox', { name: /Discuss opens in/ })
   check((await discussSetting.inputValue()) === 'terminal', 'Discuss opens in a terminal to begin with')
   await discussSetting.selectOption('desktop')
+  check((await settings.getByLabel(/Work Claude account/).inputValue()) === '', 'no work Claude account to begin with')
+  await settings.getByLabel(/Work Claude account/).fill(workClaudeDir)
   await settings.getByRole('button', { name: 'Save' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
   const savedConfig = JSON.parse(readFileSync(path.join(scratch, 'profile', 'config.json'), 'utf8'))
   const savedNotify = savedConfig.notify
   check(savedNotify?.command === fakeNotify && savedNotify.desktop === undefined, 'Save keeps it in the app config, desktop notifications left on')
   check(savedConfig.discussIn === 'desktop', 'and where Discuss opens')
+  check(savedConfig.workClaudeDir === workClaudeDir, 'and the work account\'s folder')
 
   // With Claude desktop picked, the drawer's Discuss opens there, and the menus offer it first.
   const deskTalkCard = page.locator('.column[data-list="todo"] .card').first()
@@ -2463,12 +2470,21 @@ try {
   check(keyedArgs[keyedArgs.indexOf('-w') + 1] === KEYED.jira, `the worktree is named ${KEYED.jira}, the key in its own case (got ${keyedArgs[keyedArgs.indexOf('-w') + 1]})`)
   check(keyedArgs.includes('--plugin-dir'), "a work project's session gets the mod too")
   check((sessionEnvs()[callsBeforeWork] ?? {}).CORKBOARD_WORK === '1', 'and an environment saying it is a work one')
+  check((sessionEnvs()[callsBeforeWork] ?? {}).CLAUDE_CONFIG_DIR === workClaudeDir, `it runs under the work account (${(sessionEnvs()[callsBeforeWork] ?? {}).CLAUDE_CONFIG_DIR})`)
   const keyedPrompt = keyedArgs.at(-2) ?? ''
   check(keyedPrompt.startsWith(`Tackle ${KEYED.jira} from the task board: ${KEYED.title}`), 'the prompt opens with the Jira key')
   check(keyedPrompt.includes(`Name the Jira key ${KEYED.jira} in every commit message`) && keyedPrompt.includes('Never write a card id of the task board'), 'and carries the work-mode rule')
   const workIds = text => text.replace(path.join(workRoot, WORK.path, 'cards', `${KEYED.id}.md`), '').replace(path.join(workRoot, WORK.path, 'cards', `${UNKEYED.id}.md`), '').match(new RegExp(`\\b${WORK.key}-\\d+\\b`, 'g')) ?? []
   check(workIds(keyedPrompt).length === 0, `no card id in the prompt but in the file path (${workIds(keyedPrompt).join(' ') || 'none'})`)
   check(!keyedPrompt.includes('Put a `Card:') && keyedPrompt.includes('asks for `Card:` trailers: put none'), 'and asks for no Card: trailer, overriding the CLAUDE.md that does')
+  // A shell opened on the work board is the work account's too, so a `claude` typed there matches.
+  if (process.platform !== 'win32') {
+    await page.locator('.terminal-tabs').getByTitle('New shell').click()
+    await sleep(1500)
+    await page.keyboard.type('echo "cfg=$CLAUDE_CONFIG_DIR"\n')
+    const workShell = await until(async () => (await page.locator('.xterm-rows').allTextContents()).some(t => t.includes(`cfg=${workClaudeDir}`)), 10000)
+    check(workShell, "a work board's shell tab runs under the work account")
+  }
   // Without a key: the session asks for one; the worktree is named after the title.
   const unkeyedCard = page.locator(`.card[data-card="${UNKEYED.id}"]`)
   await unkeyedCard.click()
@@ -2653,6 +2669,7 @@ try {
   check(reposPrompt.includes(`This work spans 2 code repos:\n- game (${path.join(codeRepo, '.claude', 'worktrees', reposTree)}; you start here): the game\n- engine (${engineTree}): the engine fork the game runs on`), 'the prompt names each repo, its worktree and what it is')
   check(reposPrompt.includes(`trailer on every commit you make for this card, in every one of the code repos above`), 'and puts the trailer in every one of them')
   check((sessionEnvs()[callsBeforeRepos] ?? {}).CORKBOARD_REPOS === engineTree, "the mod's environment names the other repo")
+  check(!('CLAUDE_CONFIG_DIR' in (sessionEnvs()[callsBeforeRepos] ?? {})), 'and a personal project\'s session runs under the usual account, a work one set or not')
   check(!!(await until(() => readFileSync(cardFileOf(COMMITTED), 'utf8').includes(`- ${engineTree}`))), 'the card records the folder for a resume')
   // Kept to the engine: its session starts there, alone.
   await repoChips.filter({ hasText: 'engine' }).click()

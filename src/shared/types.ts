@@ -347,6 +347,11 @@ export type AppConfig = {
    * so a config written before it gets it; only `false` is written.
    */
   oneTabPerProject?: boolean
+  /**
+   * The work Claude account's config folder (`CLAUDE_CONFIG_DIR`), which every session of a
+   * work-mode project runs under. Absent: every project uses the personal account.
+   */
+  workClaudeDir?: string
 }
 
 export type DiscussIn = 'terminal' | 'desktop'

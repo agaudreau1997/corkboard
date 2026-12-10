@@ -20,6 +20,7 @@ const api: CorkboardApi = {
     tryNotify: command => invoke('config:tryNotify', command),
     setOneTabPerProject: on => invoke('config:setOneTabPerProject', on),
     setOrder: patch => invoke('config:setOrder', patch),
+    setWorkClaudeDir: dir => invoke('config:setWorkClaudeDir', dir),
   },
   projects: {
     list: () => invoke('projects:list'),

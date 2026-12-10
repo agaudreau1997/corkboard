@@ -770,6 +770,8 @@ function AppSettings() {
   const [command, setCommand] = useState(saved?.command ?? '')
   const [discussIn, setDiscussIn] = useState<DiscussIn>(useStore.getState().config?.discussIn ?? 'terminal')
   const desktopApp = useStore(s => s.desktop)
+  const savedWorkDir = useStore(s => s.config?.workClaudeDir ?? '')
+  const [workDir, setWorkDir] = useState(savedWorkDir)
   const [tried, setTried] = useState<{ command: string; error: string | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const tryIt = async () => {
@@ -785,6 +787,7 @@ function AppSettings() {
       await actions.setNotify({ desktop, command, permission })
       if (oneTab !== savedOneTab) await actions.setOneTabPerProject(oneTab)
       await actions.setDiscussIn(discussIn)
+      if (workDir.trim() !== savedWorkDir) await actions.setWorkClaudeDir(workDir)
       actions.setModal(null)
     } catch (error) {
       actions.toast((error as Error).message, 'error')
@@ -816,6 +819,37 @@ function AppSettings() {
           {desktopApp
             ? 'Claude desktop falls back to a terminal on a machine without it.'
             : "The Claude desktop app isn't found on this machine, so Discuss opens in a terminal whichever is picked."}
+        </small>
+      </label>
+      <label className="field">
+        <span>
+          Work Claude account <MachineOnly />
+        </span>
+        <div className="input-row">
+          <input
+            value={workDir}
+            placeholder="(none: every project uses your usual account)"
+            spellCheck={false}
+            onChange={e => setWorkDir(e.target.value)}
+          />
+          <button
+            type="button"
+            className="small"
+            aria-label="Choose the work account's folder"
+            onClick={async () => {
+              const folder = await api.config.pickFolder("The work Claude account's config folder")
+              if (folder) setWorkDir(folder)
+            }}
+          >
+            Browse…
+          </button>
+        </div>
+        <small className="muted">
+          A Claude Code config folder of its own (<code>CLAUDE_CONFIG_DIR</code>): its login, settings, plugins and{' '}
+          <code>CLAUDE.md</code>. Every session of a work-mode project runs under it, its shell tabs too; other projects
+          keep your usual account. Sign in to it once with <code>CLAUDE_CONFIG_DIR=&lt;folder&gt; claude auth login</code>.
+          Claude desktop can't be told which account to use: a tackle or a discussion opened there runs under whoever is
+          signed in to it.
         </small>
       </label>
       <div className="field">

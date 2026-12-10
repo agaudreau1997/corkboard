@@ -45,6 +45,8 @@ export type CorkboardApi = {
     tryNotify(command: string): Promise<string | null>
     /** One board tab per project, or a tab per board (this machine's). */
     setOneTabPerProject(on: boolean): Promise<void>
+    /** The work Claude account's config folder (this machine's); null or empty: none. */
+    setWorkClaudeDir(dir: string | null): Promise<void>
     /** Replaces the parts of the side panel's order given (this machine's); an empty list clears one. */
     setOrder(patch: SidebarOrder): Promise<void>
   }
