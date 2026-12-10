@@ -367,9 +367,11 @@ function projectMenu(project: ProjectNode): MenuItem[] {
       onSelect: () => actions.setModal({ kind: 'projectSettings', id: project.id }),
     },
     { label: 'Open the board repo folder', onSelect: () => api.shell.openPath(project.root) },
-    ...(project.guide
-      ? []
-      : [{ label: 'Add a CLAUDE.md', hint: 'the card format, for Claude', onSelect: () => void actions.addGuide(project.id) }]),
+    ...(!project.guide
+      ? [{ label: 'Add a CLAUDE.md', hint: 'the card format, for Claude', onSelect: () => void actions.addGuide(project.id) }]
+      : project.agentsGuide
+        ? []
+        : [{ label: 'Add an AGENTS.md', hint: 'points other agents to CLAUDE.md', onSelect: () => void actions.addGuide(project.id) }]),
     'separator',
     {
       label: 'Remove from Corkboard…',

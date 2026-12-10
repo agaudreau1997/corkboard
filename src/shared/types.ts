@@ -440,6 +440,8 @@ export type ProjectNode = {
   theme?: ProjectTheme
   /** Whether the repo has its CLAUDE.md (the card format, for sessions and hand edits). */
   guide: boolean
+  /** Whether it has the AGENTS.md that points other agents to that CLAUDE.md. */
+  agentsGuide?: boolean
   /** Work mode (`project.json`): its sessions keep card ids out of the code repo and name Jira keys. */
   work: boolean
   /** Its icon (`project.json`), a data URI; without one the project shows its colour swatch. */

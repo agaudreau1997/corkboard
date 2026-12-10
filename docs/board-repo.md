@@ -1,12 +1,13 @@
 # The board repo
 
-Corkboard keeps no database. A project's boards are a git repo of plain files: folders, JSON and Markdown, which people and Claude sessions read and edit by hand as readily as the app does. The `CLAUDE.md` the app offers a board repo describes the same format for the sessions it starts.
+Corkboard keeps no database. A project's boards are a git repo of plain files: folders, JSON and Markdown, which people and Claude sessions read and edit by hand as readily as the app does. The `CLAUDE.md` the app offers a board repo describes the same format for the sessions it starts; the `AGENTS.md` beside it, which agents other than Claude Code read by themselves, only points to it, so there is one guide to keep. The prompts name the guide by its path, whichever agent a session runs.
 
 ## Layout
 
 ```
 moon-base/                  the board repo
-├── CLAUDE.md               the card format, for Claude sessions and hand edits
+├── CLAUDE.md               the card format, for agent sessions and hand edits
+├── AGENTS.md               a pointer to CLAUDE.md, for Codex and Antigravity (optional)
 ├── theme.json              the project's colours (optional)
 ├── project.json            the project's settings: work mode, main board, icon (optional)
 └── game/                   a board

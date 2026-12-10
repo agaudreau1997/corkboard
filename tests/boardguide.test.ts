@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { boardGuide } from '@shared/boardguide'
+import { agentsPointer, boardGuide } from '@shared/boardguide'
 import { discussPrompt, tacklePrompt } from '@shared/prompts'
 import type { BoardMeta, Card } from '@shared/types'
 import { prepareBoardRepo } from '../src/main/projects'
@@ -51,6 +51,25 @@ describe('the board guide', () => {
     const root = path.join(dir, 'boards')
     await prepareBoardRepo(root)
     expect(existsSync(path.join(root, 'README.md'))).toBe(true)
+    expect(readFileSync(path.join(root, 'CLAUDE.md'), 'utf8')).toBe(boardGuide('boards'))
+  })
+
+  it('a new board repo gets an AGENTS.md pointing other agents to it', async () => {
+    const root = path.join(dir, 'boards')
+    await prepareBoardRepo(root)
+    const pointer = readFileSync(path.join(root, 'AGENTS.md'), 'utf8')
+    expect(pointer).toBe(agentsPointer('boards'))
+    expect(pointer).toContain('[CLAUDE.md](CLAUDE.md)')
+    expect(pointer).toContain('never commit, pull or push in this repo')
+    expect(pointer).not.toMatch(/\/home\/|~\//)
+  })
+
+  it('a folder with an AGENTS.md of its own keeps it', async () => {
+    const root = path.join(dir, 'boards')
+    mkdirSync(root)
+    writeFileSync(path.join(root, 'AGENTS.md'), 'mine\n')
+    await prepareBoardRepo(root)
+    expect(readFileSync(path.join(root, 'AGENTS.md'), 'utf8')).toBe('mine\n')
     expect(readFileSync(path.join(root, 'CLAUDE.md'), 'utf8')).toBe(boardGuide('boards'))
   })
 

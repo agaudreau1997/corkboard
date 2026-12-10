@@ -3,7 +3,7 @@
 
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
-import { BOARD_GUIDE_FILE, boardGuide } from '@shared/boardguide'
+import { AGENTS_GUIDE_FILE, agentsPointer, BOARD_GUIDE_FILE, boardGuide } from '@shared/boardguide'
 import { slugify } from '@shared/cardfile'
 import { mainBoardOf, patchSettings } from '@shared/project'
 import type {
@@ -111,6 +111,7 @@ export class Project {
       sync: this.sync.status,
       ...(this.store.theme ? { theme: this.store.theme } : {}),
       guide: this.hasGuide(),
+      agentsGuide: existsSync(path.join(this.root, AGENTS_GUIDE_FILE)),
       work: !!this.store.settings.work,
       ...(this.store.settings.icon ? { icon: this.store.settings.icon } : {}),
       ...(this.store.settings.ticketUrl ? { ticketUrl: this.store.settings.ticketUrl } : {}),
@@ -157,9 +158,9 @@ export class Project {
     return existsSync(path.join(this.root, BOARD_GUIDE_FILE))
   }
 
-  /** Adds the board guide when it is missing (never over one written by hand). */
+  /** Adds the board guide and its AGENTS.md pointer, whichever is missing (never over one written by hand). */
   async addGuide(): Promise<void> {
-    if (this.hasGuide()) return
+    if (this.hasGuide() && existsSync(path.join(this.root, AGENTS_GUIDE_FILE))) return
     await writeGuide(this.root, { work: !!this.store.settings.work })
     // The watch reports board files only: the commit has to be asked for.
     this.committer.touch()
@@ -183,11 +184,16 @@ export async function prepareBoardRepo(root: string): Promise<void> {
   if (!existsSync(readme)) {
     await fs.writeFile(readme, `# ${path.basename(root)}\n\nTask boards, opened with Corkboard.\n`)
   }
-  if (!existsSync(path.join(root, BOARD_GUIDE_FILE))) await writeGuide(root)
+  await writeGuide(root)
 }
 
+/** Writes the guide and its AGENTS.md pointer, each only when it isn't there. */
 async function writeGuide(root: string, opts: { work?: boolean } = {}): Promise<void> {
-  await fs.writeFile(path.join(root, BOARD_GUIDE_FILE), boardGuide(path.basename(root), opts))
+  const name = path.basename(root)
+  const guide = path.join(root, BOARD_GUIDE_FILE)
+  const pointer = path.join(root, AGENTS_GUIDE_FILE)
+  if (!existsSync(guide)) await fs.writeFile(guide, boardGuide(name, opts))
+  if (!existsSync(pointer)) await fs.writeFile(pointer, agentsPointer(name))
 }
 
 /**

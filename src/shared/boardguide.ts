@@ -1,12 +1,28 @@
 // The CLAUDE.md a board repo gets: the card format, for the Claude sessions the tackle and discuss
 // prompts send there and for anyone editing the cards by hand. A new board repo gets it beside
 // its README; an existing one only when its owner says yes, since the app adds no files unasked.
+//
+// Other agents read another file by themselves (Codex and Antigravity `AGENTS.md`), so the repo
+// also gets an AGENTS.md that only points to CLAUDE.md: one guide, never two that drift apart.
+// The prompts don't rely on either being loaded: they name the guide by its path, which every
+// agent can read, since a session starts in the code repo, where none loads the board repo's file.
 // Written for any board repo, so it names no board, key or folder of anyone's. A work project's
 // guide (project.json's `work`) ends with the Jira rule in place of the `Card:` trailer: its code
 // repos are shared with people who never see the board. A guide already there is never rewritten,
 // which is why the work-mode prompts say outright that they override it.
 
 export const BOARD_GUIDE_FILE = 'CLAUDE.md'
+
+/** The file agents other than Claude Code read by themselves, which points to the guide. */
+export const AGENTS_GUIDE_FILE = 'AGENTS.md'
+
+/** The board repo's AGENTS.md: a pointer to its CLAUDE.md, for an agent started in the repo itself. */
+export function agentsPointer(name: string): string {
+  return `# ${name}
+
+Task boards, read and edited by the Corkboard app. Before reading or changing anything here, read [${BOARD_GUIDE_FILE}](${BOARD_GUIDE_FILE}) beside this file: it describes the card format and this repo's rules, whichever agent you are. Above all, **never commit, pull or push in this repo**: the app commits and syncs it itself.
+`
+}
 
 /** The board repo's CLAUDE.md, titled with the repo's name. */
 export function boardGuide(name: string, opts: { work?: boolean } = {}): string {
@@ -35,7 +51,7 @@ updated: 2026-09-28T02:21:47.658Z
 labels: [ui]
 links: [TASK-3, IDEA-40]   # related cards on any board (the map's edges)
 after: [TASK-9]       # cards of this board to be done before it: a tackle of several works them first
-sessions: [...]       # Claude Code sessions the app started for it; leave as is
+sessions: [...]       # agent sessions the app started for it (Claude Code, or the agent: named); leave as is
 uid: 0f8e2c1a-5b7d-4e3f-9a6b-2c4d8e1f0a3b   # its own identifier; never change it
 ---
 Description.

@@ -88,6 +88,7 @@ mainMeta.run = { command: `${process.platform === 'win32' ? '& ' : ''}"${process
 writeFileSync(path.join(root, MAIN.path, 'board.json'), `${JSON.stringify(mainMeta, null, 2)}\n`)
 // No CLAUDE.md, as in a board repo made before the app wrote one, so the side panel offers it.
 if (existsSync(path.join(root, 'CLAUDE.md'))) execFileSync('git', ['rm', '-q', 'CLAUDE.md'], { cwd: root })
+if (existsSync(path.join(root, 'AGENTS.md'))) execFileSync('git', ['rm', '-q', 'AGENTS.md'], { cwd: root })
 execFileSync('git', ['commit', '-qam', 'e2e: point at the scratch code repo'], { cwd: root })
 
 const fakeLog = path.join(scratch, 'claude-calls.txt')
@@ -1761,6 +1762,7 @@ try {
   await shot('09b-guide-offer')
   await offer.getByRole('button', { name: 'Add one' }).click()
   check(!!(await until(() => existsSync(guideFile))) && readFileSync(guideFile, 'utf8').includes('set its `updated:`'), 'Add one writes the CLAUDE.md with the card format')
+  check(readFileSync(path.join(root, 'AGENTS.md'), 'utf8').includes('[CLAUDE.md](CLAUDE.md)'), 'and an AGENTS.md that points other agents to it')
   check(!!(await until(async () => (await offer.count()) === 0)), 'and the offer goes away')
   const rootLogHas = text => execFileSync('git', ['log', '--format=%B'], { cwd: root, stdio: 'pipe' }).toString().includes(text)
   check(!!(await until(() => rootLogHas('Add CLAUDE.md'), 12000)), 'the app commits the CLAUDE.md it added')
