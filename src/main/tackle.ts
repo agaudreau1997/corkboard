@@ -156,6 +156,29 @@ export async function tackle(
 }
 
 /**
+ * The folders a tackle's local sessions would be handed with `--add-dir`, for the trust check
+ * (trust.ts): none for a cloud or desktop session. A worktree session is handed worktrees that
+ * don't exist yet, inside the repos named here, whose trust they share.
+ */
+export function addDirsFor(req: TackleRequest, store: BoardStore): string[] {
+  if (req.mode !== 'local' && req.mode !== 'local-worktree') return []
+  const board = store.board(req.boardPath)
+  const cards = req.cardIds
+    .map(id => board.cards.find(c => c.id === id))
+    .filter((c): c is Card => !!c && !c.archived && !isDivider(c))
+  if (!cards.length) return []
+  const groups = req.purpose && req.purpose !== 'tackle' ? [cards] : tackleGroups(cards, req.split)
+  const others = groups.flatMap(g => reposFor(store, req.boardPath, g).slice(1).map(r => r.path))
+  return [...new Set([store.root, ...others])]
+}
+
+/** The folders a resumed session is handed with `--add-dir`: those it was given that are still here. */
+export function resumeAddDirs(ref: SessionRef): string[] {
+  if (ref.kind !== 'local' && ref.kind !== 'local-worktree') return []
+  return ref.dirs?.filter(d => existsSync(d)) ?? []
+}
+
+/**
  * The prompt a tackle or discussion would start with, without starting anything: for pasting into
  * a session of one's own. The cards make one prompt, as a single session would get.
  */
@@ -366,7 +389,7 @@ export async function resume(
   }
   if (!ref.id) throw new Error('No session id recorded.')
   const worktree = ref.kind === 'local-worktree' ? ref.cwd : undefined
-  const dirs = ref.dirs?.filter(d => existsSync(d))
+  const dirs = resumeAddDirs(ref)
   const env = { ...envFor(store, boardPath, cards, boardKey, !!pluginDir, ref.id, dirs), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id) }
   const command = resumeCommand({ claude: CLAUDE, sessionId: ref.id, dirs, mcpConfig, pluginDir })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })

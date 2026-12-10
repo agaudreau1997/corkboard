@@ -148,7 +148,8 @@ writeFileSync(
     // sessionCalls() keeps and no others (a --version probe, a headless -p of a suggestion), so
     // the two files line up.
     "const mine = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('CORKBOARD_') || k === 'CLAUDE_CODE_ENABLE_FUNCTION_HOOKS' || k === 'CLAUDE_CONFIG_DIR'))",
-    `if (argv[0] !== '--version' && argv[0] !== '-p' && argv[0] !== 'auth') appendFileSync(${JSON.stringify(envLog)}, JSON.stringify(mine) + '\\n')`,
+    // A bare `claude` (a folder's trust question, opened from the app) starts no session either.
+    `if (argv.length && argv[0] !== '--version' && argv[0] !== '-p' && argv[0] !== 'auth') appendFileSync(${JSON.stringify(envLog)}, JSON.stringify(mine) + '\\n')`,
     // `auth status` and `auth login`, per config folder: the usual account is signed in, a folder
     // of CLAUDE_CONFIG_DIR once `auth login` has left its mark there. Signed out, the JSON comes all
     // the same, with exit 1, as the real one does.
@@ -313,6 +314,10 @@ async function mcpTool(url, token, name, args) {
 }
 
 const packaged = process.env.CORKBOARD_E2E_EXECUTABLE
+// The personal account's .claude.json (CORKBOARD_CLAUDE_JSON), where Claude Code keeps the folders
+// it trusts: none to begin with, so the first terminal tackle offers to trust the board repo.
+const claudeJson = path.join(scratch, 'claude.json')
+writeFileSync(claudeJson, JSON.stringify({ projects: {} }))
 // The work account's config folder the settings are given; the app starts with no account folder
 // of its own, as a personal session's environment then shows none.
 const workClaudeDir = path.join(scratch, 'claude-work')
@@ -342,6 +347,7 @@ const launchApp = () => electron.launch({
     CORKBOARD_OPEN_URL_LOG: urlLog,
     CORKBOARD_DESKTOP_SESSIONS_DIR: path.join(scratch, 'desktop-sessions'),
     CORKBOARD_CLAUDE_PROJECTS_DIR: path.join(scratch, 'claude-projects'),
+    CORKBOARD_CLAUDE_JSON: claudeJson,
     CORKBOARD_DESKTOP_POLL_MS: '300',
     // Never looks for Corkboard updates, even as a packaged app.
     CORKBOARD_UPDATES: '0',
@@ -1445,8 +1451,28 @@ try {
   await page.locator('.filter').fill('')
 
   const tackleId = (await page.locator('.drawer .card-id').textContent()).trim()
+  // ---- the --add-dir folders' trust: asked once, in a claude started where the answer is kept ----
+  await page.locator('.drawer').getByRole('button', { name: 'Terminal', exact: true }).click()
+  const trustDialog = page.getByRole('dialog').filter({ hasText: 'Trust this folder for Claude once?' })
+  check(!!(await until(async () => (await trustDialog.count()) === 1)), 'a tackle handed a folder the account does not trust offers to trust it first')
+  check((await trustDialog.textContent())?.includes(root) ?? false, 'naming the board repo')
+  await trustDialog.getByRole('button', { name: 'Trust it' }).click()
+  const trustTab = page.locator('.terminal-tab', { hasText: `Trust: ${path.basename(root)}` })
+  check(!!(await until(async () => (await trustTab.count()) === 1)), 'Trust it opens a terminal tab for the folder')
+  const trustText = await until(async () => {
+    const t = (await page.locator('.xterm-host:visible .xterm-rows').textContent()) ?? ''
+    return t.includes('FAKE CLAUDE') ? t : ''
+  }, 15000)
+  check(trustText.includes('prompt=none') && trustText.replace(/\s/g, '').includes(root.replace(/\s/g, '')), `running a bare claude in it (${trustText.trim().slice(0, 200)})`)
+  check(sessionCalls().length === 0, 'and starts no session')
+  await until(async () => (await trustTab.getAttribute('class'))?.includes('exited'))
+  await trustTab.click({ button: 'middle' })
+  await until(async () => (await trustTab.count()) === 0)
+  // Claude Code saved the answer: the next tackle goes straight ahead.
+  writeFileSync(claudeJson, JSON.stringify({ projects: { [root.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } } }))
   await page.locator('.drawer').getByRole('button', { name: 'Terminal', exact: true }).click()
   await page.locator('.terminal-tab').first().waitFor()
+  check((await trustDialog.count()) === 0, 'once the folder is trusted, nothing is asked')
   const termText = await until(async () => {
     const t = await page.locator('.xterm-rows').first().textContent()
     return t?.includes('FAKE CLAUDE') ? t : ''
@@ -2788,6 +2814,13 @@ try {
   // same branch.
   const callsBeforeRepos = sessionCalls().length
   await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  // The board repo is trusted by now, the engine not: only it is asked about, and Start anyway
+  // starts the session as before, for Claude Code to ask in it.
+  const engineTrust = page.getByRole('dialog').filter({ hasText: 'Trust this folder for Claude once?' })
+  check(!!(await until(async () => (await engineTrust.count()) === 1)), 'a session handed another code repo asks about that one too')
+  const engineAsked = (await engineTrust.textContent()) ?? ''
+  check(engineAsked.includes(engineRepo) && !engineAsked.includes(root), `naming the engine's repo alone (${engineAsked})`)
+  await engineTrust.getByRole('button', { name: 'Start anyway' }).click()
   const reposArgs = (await until(() => sessionCalls()[callsBeforeRepos], 15000)).split('\0')
   const reposTree = reposArgs[reposArgs.indexOf('-w') + 1]
   const engineTree = path.join(engineRepo, '.claude', 'worktrees', reposTree)

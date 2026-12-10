@@ -105,6 +105,9 @@ const api: CorkboardApi = {
     prompt: req => invoke('tackle:prompt', req),
     resume: (boardPath, ref) => invoke('tackle:resume', boardPath, ref),
     openInDesktop: ref => invoke('tackle:openInDesktop', ref),
+    untrusted: req => invoke('tackle:untrusted', req),
+    resumeUntrusted: (boardPath, ref) => invoke('tackle:resumeUntrusted', boardPath, ref),
+    trust: (boardPath, dir, sessionId) => invoke('tackle:trust', boardPath, dir, sessionId),
   },
   shell: {
     openExternal: url => ipcRenderer.send('shell:openExternal', url),

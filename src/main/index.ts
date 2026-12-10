@@ -44,7 +44,8 @@ import { PtyManager } from './pty'
 import { shellProbe } from './shell'
 import { moveCardBetween, moveListBetween } from './store'
 import { suggestTheme } from './suggest'
-import { CLAUDE, openInDesktop, promptFor, resume, stopDesktopWatches, tackle } from './tackle'
+import { addDirsFor, CLAUDE, openInDesktop, promptFor, resume, resumeAddDirs, stopDesktopWatches, tackle } from './tackle'
+import { untrustedDirs } from './trust'
 import { releasesPage, updateMode, Updates } from './updates'
 
 // Test seams: a scratch profile, a board root, a hidden window, short delays, a folder picker.
@@ -760,6 +761,35 @@ function registerIpc(): void {
     if (ref.kind === 'cloud') await ensureSignedIn(accountEnv(work, workDir))
     else if (ref.kind !== 'desktop' && ref.id) await ensureSignedIn(resumeEnv(work, workDir, ref.id))
     return resume(project.store, ptys, rel, ref, open, key, await mcpReady, companionMod, workDir)
+  })
+  // The `--add-dir` folders a session would start with that its account doesn't trust yet, which
+  // Claude Code would ask about before it starts (trust.ts).
+  ipcMain.handle('tackle:untrusted', async (_e, req: TackleRequest) => {
+    const { project, rel } = projectOf(req.boardPath)
+    const account = accountEnv(!!project.store.settings.work, await workClaudeDir())
+    return untrustedDirs(addDirsFor({ ...req, boardPath: rel }, project.store), account)
+  })
+  ipcMain.handle('tackle:resumeUntrusted', async (_e, key: string, ref: SessionRef) => {
+    const { project } = projectOf(key)
+    if (!ref.id) return []
+    const account = resumeEnv(!!project.store.settings.work, await workClaudeDir(), ref.id)
+    return untrustedDirs(resumeAddDirs(ref), account)
+  })
+  // `claude` in a folder, under the account a board's sessions (or one resumed session) run under:
+  // Claude Code's own trust question comes up there, and an answer given there is kept.
+  ipcMain.handle('tackle:trust', async (_e, key: string, dir: string, sessionId?: string) => {
+    const { project } = projectOf(key)
+    const work = !!project.store.settings.work
+    const workDir = await workClaudeDir()
+    if (!dir || !existsSync(dir)) throw new Error(`${dir} isn't on this machine.`)
+    return ptys.create({
+      title: `Trust: ${path.basename(dir)}`,
+      cwd: dir,
+      command: [CLAUDE],
+      env: sessionId ? resumeEnv(work, workDir, sessionId) : accountEnv(work, workDir),
+      kind: 'shell',
+      boardKey: key,
+    })
   })
   ipcMain.handle('tackle:openInDesktop', (_e, ref: SessionRef) => openInDesktop(ref, open))
 

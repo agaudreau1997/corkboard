@@ -5,7 +5,7 @@ import type { Card, CodeCommit, LoadedBoard, SessionRef } from '@shared/types'
 import { dueDay, pickDue } from '@shared/due'
 import { cardImages, imageUrl, insertAt } from '@shared/images'
 import { imageFiles, saveImage, saveImages } from '../images'
-import { discussCards, discussMode, sessionFailed, tackleCards } from '../tackle'
+import { discussCards, discussMode, resumeSession, sessionFailed, tackleCards } from '../tackle'
 import { normalizeKey, ticketLink } from '@shared/project'
 import { isDivider } from '@shared/cardfile'
 import { findCycle } from '@shared/tackleorder'
@@ -842,7 +842,7 @@ function SessionRow({
             </button>
           )}
           {(session.id || session.url) && (
-            <button className="small" title="Resume it in a terminal tab" onClick={() => void api.tackle.resume(boardPath, session).catch(fail)}>
+            <button className="small" title="Resume it in a terminal tab" onClick={() => void resumeSession(boardPath, session)}>
               Resume
             </button>
           )}

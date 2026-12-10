@@ -196,6 +196,18 @@ export type CorkboardApi = {
     resume(boardPath: string, ref: SessionRef): Promise<PtyInfo | null>
     /** Opens a terminal session in the Claude desktop app. */
     openInDesktop(ref: SessionRef): Promise<void>
+    /**
+     * The folders `start` would hand its sessions with `--add-dir` that their Claude account doesn't
+     * trust yet: Claude Code asks about each before the session runs.
+     */
+    untrusted(req: TackleRequest): Promise<string[]>
+    /** The same for a resume of a recorded session. */
+    resumeUntrusted(boardPath: string, ref: SessionRef): Promise<string[]>
+    /**
+     * Runs `claude` in a folder, in a terminal tab, under the board's account (or the one a resumed
+     * session's transcript is in), for its trust question to be answered once and kept.
+     */
+    trust(boardPath: string, dir: string, sessionId?: string): Promise<PtyInfo>
   }
   shell: {
     openExternal(url: string): void

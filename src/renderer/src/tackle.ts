@@ -1,7 +1,7 @@
 import { NOT_SIGNED_IN } from '@shared/account'
 import { isDivider, listSort, orderList, sortCards } from '@shared/cardfile'
 import { findCycle, tackleGroups, unmetPrerequisites } from '@shared/tackleorder'
-import type { AppConfig, Card, TackleMode } from '@shared/types'
+import type { AppConfig, Card, SessionRef, TackleMode, TackleRequest } from '@shared/types'
 import { actions, api, errorText, isWork, useStore } from './state'
 
 /**
@@ -25,6 +25,65 @@ export async function sessionFailed(error: unknown): Promise<void> {
     await api.claude.signIn(dir)
   } catch (failure) {
     actions.toast(errorText(failure), 'error')
+  }
+}
+
+/**
+ * Whether a session goes ahead once its `--add-dir` folders' trust is looked at. Claude Code asks
+ * about each folder its account hasn't trusted, every session, as its answer there holds for that
+ * session only. Trusting one is answering the same question in a `claude` started in the folder,
+ * which Claude Code keeps: that opens in a terminal tab per folder, and this session waits to be
+ * started again. Nothing to ask, or no answer to be had, lets it through.
+ */
+export async function trustFirst(boardPath: string, untrusted: () => Promise<string[]>, sessionId?: string): Promise<boolean> {
+  let dirs: string[]
+  try {
+    dirs = await untrusted()
+  } catch {
+    return true
+  }
+  if (!dirs.length) return true
+  const one = dirs.length === 1
+  const account = isWork(boardPath) ? 'the work Claude account' : 'your Claude account'
+  const choice = await actions.choose(
+    one ? 'Trust this folder for Claude once?' : `Trust these ${dirs.length} folders for Claude once?`,
+    `The session is handed ${one ? 'a folder' : 'folders'} ${account} hasn't trusted yet: ${dirs.join(', ')}. ` +
+      'Claude Code asks about it before every session, as that answer holds for one session. ' +
+      `Trust ${one ? 'it' : 'them'} opens Claude in ${one ? 'the folder' : 'each folder'}, in a terminal tab: accept its question there, type /exit, then start this session again. ` +
+      'Start anyway answers it in the session, as before.',
+    one ? 'Trust it' : 'Trust them',
+    'Start anyway',
+  )
+  if (choice === 'alt') return true
+  if (choice === 'confirm') {
+    for (const dir of dirs) {
+      try {
+        await api.tackle.trust(boardPath, dir, sessionId)
+      } catch (error) {
+        actions.toast(errorText(error), 'error')
+      }
+    }
+  }
+  return false
+}
+
+/** Starts a request once its folders' trust has been looked at (local sessions only). */
+async function startTrusted(req: TackleRequest): Promise<boolean> {
+  if ((req.mode === 'local' || req.mode === 'local-worktree') && !(await trustFirst(req.boardPath, () => api.tackle.untrusted(req)))) {
+    return false
+  }
+  await api.tackle.start(req)
+  return true
+}
+
+/** Opens a recorded session again, a local one once its folders' trust has been looked at. */
+export async function resumeSession(boardPath: string, ref: SessionRef): Promise<void> {
+  const local = ref.kind === 'local' || ref.kind === 'local-worktree'
+  if (local && !(await trustFirst(boardPath, () => api.tackle.resumeUntrusted(boardPath, ref), ref.id))) return
+  try {
+    await api.tackle.resume(boardPath, ref)
+  } catch (error) {
+    await sessionFailed(error)
   }
 }
 
@@ -97,7 +156,7 @@ export async function tackleCards(
     if (!ok) return
   }
   try {
-    await api.tackle.start({ boardPath, cardIds: live.map(c => c.id), mode, ...opts })
+    if (!(await startTrusted({ boardPath, cardIds: live.map(c => c.id), mode, ...opts }))) return
     actions.clearSelection(boardPath)
     if (mode === 'desktop') {
       actions.toast('Opened in Claude desktop; the card links to the session once its prompt is sent.')
@@ -136,7 +195,7 @@ export async function discussCards(
     return
   }
   try {
-    await api.tackle.start({ boardPath, cardIds: ids, mode, split: 'together', ...scope, purpose: 'discuss' })
+    if (!(await startTrusted({ boardPath, cardIds: ids, mode, split: 'together', ...scope, purpose: 'discuss' }))) return
     if (mode === 'desktop') actions.toast('Opened a discussion in Claude desktop: nothing gets implemented unless you ask.')
   } catch (error) {
     await sessionFailed(error)
@@ -149,8 +208,7 @@ export async function discussCards(
  */
 export async function untangleCards(boardPath: string, cardIds: string[]): Promise<boolean> {
   try {
-    await api.tackle.start({ boardPath, cardIds, mode: 'local', split: 'together', purpose: 'untangle' })
-    return true
+    return await startTrusted({ boardPath, cardIds, mode: 'local', split: 'together', purpose: 'untangle' })
   } catch (error) {
     await sessionFailed(error)
     return false

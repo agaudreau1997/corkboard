@@ -37,6 +37,16 @@ export function Modals() {
               <button className="ghost" onClick={() => actions.setModal(null)}>
                 Cancel
               </button>
+              {modal.alt && (
+                <button
+                  onClick={() => {
+                    modal.onAlt?.()
+                    actions.setModal(null)
+                  }}
+                >
+                  {modal.alt}
+                </button>
+              )}
               <button
                 className="accent"
                 autoFocus

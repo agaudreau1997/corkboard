@@ -85,7 +85,7 @@ type Modal =
   | { kind: 'appSettings' }
   | { kind: 'projectSettings'; id: string }
   | { kind: 'deleteBoard'; path: string }
-  | { kind: 'confirm'; title: string; body: string; confirm: string; onConfirm: () => void }
+  | { kind: 'confirm'; title: string; body: string; confirm: string; onConfirm: () => void; alt?: string; onAlt?: () => void }
 
 type State = UiPrefs & {
   config: AppConfig | undefined
@@ -865,6 +865,29 @@ export const actions = {
         if (state.modal?.kind !== 'confirm') {
           unsub()
           resolve(false)
+        }
+      })
+    })
+  },
+
+  /** A question with two answers besides Cancel: which one was picked, or null for Cancel. */
+  choose(title: string, body: string, confirm: string, alt: string): Promise<'confirm' | 'alt' | null> {
+    return new Promise(resolve => {
+      set({
+        modal: {
+          kind: 'confirm',
+          title,
+          body,
+          confirm,
+          onConfirm: () => resolve('confirm'),
+          alt,
+          onAlt: () => resolve('alt'),
+        },
+      })
+      const unsub = useStore.subscribe(state => {
+        if (state.modal?.kind !== 'confirm') {
+          unsub()
+          resolve(null)
         }
       })
     })
