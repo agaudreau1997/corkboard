@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { claudeJsonPath, untrustedDirs, untrustedIn } from '../src/main/trust'
+import { boardDirFor } from '../src/main/tackle'
+import type { BoardStore } from '../src/main/store'
+import { claudeJsonPath, trustTarget, untrustedDirs, untrustedIn } from '../src/main/trust'
 
 describe('claudeJsonPath', () => {
   it("reads the work account's file inside its config folder", () => {
@@ -81,5 +83,33 @@ describe('untrustedDirs', () => {
     const broken = path.join(dir, 'broken.json')
     writeFileSync(broken, '{ "projects": ')
     expect(untrustedDirs([board], {}, { CORKBOARD_CLAUDE_JSON: broken })).toEqual([])
+  })
+})
+
+describe('trustTarget', () => {
+  const repo = path.resolve('/home/someone/boards')
+
+  it('trusts a board folder where its board repo is', () => {
+    expect(trustTarget(path.join(repo, 'game', 'engine'), [repo])).toBe(repo)
+    expect(trustTarget(repo, [repo])).toBe(repo)
+  })
+
+  it('trusts another folder as it is', () => {
+    const code = path.resolve('/home/someone/boards-code')
+    expect(trustTarget(code, [repo])).toBe(code)
+  })
+})
+
+describe('boardDirFor', () => {
+  const store = { root: path.resolve('/home/someone/boards') } as BoardStore
+
+  it("hands a tackle or a discussion its board's folder alone", () => {
+    expect(boardDirFor(store, 'game/engine', 'tackle')).toBe(path.join(store.root, 'game', 'engine'))
+    expect(boardDirFor(store, 'game', undefined)).toBe(path.join(store.root, 'game'))
+    expect(boardDirFor(store, 'game', 'discuss')).toBe(path.join(store.root, 'game'))
+  })
+
+  it('hands an untangle the whole board repo, whose every board it searches', () => {
+    expect(boardDirFor(store, 'game', 'untangle')).toBe(store.root)
   })
 })

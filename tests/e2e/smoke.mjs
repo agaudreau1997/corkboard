@@ -1485,6 +1485,7 @@ try {
   const calls = sessionCalls()
   const args = calls[0].split('\0')
   check(args.includes('--session-id') && args.includes('--add-dir') && args.includes('-n'), `claude args: ${args.slice(0, 7).join(' ')}`)
+  check(args[args.indexOf('--add-dir') + 1] === path.join(root, MAIN.path), `handed its board's folder, not the whole board repo (${args[args.indexOf('--add-dir') + 1]})`)
   check(args.at(-2)?.includes(`Tackle card ${tackleId}`) ?? false, `the prompt names ${tackleId}`)
   const tackled = readFileSync(path.join(root, MAIN.path, 'cards', `${tackleId}.md`), 'utf8')
   check(tackled.includes('sessions:') && tackled.includes('kind: local'), 'the session is recorded on the card')
@@ -1863,6 +1864,8 @@ try {
   await notice.getByRole('button', { name: 'Untangle references' }).click()
   const untangle = await until(() => sessionCalls().slice(callsBeforeUntangle)[0], 15000)
   const untanglePrompt = untangle?.split('\0').at(-2) ?? ''
+  const untangleArgs = untangle?.split('\0') ?? []
+  check(untangleArgs[untangleArgs.indexOf('--add-dir') + 1] === root, 'handed the whole board repo, whose every board it searches')
   check(
     untanglePrompt.includes(`1. ${clashId} is now ${renumbered}`) && untanglePrompt.includes('Made on the other machine') && untanglePrompt.includes(`Card: ${clashId}`),
     'Untangle references starts a session naming the old id, the new one, both cards and the trailers to look for',
@@ -2824,7 +2827,7 @@ try {
   const reposArgs = (await until(() => sessionCalls()[callsBeforeRepos], 15000)).split('\0')
   const reposTree = reposArgs[reposArgs.indexOf('-w') + 1]
   const engineTree = path.join(engineRepo, '.claude', 'worktrees', reposTree)
-  check(reposArgs[0] === '--add-dir' && reposArgs[1] === root && reposArgs[2] === engineTree, `the session gets the engine's worktree with --add-dir (${reposArgs.slice(0, 5).join(' ')})`)
+  check(reposArgs[0] === '--add-dir' && reposArgs[1] === path.join(root, MAIN.path) && reposArgs[2] === engineTree, `the session gets the engine's worktree with --add-dir (${reposArgs.slice(0, 5).join(' ')})`)
   check(existsSync(engineTree) && execFileSync('git', ['branch', '--show-current'], { cwd: engineTree }).toString().trim() === `worktree-${reposTree}`, `a worktree of the engine on worktree-${reposTree}`)
   const reposPrompt = reposArgs.at(-2) ?? ''
   check(reposPrompt.includes(`This work spans 2 code repos:\n- game (${path.join(codeRepo, '.claude', 'worktrees', reposTree)}; you start here): the game\n- engine (${engineTree}): the engine fork the game runs on`), 'the prompt names each repo, its worktree and what it is')

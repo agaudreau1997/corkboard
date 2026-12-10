@@ -131,7 +131,7 @@ export async function tackle(
       command = [CLAUDE, '--cloud', prompt]
     } else {
       const id = sessionId ?? randomUUID()
-      command = localCommand({ claude: CLAUDE, boardRoot: store.root, dirs, name, sessionId: id, worktree, mcpConfig: mcp, pluginDir: mod, prompt })
+      command = localCommand({ claude: CLAUDE, boardDir: boardDirFor(store, req.boardPath, purpose), dirs, name, sessionId: id, worktree, mcpConfig: mcp, pluginDir: mod, prompt })
       ref = { id, kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
     }
 
@@ -156,6 +156,17 @@ export async function tackle(
 }
 
 /**
+ * The part of the board repo a local session is handed with `--add-dir`: its board's folder (its
+ * cards, their images and its child boards), not the whole repo with every other board. The
+ * session changes cards through the MCP tools, which reach any board, and falls back to its own
+ * card files when the app is closed; the repo's CLAUDE.md, outside the folder, it can still read
+ * when it is asked to. An untangle gets the repo: it searches every board for a renumbered id.
+ */
+export function boardDirFor(store: BoardStore, boardPath: string, purpose?: Purpose): string {
+  return purpose === 'untangle' ? store.root : path.join(store.root, boardPath)
+}
+
+/**
  * The folders a tackle's local sessions would be handed with `--add-dir`, for the trust check
  * (trust.ts): none for a cloud or desktop session. A worktree session is handed worktrees that
  * don't exist yet, inside the repos named here, whose trust they share.
@@ -169,7 +180,7 @@ export function addDirsFor(req: TackleRequest, store: BoardStore): string[] {
   if (!cards.length) return []
   const groups = req.purpose && req.purpose !== 'tackle' ? [cards] : tackleGroups(cards, req.split)
   const others = groups.flatMap(g => reposFor(store, req.boardPath, g).slice(1).map(r => r.path))
-  return [...new Set([store.root, ...others])]
+  return [...new Set([boardDirFor(store, req.boardPath, req.purpose), ...others])]
 }
 
 /** The folders a resumed session is handed with `--add-dir`: those it was given that are still here. */
@@ -250,7 +261,8 @@ function sessionDir(store: BoardStore, boardPath: string): string {
  */
 export function localCommand(opts: {
   claude: string
-  boardRoot: string
+  /** The part of the board repo the session is handed (`boardDirFor`). */
+  boardDir: string
   /** The other code repos' folders (worktrees of them, for a worktree session). */
   dirs?: string[]
   name: string
@@ -262,7 +274,7 @@ export function localCommand(opts: {
   pluginDir?: string
   prompt: string
 }): string[] {
-  const command = [opts.claude, '--add-dir', opts.boardRoot, ...(opts.dirs ?? [])]
+  const command = [opts.claude, '--add-dir', opts.boardDir, ...(opts.dirs ?? [])]
   if (opts.mcpConfig) command.push('--mcp-config', opts.mcpConfig)
   if (opts.pluginDir) command.push('--plugin-dir', opts.pluginDir)
   command.push('-n', opts.name, '--session-id', opts.sessionId)

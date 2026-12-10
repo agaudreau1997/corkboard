@@ -601,7 +601,7 @@ describe('the local session command', () => {
   it('keeps the prompt out of --add-dir, with and without a worktree', async () => {
     const { localCommand } = await import('../src/main/tackle')
     for (const worktree of [undefined, 'card-rs-961']) {
-      const argv = localCommand({ claude: 'claude', boardRoot: '/b', name: 'RS-961 x', sessionId: 'id', worktree, prompt: 'Tackle card RS-961' })
+      const argv = localCommand({ claude: 'claude', boardDir: '/b', name: 'RS-961 x', sessionId: 'id', worktree, prompt: 'Tackle card RS-961' })
       const parsed = parse(argv)
       expect(parsed.prompt).toBe('Tackle card RS-961')
       expect(parsed.dirs).toEqual(['/b'])
@@ -612,19 +612,19 @@ describe('the local session command', () => {
   it('keeps the prompt out of --mcp-config, which is a list too', async () => {
     const { localCommand } = await import('../src/main/tackle')
     for (const worktree of [undefined, 'card-rs-961']) {
-      const argv = localCommand({ claude: 'claude', boardRoot: '/b', name: 'RS-961 x', sessionId: 'id', worktree, mcpConfig: '/p/mcp.json', prompt: 'Tackle card RS-961' })
+      const argv = localCommand({ claude: 'claude', boardDir: '/b', name: 'RS-961 x', sessionId: 'id', worktree, mcpConfig: '/p/mcp.json', prompt: 'Tackle card RS-961' })
       const parsed = parse(argv)
       expect(parsed.prompt).toBe('Tackle card RS-961')
       expect(parsed.dirs).toEqual(['/b'])
       expect(parsed.mcp).toEqual(['/p/mcp.json'])
       expect(parsed.opts['--session-id']).toBe('id')
     }
-    expect(localCommand({ claude: 'claude', boardRoot: '/b', name: 'n', sessionId: 'id', prompt: 'p' })).not.toContain('--mcp-config')
+    expect(localCommand({ claude: 'claude', boardDir: '/b', name: 'n', sessionId: 'id', prompt: 'p' })).not.toContain('--mcp-config')
   })
 
   it("adds the other code repos' folders beside the board repo, and a resume adds them again", async () => {
     const { localCommand, resumeCommand } = await import('../src/main/tackle')
-    const argv = localCommand({ claude: 'claude', boardRoot: '/b', dirs: ['/c/godot/.claude/worktrees/w'], name: 'n', sessionId: 'id', worktree: 'w', mcpConfig: '/p/mcp.json', prompt: 'Tackle' })
+    const argv = localCommand({ claude: 'claude', boardDir: '/b', dirs: ['/c/godot/.claude/worktrees/w'], name: 'n', sessionId: 'id', worktree: 'w', mcpConfig: '/p/mcp.json', prompt: 'Tackle' })
     const parsed = parse(argv)
     expect(parsed.dirs).toEqual(['/b', '/c/godot/.claude/worktrees/w'])
     expect(parsed.prompt).toBe('Tackle')

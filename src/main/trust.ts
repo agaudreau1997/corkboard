@@ -60,3 +60,16 @@ export function untrustedDirs(dirs: string[], account: Record<string, string>, e
   }
   return untrustedIn(config, dirs)
 }
+
+/**
+ * Where to answer the trust question for a folder: the repo it is inside of, among `repos`, when
+ * there is one, so trusting the board repo once covers every board a session may be handed (a
+ * session gets one board's folder); the folder itself otherwise.
+ */
+export function trustTarget(dir: string, repos: string[]): string {
+  const inside = repos.find(repo => {
+    const rel = path.relative(repo, dir)
+    return !rel.startsWith('..') && !path.isAbsolute(rel)
+  })
+  return inside ?? dir
+}

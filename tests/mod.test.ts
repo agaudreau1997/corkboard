@@ -119,7 +119,7 @@ describe('the argv of a session with the mod', () => {
     for (const worktree of [undefined, 'card-cork-142']) {
       const argv = localCommand({
         claude: 'claude',
-        boardRoot: '/b',
+        boardDir: '/b',
         name: 'CORK-142 x',
         sessionId: 'id',
         worktree,
@@ -138,7 +138,7 @@ describe('the argv of a session with the mod', () => {
   })
 
   it('leaves --plugin-dir out when the build has no mod', () => {
-    const argv = localCommand({ claude: 'claude', boardRoot: '/b', name: 'n', sessionId: 'id', prompt: 'p' })
+    const argv = localCommand({ claude: 'claude', boardDir: '/b', name: 'n', sessionId: 'id', prompt: 'p' })
     expect(argv).not.toContain('--plugin-dir')
   })
 

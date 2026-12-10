@@ -45,7 +45,7 @@ import { shellProbe } from './shell'
 import { moveCardBetween, moveListBetween } from './store'
 import { suggestTheme } from './suggest'
 import { addDirsFor, CLAUDE, openInDesktop, promptFor, resume, resumeAddDirs, stopDesktopWatches, tackle } from './tackle'
-import { untrustedDirs } from './trust'
+import { trustTarget, untrustedDirs } from './trust'
 import { releasesPage, updateMode, Updates } from './updates'
 
 // Test seams: a scratch profile, a board root, a hidden window, short delays, a folder picker.
@@ -767,7 +767,9 @@ function registerIpc(): void {
   ipcMain.handle('tackle:untrusted', async (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
     const account = accountEnv(!!project.store.settings.work, await workClaudeDir())
-    return untrustedDirs(addDirsFor({ ...req, boardPath: rel }, project.store), account)
+    // A board's folder is trusted where the board repo is: once covers every board.
+    const dirs = untrustedDirs(addDirsFor({ ...req, boardPath: rel }, project.store), account)
+    return [...new Set(dirs.map(d => trustTarget(d, [project.store.root])))]
   })
   ipcMain.handle('tackle:resumeUntrusted', async (_e, key: string, ref: SessionRef) => {
     const { project } = projectOf(key)
