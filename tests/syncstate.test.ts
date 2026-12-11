@@ -1,7 +1,7 @@
 // What the status bar and the side panel say about a board repo's sync, and a code repo's hue.
 
 import { describe, expect, it } from 'vitest'
-import { repoHue, syncNotice } from '@shared/syncstate'
+import { noticeToShow, repoHue, SYNC_SHOW_AFTER_MS, syncNotice } from '@shared/syncstate'
 
 describe('syncNotice', () => {
   it('says nothing while all is well', () => {
@@ -20,7 +20,20 @@ describe('syncNotice', () => {
     const refused = syncNotice({ state: 'error', message: '[remote rejected] main -> main (pre-receive hook declined)' })
     expect(refused?.kind).toBe('stopped')
     expect(refused?.text).toContain('push was refused: [remote rejected]')
-    expect(syncNotice({ state: 'offline' })).toEqual({ kind: 'stopped', text: "Could not reach the board repo's remote" })
+  })
+
+  it('says an unreachable remote quietly, as offline', () => {
+    expect(syncNotice({ state: 'offline', message: 'fatal: unable to access' })).toEqual({ kind: 'offline', text: 'Board repo offline' })
+  })
+
+  it('shows a sync only once it has run a while, and the rest at once', () => {
+    const syncing = syncNotice({ state: 'syncing' })
+    expect(noticeToShow(syncing, 0)).toBeNull()
+    expect(noticeToShow(syncing, SYNC_SHOW_AFTER_MS - 1)).toBeNull()
+    expect(noticeToShow(syncing, SYNC_SHOW_AFTER_MS)).toEqual(syncing)
+    const stopped = syncNotice({ state: 'conflict' })
+    expect(noticeToShow(stopped, 0)).toEqual(stopped)
+    expect(noticeToShow(null, 5000)).toBeNull()
   })
 })
 

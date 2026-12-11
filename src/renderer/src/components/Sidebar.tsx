@@ -4,10 +4,10 @@ import { CSS } from '@dnd-kit/utilities'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import { sessionProject } from '@shared/sessions'
 import { inOrder } from '@shared/sideorder'
-import { syncNotice } from '@shared/syncstate'
 import { projectTab } from '@shared/tabs'
 import type { BoardNode, ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
 import { actions, api, flatten, projectIdOf, sessionInFront, useStore } from '../state'
+import { useSyncNotice } from '../syncnotice'
 import { untangleCards } from '../tackle'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
@@ -140,13 +140,16 @@ function syncText(sync: SyncStatus): string {
   }
 }
 
-/** The board repo's sync on its row: a spinner while it runs, ⚠ once it stopped, nothing otherwise. */
+/**
+ * The board repo's sync on its row: a spinner while a sync runs (once it has run a while), ⚠ once
+ * it stopped, a muted *offline* when the remote can't be reached, nothing otherwise.
+ */
 function SyncBadge({ sync }: { sync: SyncStatus }) {
-  const notice = syncNotice(sync)
+  const notice = useSyncNotice(sync)
   if (!notice) return null
   return (
     <span className={`sync-badge ${notice.kind}`} role="img" aria-label={notice.text}>
-      {notice.kind === 'syncing' ? <span className="spinner" /> : '⚠'}
+      {notice.kind === 'syncing' ? <span className="spinner" /> : notice.kind === 'stopped' ? '⚠' : 'offline'}
     </span>
   )
 }

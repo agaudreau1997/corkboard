@@ -8,16 +8,18 @@
 //   Push, Pull and Run sit joined at the box's end, so it is plain which repo they act on; Run is
 //   Stop and Restart while that repo's run goes, and each repo's run is its own, so a game and its
 //   engine run side by side. Push asks first; Pull only fast-forwards.
-// - the board repo's sync, only while it runs or once it stopped (syncNotice): syncing it is the
-//   app's job, so while all is well it says nothing. Stopped, it says what happened, with *Look*
-//   (a shell in the board repo, where `git status` tells the rest) and *Retry*.
+// - the board repo's sync, only while it runs (once it has run a while) or once it stopped
+//   (useSyncNotice): syncing it is the app's job, so while all is well it says nothing. Stopped,
+//   it says what happened, with *Look* (a shell in the board repo, where `git status` tells the
+//   rest) and *Retry*. Offline is nothing to act on here: a muted word, with nothing to click.
 //
 // With no code repo on this machine and nothing to say about the sync, there is no bar at all.
 
 import { type CSSProperties, useEffect } from 'react'
-import { repoHue, syncNotice } from '@shared/syncstate'
+import { repoHue } from '@shared/syncstate'
 import type { BoardRun, CodeRepo, RepoStatus } from '@shared/types'
 import { actions, projectIdOf, runKey, sameRun, sessionInFront, useStore } from '../state'
+import { useSyncNotice } from '../syncnotice'
 import { Icon } from './Icon'
 
 export function StatusBar() {
@@ -36,7 +38,7 @@ function ProjectStatus({ path }: { path: string }) {
   const statuses = useStore(s => (s.repo?.path === path ? s.repo.statuses : undefined))
   const busy = useStore(s => (s.repo?.path === path ? s.repo.busy : undefined))
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
-  const notice = project ? syncNotice(project.sync) : null
+  const notice = useSyncNotice(project?.sync)
   // Watched again when the board's repos change (a path set in its settings).
   const watched = JSON.stringify(repos?.map(r => [r.name, r.path]) ?? [])
 
@@ -70,7 +72,8 @@ function ProjectStatus({ path }: { path: string }) {
       })}
       {notice && project && (
         <div className={`sync-chip ${notice.kind}`} role="status" title={project.sync.message ?? notice.text}>
-          {notice.kind === 'syncing' ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">⚠</span>}
+          {notice.kind === 'syncing' && <span className="spinner" aria-hidden="true" />}
+          {notice.kind === 'stopped' && <span aria-hidden="true">⚠</span>}
           <span className="sync-text">{notice.text}</span>
           {notice.kind === 'stopped' && (
             <span className="sync-actions">

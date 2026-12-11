@@ -845,6 +845,13 @@ code,
   padding-right: 10px;
 }
 
+/* Offline: a muted word, nothing to act on. */
+.sync-chip.offline {
+  padding-right: 10px;
+  border-color: transparent;
+  color: var(--muted);
+}
+
 .sync-chip.stopped {
   color: var(--text);
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
@@ -3972,7 +3979,7 @@ input.switch:checked::after {
 }
 
 /* The board repo's sync on the project's row: a spinner while it runs, a warning once it stopped,
-   and nothing the rest of the time. */
+   a muted word offline, and nothing the rest of the time. */
 .sync-badge {
   flex: none;
   display: flex;
@@ -3990,6 +3997,10 @@ input.switch:checked::after {
 
 .sync-badge.stopped {
   color: var(--accent);
+}
+
+.sync-badge.offline {
+  font-size: 10.5px;
 }
 
 .empty-project {

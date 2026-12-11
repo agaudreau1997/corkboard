@@ -2324,6 +2324,7 @@ try {
   await syncNow()
   const syncChip = page.locator('.status-bar .sync-chip')
   const rowBadge = page.locator(`.project[data-project="${mainProject}"] .project-row .sync-badge`)
+  check((await syncChip.count()) === 0 && (await rowBadge.count()) === 0, 'a sync that only just started shows nothing yet')
   check(
     !!(await until(async () => (await syncChip.locator('.spinner').count()) === 1 && (await rowBadge.locator('.spinner').count()) === 1, 5000)),
     `while the sync runs, a spinner in the status bar and on the project's row (${await syncChip.textContent().catch(() => 'none')})`,
@@ -2347,6 +2348,22 @@ try {
     'once the remote takes it, Retry goes through and both go quiet',
   )
   check(execFileSync('git', ['log', '-1', '--format=%s', 'main'], { cwd: remote }).toString().trim() === 'e2e: a commit to push', 'the commit reached the remote')
+
+  // A remote out of reach is nothing to act on from the app: a muted word, no ⚠, nothing to click.
+  execFileSync('git', ['remote', 'set-url', 'origin', path.join(scratch, 'nowhere.git')], { cwd: root })
+  await syncNow()
+  check(
+    !!(await until(async () => (await page.locator('.status-bar .sync-chip.offline').count()) === 1, 15000)),
+    'an unreachable remote shows as offline at the end of the status bar',
+  )
+  check(
+    (await syncChip.textContent()) === 'Board repo offline' && (await syncChip.getByRole('button').count()) === 0,
+    `quietly, with no Look or Retry (${await syncChip.textContent()})`,
+  )
+  check((await rowBadge.textContent()) === 'offline', "and as a muted offline on the project's row, no ⚠")
+  execFileSync('git', ['remote', 'set-url', 'origin', remote], { cwd: root })
+  await syncNow()
+  check(!!(await until(async () => (await syncChip.count()) === 0 && (await rowBadge.count()) === 0, 15000)), 'back in reach, both go quiet again')
 
   // Both machines make a card under the same new id before either syncs: both cards survive, this
   // machine's under the next number, and the side panel says so until read.
