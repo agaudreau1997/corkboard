@@ -736,6 +736,28 @@ async function checkChangesView(cardId) {
   }
 }
 
+/**
+ * Where a window's board ends against its status bar: the bottom of the list's last item once its
+ * column is scrolled to the end (`list` given), of the board pane, of the view in front, of the
+ * selection bar (0 with none), and the status bar's top and the window's height.
+ */
+async function boardEnds(p, list) {
+  return p.evaluate(list => {
+    const bottom = sel => document.querySelector(sel)?.getBoundingClientRect().bottom ?? 0
+    const out = { bar: document.querySelector('.status-bar').getBoundingClientRect().top, window: innerHeight, pane: bottom('.board-pane') }
+    out.view = bottom('.board-pane .kanban-wrap') || bottom('.board-pane .map-view') || bottom('.board-pane .table-view')
+    out.selection = bottom('.selection-bar')
+    if (list) {
+      const body = document.querySelector(`.kanban > .column[data-list="${list}"] > .column-body`)
+      out.scrolls = body.scrollHeight > body.clientHeight
+      body.scrollTop = body.scrollHeight
+      out.last = body.lastElementChild.getBoundingClientRect().bottom
+    }
+    for (const k of Object.keys(out)) if (typeof out[k] === 'number') out[k] = Math.round(out[k] * 10) / 10
+    return out
+  }, list)
+}
+
 async function until(fn, ms = 6000) {
   const end = Date.now() + ms
   for (;;) {
@@ -796,7 +818,16 @@ writeFileSync(claudeJson, JSON.stringify({ projects: {} }))
 // of its own, as a personal session's environment then shows none.
 const workClaudeDir = path.join(scratch, 'claude-work')
 // Nor with a variable that would sign every session in ahead of the folders (the settings warn).
-const { CLAUDE_CONFIG_DIR: _ownConfigDir, ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, CLAUDE_CODE_OAUTH_TOKEN: _oauth, ...appEnv } = process.env
+// Nor with a dev server's address, as in a terminal of an app started by `npm run dev`: the built
+// renderer is what is tested, not whatever that server serves.
+const {
+  CLAUDE_CONFIG_DIR: _ownConfigDir,
+  ANTHROPIC_API_KEY: _key,
+  ANTHROPIC_AUTH_TOKEN: _token,
+  CLAUDE_CODE_OAUTH_TOKEN: _oauth,
+  ELECTRON_RENDERER_URL: _devServer,
+  ...appEnv
+} = process.env
 // Launched twice: the second time checks what this machine remembers (the side panel's order and
 // its rail) after a quit.
 const launchApp = () => electron.launch({
@@ -1706,6 +1737,36 @@ try {
     panelBox.y >= paneBox.y + paneBox.height - 1 && Math.abs(panelBox.width - paneBox.width) <= 2,
     "it runs along the bottom of the project's main area, under the board",
   )
+  // The board ends above the bar, even with a side panel taller than the window (a long list of
+  // sessions), which once made the main area run past the window's bottom, the lists with it.
+  await page.evaluate(() => {
+    const spacer = document.createElement('div')
+    spacer.className = 'e2e-tall'
+    spacer.style.height = '2400px'
+    const panel = document.querySelector('.sidebar .tree') ?? document.querySelector('.sidebar .rail-marks')
+    panel.append(spacer)
+  })
+  await sleep(100)
+  const doneEnd = await boardEnds(page, 'done')
+  check(doneEnd.scrolls, `Done is long enough to scroll (${doneEnd.scrolls})`)
+  check(
+    doneEnd.last <= doneEnd.bar + 0.5 && doneEnd.bar < doneEnd.window && doneEnd.pane <= doneEnd.bar + 0.5,
+    `its last item, scrolled to, ends above the status bar, which is in the window (${JSON.stringify(doneEnd)})`,
+  )
+  check(await page.locator('.e2e-tall').evaluate(el => el.parentElement.scrollHeight > el.parentElement.clientHeight), 'and the side panel scrolls instead')
+  for (const view of ['Map', 'Table']) {
+    await page.locator('.segmented').getByRole('tab', { name: view }).click()
+    await sleep(150)
+    const ends = await boardEnds(page)
+    check(ends.view <= ends.bar + 0.5 && ends.bar < ends.window, `the ${view.toLowerCase()} ends above it too (${JSON.stringify(ends)})`)
+  }
+  await page.locator('.segmented').getByRole('tab', { name: 'Board' }).click()
+  await page.locator('.column[data-list="done"] .card').first().click({ modifiers: ['Control'] })
+  await page.locator('.selection-bar').waitFor()
+  const selEnd = await boardEnds(page)
+  check(selEnd.selection <= selEnd.bar && selEnd.selection > 0, `and the selection bar floats above it (${JSON.stringify(selEnd)})`)
+  await page.locator('.selection-bar').getByRole('button', { name: 'Clear' }).click()
+  await page.evaluate(() => document.querySelector('.e2e-tall')?.remove())
   const edge = await repoPanel.locator('.repo-box').first().evaluate(el => getComputedStyle(el, '::before').backgroundColor)
   check(!!edge && edge !== 'rgba(0, 0, 0, 0)', `the box has a colour edge of its own (${edge})`)
   const groupNames = await repoPanel.locator('.repo-actions button').allTextContents()
@@ -3793,6 +3854,12 @@ try {
     "and wears the project's colours",
   )
   await projectWindow.screenshot({ path: path.join(shots, '24-project-window.png') })
+  await projectWindow.locator('.status-bar .repo-box').waitFor()
+  const windowEnd = await boardEnds(projectWindow, 'done')
+  check(
+    windowEnd.scrolls && windowEnd.last <= windowEnd.bar + 0.5 && windowEnd.bar < windowEnd.window,
+    `in the project's window too, the board ends above its status bar (${JSON.stringify(windowEnd)})`,
+  )
   // Its layout, changed here, is kept by the main window, which alone writes it: a list collapsed,
   // a preview's list folded again.
   const savedLayout = () => page.evaluate(() => JSON.parse(localStorage.getItem('corkboard.ui') ?? '{}'))
