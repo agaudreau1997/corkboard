@@ -8,6 +8,7 @@ import { SearchEverywhere } from './components/SearchEverywhere'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { SESSION_DRAG, SessionStage } from './components/SessionView'
+import { StatusBar } from './components/StatusBar'
 import { actions, archiveInFront, sessionInFront, useStore } from './state'
 import { useProjectTheme } from './theme'
 
@@ -101,6 +102,8 @@ export function App() {
           {!session && <CardDetail />}
           <SessionStage />
         </div>
+        {/* Under the board and under a session alike: the project's code repos, and its sync when it needs a word. */}
+        <StatusBar />
       </main>
       <SearchEverywhere />
       <Modals />

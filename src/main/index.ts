@@ -72,7 +72,8 @@ const send = (channel: string, ...args: unknown[]) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
 }
 
-// The code repo panel's repos: the active tab's board's code repos, watched while it is shown.
+// The status bar's repos: the code repos of the board in front (a session's own, under a
+// session), watched while it is shown.
 const repoWatch = new CodeRepoWatch((key, statuses) => send('git:repoStatus', key, statuses))
 
 // Terminal tabs in windows of their own (src/main/popout.ts). The main window still hears every
@@ -671,7 +672,7 @@ function registerIpc(): void {
     const dir = reposOf(key).find(r => (repo ? r.name === repo : true))?.path
     return dir ? commitFiles(dir, sha) : []
   })
-  // The code repo panel: none for a board without a code repo here, or one that isn't a git repo.
+  // The status bar's repos: none for a board without a code repo here, or one that isn't a git repo.
   ipcMain.handle('git:watchRepo', (_e, key: string | null) => repoWatch.watch(key, key ? reposOf(key) : []))
   ipcMain.handle('git:push', async (_e, key: string, name?: string) => {
     const status = await pushRepo(repoOf(key, name))
@@ -928,7 +929,7 @@ function createWindow(): void {
   // Coming back to the window is when the other machine's changes matter.
   win.on('focus', () => {
     for (const project of projects.values()) project.sync.syncIfStale()
-    // Work done in another window (a commit in an editor's own git) shows in the code repo panel.
+    // Work done in another window (a commit in an editor's own git) shows in the status bar.
     repoWatch.refresh(true)
   })
   win.on('closed', () => popouts.closeAll())

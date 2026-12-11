@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { cardMatcher } from '@shared/search'
 import { actions, findNode, projectIdOf, useStore, type ViewMode } from '../state'
 import { ProjectMark } from './ProjectMark'
@@ -6,7 +6,6 @@ import { KanbanView } from './KanbanView'
 import { MapView } from './MapView'
 import { TableView } from './TableView'
 import { SelectionBar } from './SelectionBar'
-import { RepoPanel } from './RepoPanel'
 import { BoardCrumbs } from './BoardCrumbs'
 
 const VIEWS: { id: ViewMode; label: string }[] = [
@@ -18,7 +17,6 @@ const VIEWS: { id: ViewMode; label: string }[] = [
 export function BoardPane({ path }: { path: string }) {
   const board = useStore(s => s.boards[path])
   const view = useStore(s => s.tabs.find(t => t.path === path)?.view ?? 'board')
-  const repoRows = useStore(s => (s.repo?.path === path ? s.repo.statuses.length : 0))
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
   // Archived, itself or with a parent board: only the table shows it, under a banner.
   const node = useStore(s => findNode(s.tree, path))
@@ -44,10 +42,7 @@ export function BoardPane({ path }: { path: string }) {
   if (!board) return <div className="empty-state">Loading board…</div>
 
   return (
-    <section
-      className={`board-pane${repoRows ? ' has-repo' : ''}`}
-      style={repoRows ? ({ '--repo-rows': repoRows } as CSSProperties) : undefined}
-    >
+    <section className="board-pane">
       <header className="board-head">
         <BoardCrumbs path={path} title={board.meta.title} />
         <span className="board-key">{board.meta.key}</span>
@@ -101,7 +96,6 @@ export function BoardPane({ path }: { path: string }) {
       {view === 'map' && !archived && <MapView board={board} matches={matches} />}
       {(view === 'table' || archived) && <TableView key={String(archived)} board={board} matches={matches} archivedBoard={archived} />}
       <SelectionBar board={board} />
-      <RepoPanel path={path} repos={board.repos} />
     </section>
   )
 }

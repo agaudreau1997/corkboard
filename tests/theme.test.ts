@@ -120,6 +120,8 @@ describe('theme tokens', () => {
     const tokens = themeTokens(paper)
     expect(tokens['color-scheme']).toBe('light')
     expect(tokens['--term-bg']).toBe('#101216')
+    // The code repos' colour edges darken with it, so they still stand out from the background.
+    expect(luminance(tokens['--repo-edge'])).toBeLessThan(luminance(themeTokens({ colors: { ...DEFAULT_COLORS } })['--repo-edge']))
     expect(luminance(tokens['--bg-3'])).toBeLessThan(luminance(tokens['--bg']))
     // Text on the accent reads: dark on a light accent, light on a dark one.
     expect(luminance(themeTokens({ colors: { accent: '#f0c674' } })['--accent-ink'])).toBeLessThan(0.05)

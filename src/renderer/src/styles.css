@@ -29,6 +29,9 @@
   --purple: #c49cf0;
   --cyan: #7cc4f5;
   --idea: #c9b458;
+  /* The code repos' colour edges in the status bar: each repo's own hue (repoHue in
+     src/shared/syncstate.ts) at this colour's lightness and strength. */
+  --repo-edge: #d99a84;
   /* What dims the board behind the card modal, and the modal's shadow. */
   --scrim: rgb(5 6 9 / 55%);
   --modal-shadow: rgb(0 0 0 / 60%);
@@ -418,31 +421,6 @@ code,
   border-radius: 50%;
   background: var(--muted);
   flex: none;
-}
-
-.sync-synced .dot {
-  background: var(--green);
-}
-
-.sync-syncing .dot {
-  background: var(--blue);
-  animation: pulse 0.9s ease-in-out infinite alternate;
-}
-
-.sync-offline .dot {
-  background: var(--accent);
-}
-
-.sync-offline .foot-text {
-  color: var(--accent);
-}
-
-.sync-conflict .dot {
-  background: var(--red);
-}
-
-.sync-conflict .foot-text {
-  color: var(--red);
 }
 
 @keyframes pulse {
@@ -900,124 +878,215 @@ code,
   min-height: 0;
 }
 
-/* The code repo panel floats over the board's bottom right corner: inside the board pane, so it
-   stays out of the way at any height, and just above the board's sideways
-   scrollbar. One line per code repo, so it hides as little of the board as it can. */
-.repo-panel {
-  position: absolute;
-  right: 14px;
-  bottom: 16px;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  max-width: calc(100% - 28px);
-  padding: 6px 8px 6px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
-  font-size: 12px;
-  color: var(--text-2);
-  white-space: nowrap;
-}
-
-.repo-row {
+/* The status bar along the bottom of a project's main area, under its board or a session of it:
+   a box per code repo, then the board repo's sync at the far end when it has something to say.
+   It wraps onto a second row rather than hiding a repo on a narrow window. */
+.status-bar {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
-  min-width: 0;
-}
-
-/* A board with several repos: one line per repo, ruled off from the one above. */
-.repo-row + .repo-row {
-  padding-top: 6px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 10px;
   border-top: 1px solid var(--line);
+  background: var(--bg-2);
+  font-size: 12px;
+  color: var(--muted);
 }
 
-/* Each line opens with the repo's name, at the foot of the line, level with the branch, and in the
-   accent colour so it reads as the line's heading. */
+/* A code repo: its colour edge on the left, from its name, then its name, branch and state, and its
+   buttons joined at the end so they read as this repo's. */
+.repo-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 3px 3px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.repo-box::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: oklch(from var(--repo-edge) l c var(--repo-hue, 0));
+}
+
 .repo-name {
-  align-self: flex-end;
-  margin-right: auto;
   font-weight: 600;
+  color: var(--text);
+}
+
+/* The branch may be long: it is cut, not wrapped. */
+.repo-branch {
+  min-width: 0;
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.repo-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.repo-ahead,
+.repo-behind {
+  font-family: var(--mono);
+}
+
+.repo-ahead {
   color: var(--accent);
 }
 
-/* The left column: the counts over what is changed. */
-.repo-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+.repo-behind {
+  color: var(--cyan);
 }
 
-/* The right column: Pull and Push over the branch, which may be long and is cut, not wrapped. */
-.repo-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
-.repo-buttons {
-  display: flex;
-  gap: 2px;
-}
-
-.repo-branch {
-  max-width: 100%;
-  font-family: var(--mono);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.repo-counts {
-  display: inline-flex;
-  gap: 8px;
-  font-family: var(--mono);
-  font-size: 14px;
-}
-
-.repo-counts.diverged {
+.repo-state.diverged,
+.repo-state.diverged .repo-ahead,
+.repo-state.diverged .repo-behind {
   color: var(--red);
-}
-
-.repo-note {
-  color: var(--muted);
 }
 
 .repo-changed {
   color: var(--accent);
 }
 
-.repo-panel button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  min-width: 48px;
-  padding: 4px 8px 3px;
-  font-size: 12px;
+.repo-note,
+.repo-clean {
+  color: var(--muted);
 }
 
-.repo-panel button svg {
-  width: 20px;
-  height: 20px;
+/* Push, Pull and Run as one group of buttons, ruled apart. */
+.repo-actions {
+  display: flex;
+  margin-left: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.repo-actions button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 0;
+  border-left: 1px solid var(--line-2);
+  border-radius: 0;
+  background: transparent;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.repo-actions button:first-child {
+  border-left: 0;
+}
+
+.repo-actions button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.repo-actions button.run {
+  color: var(--green);
+}
+
+.repo-actions button.stop {
+  color: var(--red);
+}
+
+.repo-actions svg {
+  width: 12px;
+  height: 12px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.6;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-/* The map's minimap sits in the same corner: it moves up over the panel, a line per repo. */
-.board-pane.has-repo .react-flow__panel.bottom.right {
-  margin-bottom: calc(90px + (var(--repo-rows, 1) - 1) * 66px);
+.repo-actions button.run svg,
+.repo-actions button.stop svg {
+  fill: currentColor;
+}
+
+/* The board repo's sync, at the bar's far end: while it runs, and once it stopped, with why. */
+.sync-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text-2);
+}
+
+.sync-chip.syncing {
+  padding-right: 10px;
+}
+
+/* Offline: a muted word, nothing to act on. */
+.sync-chip.offline {
+  padding-right: 10px;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.sync-chip.stopped {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.sync-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.sync-actions button {
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+
+/* A sync under way, here and on the project's row in the side panel. */
+.spinner {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: term-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
 }
 
 .board-head {
@@ -1145,8 +1214,8 @@ code,
   flex: 0 1 auto;
 }
 
-/* The selection's bar floats at the foot of the board, over whichever view it shows, above the
-   code repo panel's row and under the tray a drag raises in the same place. */
+/* The selection's bar floats at the foot of the board, over whichever view it shows (the status
+   bar is below the board, out of its way), and under the tray a drag raises in the same place. */
 .selection-bar {
   position: absolute;
   left: 50%;
@@ -4259,29 +4328,29 @@ input.switch:checked::after {
   color: var(--text-2);
 }
 
-.project-row .dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--muted);
+/* The board repo's sync on the project's row: a spinner while it runs, a warning once it stopped,
+   a muted word offline, and nothing the rest of the time. */
+.sync-badge {
   flex: none;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted);
 }
 
-.project-row.sync-synced .dot {
-  background: var(--green);
+.sync-badge .spinner {
+  width: 9px;
+  height: 9px;
+  border-width: 1.5px;
 }
 
-.project-row.sync-syncing .dot {
-  background: var(--blue);
-  animation: pulse 0.9s ease-in-out infinite alternate;
+.sync-badge.stopped {
+  color: var(--accent);
 }
 
-.project-row.sync-offline .dot {
-  background: var(--accent);
-}
-
-.project-row.sync-conflict .dot {
-  background: var(--red);
+.sync-badge.offline {
+  font-size: 10.5px;
 }
 
 .empty-project {

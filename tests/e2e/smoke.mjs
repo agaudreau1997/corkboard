@@ -79,7 +79,7 @@ mkdirSync(codeRepo)
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: codeRepo })
 execFileSync('git', ['-c', 'user.email=e@x', '-c', 'user.name=E', 'commit', '-q', '--allow-empty', '-m', `Fix the drill sound\n\nCard: ${COMMITTED}`], { cwd: codeRepo })
 execFileSync('git', ['-c', 'user.email=e@x', '-c', 'user.name=E', 'commit', '-q', '--allow-empty', '-m', `${KEYED.jira} Fix the login form on Safari`], { cwd: codeRepo })
-// Its own scratch bare remote, not pushed to yet: the code repo panel pushes it there (setting the
+// Its own scratch bare remote, not pushed to yet: the status bar pushes it there (setting the
 // upstream), and pulls what a second clone pushed.
 const codeRemote = path.join(scratch, 'code-remote.git')
 execFileSync('git', ['init', '-q', '--bare', '-b', 'main', codeRemote])
@@ -1277,24 +1277,34 @@ try {
   }, 8000)
   check(!!log, `board repo auto-committed:\n${log}`)
 
-  // ---- the code repo panel: the branch, a push that sets the upstream, a commit, a pull ----
+  // ---- the status bar: the code repo's box, a push that sets the upstream, a commit, a pull ----
   await showMain()
-  const repoPanel = page.locator('.repo-panel')
-  check(await until(async () => (await repoPanel.locator('.repo-branch').textContent().catch(() => '')) === 'main'), 'the code repo panel shows the branch')
+  const repoPanel = page.locator('.status-bar')
+  check(await until(async () => (await repoPanel.locator('.repo-box .repo-branch').textContent().catch(() => '')) === 'main'), "the status bar has the code repo's box, with its branch")
   check((await repoPanel.locator('.repo-note').textContent().catch(() => '')) === 'no upstream', 'and that it has no upstream yet')
+  check((await repoPanel.locator('.repo-clean').count()) === 1, 'and that nothing is changed: clean')
+  const repoName = path.basename(codeRepo)
+  check((await repoPanel.locator('.repo-name').textContent()) === repoName, `named after its folder (${repoName})`)
   const panelBox = await repoPanel.boundingBox()
   const paneBox = await page.locator('.board-pane').boundingBox()
   check(
-    panelBox.y + panelBox.height <= paneBox.y + paneBox.height && paneBox.y + paneBox.height - (panelBox.y + panelBox.height) < 40 &&
-      Math.abs(paneBox.x + paneBox.width - (panelBox.x + panelBox.width)) < 30,
-    "it sits at the board's bottom right",
+    panelBox.y >= paneBox.y + paneBox.height - 1 && Math.abs(panelBox.width - paneBox.width) <= 2,
+    "it runs along the bottom of the project's main area, under the board",
   )
+  const edge = await repoPanel.locator('.repo-box').first().evaluate(el => getComputedStyle(el, '::before').backgroundColor)
+  check(!!edge && edge !== 'rgba(0, 0, 0, 0)', `the box has a colour edge of its own (${edge})`)
+  const groupNames = await repoPanel.locator('.repo-actions button').allTextContents()
+  check(groupNames.join() === 'Push,Pull,Run', `Push, Pull and Run in one group (${groupNames.join()})`)
   await repoPanel.getByRole('button', { name: 'Push' }).click()
   const pushDialog = page.getByRole('dialog')
   check((await pushDialog.locator('h2').textContent()) === 'Push main to origin?', 'Push asks first, naming the branch and the remote')
   await pushDialog.getByRole('button', { name: 'Push' }).click()
-  const ahead = () => repoPanel.locator('.repo-ahead').textContent().catch(() => '')
-  check(await until(async () => (await ahead()) === '↑0'), 'the push set the upstream: nothing ahead')
+  // Nothing ahead and nothing behind shows no arrow at all.
+  const ahead = async () => ((await repoPanel.locator('.repo-ahead').count()) ? await repoPanel.locator('.repo-ahead').textContent() : '')
+  check(
+    await until(async () => (await repoPanel.locator('.repo-note').count()) === 0 && (await ahead()) === ''),
+    'the push set the upstream: nothing ahead',
+  )
   const remoteHead = () => execFileSync('git', ['rev-parse', 'main'], { cwd: codeRemote }).toString().trim()
   const localHead = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: codeRepo }).toString().trim()
   check(remoteHead() === localHead(), 'the branch reached the code repo\'s remote')
@@ -1306,7 +1316,7 @@ try {
   check(await until(async () => (await repoPanel.locator('.repo-changed').textContent().catch(() => '')) === '1 changed'), 'an uncommitted file shows as changed, on focus')
   await repoPanel.getByRole('button', { name: 'Push' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Push' }).click()
-  check(await until(async () => (await ahead()) === '↑0'), 'Push (confirmed) brings it back to 0')
+  check(await until(async () => (await ahead()) === ''), 'Push (confirmed) brings it back to nothing ahead')
   check(remoteHead() === localHead(), 'and the commit is on the remote')
   const codeOther = path.join(scratch, 'code-other')
   execFileSync('git', ['clone', '-q', codeRemote, codeOther])
@@ -1330,8 +1340,20 @@ try {
   }
   check(samePath(runs()[0], codeRepo), 'in the code repo\'s main checkout')
   check((await runTabs.count()) === 1, `in a session of its own, named after the board (Run: ${MAIN.title})`)
-  check((await page.locator('.board-pane').count()) === 1 && (await page.locator('.session-view').isHidden()), 'which stays behind the board, its Stop in the code repo panel')
+  check((await page.locator('.board-pane').count()) === 1 && (await page.locator('.session-view').isHidden()), 'which stays behind the board, its Stop in the status bar')
   check(await until(async () => (await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1), 'while it runs, Run is Stop')
+  check((await repoPanel.locator('.repo-actions button').allTextContents()).join() === 'Push,Pull,Stop,Restart', 'with Restart beside it, in the same group')
+  // Under a session of the project the bar stays, the session's board's repos in it.
+  await runTabs.first().click()
+  check(
+    !!(await until(async () => (await page.locator('.session-view').isVisible()) && (await repoPanel.locator('.repo-box').count()) === 1)),
+    'the status bar stays under a session of the project, with its repo',
+  )
+  const barUnder = await repoPanel.boundingBox()
+  const sessionAbove = await page.locator('.session-view').boundingBox()
+  check(barUnder.y >= sessionAbove.y + sessionAbove.height - 1, 'below the session')
+  check((await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1, 'its Stop there too')
+  await backToBoard()
   await repoPanel.getByRole('button', { name: 'Restart' }).click()
   check(await until(() => runs().length === 2, 15000), 'Restart stops it and starts it again')
   check(await until(async () => (await runTabs.count()) === 1), 'in one session, the one before replaced')
@@ -1342,7 +1364,7 @@ try {
   check(await until(async () => (await runTabs.count()) === 0), 'and a middle click on its row ends it, as any session')
 
   await openBoard(SPARE.title)
-  check(await until(async () => (await repoPanel.count()) === 0), 'a board with no code repo shows no panel')
+  check(await until(async () => (await repoPanel.locator('.repo-box').count()) === 0), 'a board with no code repo has no box in the status bar')
 
   // ---- card detail, commits and tackling ----
   await showMain()
@@ -2413,7 +2435,11 @@ try {
   }
   await syncNow()
   const synced = await until(async () => (await page.locator('.project-row.sync-synced').count()) === 1, 15000)
-  check(synced, 'the sync line reads Synced')
+  check(synced, 'the sync goes through')
+  check(
+    (await page.locator('.status-bar .sync-chip').count()) === 0 && (await page.locator('.project-row .sync-badge').count()) === 0,
+    'and while all is well, neither the status bar nor the side panel says a word of it',
+  )
   const remoteLog = execFileSync('git', ['log', '--format=%B', '-30', 'main'], { cwd: remote }).toString()
   check(remoteLog.includes('SB-1'), 'the board commits reached the remote')
   execFileSync('git', ['pull', '-q'], { cwd: otherMachine })
@@ -2435,6 +2461,72 @@ try {
   const pulled = await until(async () => (await page.locator(`.card[data-card="${TO_FIX}"]`, { hasText: 'Renamed on the other machine' }).count()) === 1, 15000)
   check(pulled, "the other machine's rename showed up after a sync")
   await shot('11-synced')
+
+  // A push the remote refuses, slowly: the sync shows while it runs, then says it stopped and why,
+  // with Look and Retry, in the status bar and as ⚠ on the project's row; once the remote takes
+  // pushes again, Retry goes through and both go quiet.
+  const refuseHook = path.join(remote, 'hooks', 'pre-receive')
+  writeFileSync(refuseHook, '#!/bin/sh\nsleep 2\necho "no pushes today" >&2\nexit 1\n', { mode: 0o755 })
+  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'e2e: a commit to push'], { cwd: root, env: { ...process.env, ...gitIdentity } })
+  await syncNow()
+  const syncChip = page.locator('.status-bar .sync-chip')
+  const rowBadge = page.locator(`.project[data-project="${mainProject}"] .project-row .sync-badge`)
+  check((await syncChip.count()) === 0 && (await rowBadge.count()) === 0, 'a sync that only just started shows nothing yet')
+  check(
+    !!(await until(async () => (await syncChip.locator('.spinner').count()) === 1 && (await rowBadge.locator('.spinner').count()) === 1, 5000)),
+    `while the sync runs, a spinner in the status bar and on the project's row (${await syncChip.textContent().catch(() => 'none')})`,
+  )
+  // Read while stopped: an auto-commit of the app's may start another sync, refused in turn.
+  const stoppedNow = async () => {
+    if (!(await page.locator('.status-bar .sync-chip.stopped').count())) return null
+    return {
+      text: (await syncChip.locator('.sync-text').textContent().catch(() => '')) ?? '',
+      badge: await rowBadge.textContent().catch(() => ''),
+      label: await rowBadge.getAttribute('aria-label').catch(() => ''),
+    }
+  }
+  const stopped = await until(stoppedNow, 15000)
+  check(!!stopped, 'a refused push stops it, and the status bar says so')
+  check(/refused/.test(stopped?.text) && /remote rejected/.test(stopped?.text), `saying what happened (${stopped?.text})`)
+  check(stopped?.badge === '⚠' && stopped?.label === stopped?.text, "the project's row shows ⚠, saying the same")
+  await page.locator('.toast').waitFor({ state: 'detached', timeout: 10000 }).catch(() => {})
+  await syncChip.getByRole('button', { name: 'Look' }).click()
+  const lookRow = page.locator('.session-row', { hasText: 'board repo' })
+  check(!!(await until(async () => (await lookRow.count()) === 1 && (await page.locator('.session-view').isVisible()))), 'Look opens a shell in the board repo, in front')
+  check((await syncChip.count()) === 1, 'the status bar, under it, still says the sync stopped')
+  await lookRow.first().click({ button: 'middle' })
+  await until(async () => (await lookRow.count()) === 0)
+  await backToBoard()
+  rmSync(refuseHook)
+  await syncChip.getByRole('button', { name: 'Retry' }).click()
+  // A sync in its first moments shows nothing either: wait for it to have gone through.
+  const syncedQuietly = () =>
+    until(
+      async () =>
+        (await page.locator(`.project[data-project="${mainProject}"] .project-row.sync-synced`).count()) === 1 &&
+        (await syncChip.count()) === 0 &&
+        (await rowBadge.count()) === 0,
+      15000,
+    )
+  check(!!(await syncedQuietly()), 'once the remote takes it, Retry goes through and both go quiet')
+  const remoteSubjects = execFileSync('git', ['log', '--format=%s', '-10', 'main'], { cwd: remote }).toString().split('\n')
+  check(remoteSubjects.includes('e2e: a commit to push'), 'the commit reached the remote')
+
+  // A remote out of reach is nothing to act on from the app: a muted word, no ⚠, nothing to click.
+  execFileSync('git', ['remote', 'set-url', 'origin', path.join(scratch, 'nowhere.git')], { cwd: root })
+  await syncNow()
+  check(
+    !!(await until(async () => (await page.locator('.status-bar .sync-chip.offline').count()) === 1, 15000)),
+    'an unreachable remote shows as offline at the end of the status bar',
+  )
+  check(
+    (await syncChip.textContent()) === 'Board repo offline' && (await syncChip.getByRole('button').count()) === 0,
+    `quietly, with no Look or Retry (${await syncChip.textContent()})`,
+  )
+  check((await rowBadge.textContent()) === 'offline', "and as a muted offline on the project's row, no ⚠")
+  execFileSync('git', ['remote', 'set-url', 'origin', remote], { cwd: root })
+  await syncNow()
+  check(!!(await syncedQuietly()), 'back in reach, both go quiet again')
 
   // Both machines make a card under the same new id before either syncs: both cards survive, this
   // machine's under the next number, and the side panel says so until read.
@@ -3529,19 +3621,16 @@ try {
     `board.json names both repos, the main one also as codeRepo (${JSON.stringify(savedMeta.repos)})`,
   )
   const repoNames = () => repoPanel.locator('.repo-name').allTextContents()
-  check(!!(await until(async () => (await repoNames()).join() === 'game,engine')), `the code repo panel has a line per repo, named (${(await repoNames()).join()})`)
-  check((await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-branch').textContent()) === 'master', "each line shows its own repo's branch")
-  const nameBox = await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-name').boundingBox()
-  const branchBox = await repoPanel.locator('.repo-row', { hasText: 'engine' }).locator('.repo-branch').boundingBox()
-  const nameBottom = nameBox.y + nameBox.height
-  const branchBottom = branchBox.y + branchBox.height
-  check(Math.abs(nameBottom - branchBottom) <= 2, `a repo's name sits level with its branch (bottoms at ${nameBottom} and ${branchBottom})`)
+  check(!!(await until(async () => (await repoNames()).join() === 'game,engine')), `the status bar has a box per repo, named (${(await repoNames()).join()})`)
+  check((await repoPanel.getByRole('group', { name: 'engine', exact: true }).locator('.repo-branch').textContent()) === 'master', "each box shows its own repo's branch")
+  const edges = await repoPanel.locator('.repo-box').evaluateAll(els => els.map(el => getComputedStyle(el, '::before').backgroundColor))
+  check(new Set(edges).size === 2, `each with a colour edge of its own, from its name (${edges.join(' / ')})`)
   check(
     savedMeta.run?.command === mainMeta.run.command && savedMeta.repos?.[1]?.run?.command === mainMeta.run.command && !savedMeta.repos?.[0]?.run,
     `the game's run stays the board's, the engine's goes on its entry (${JSON.stringify(savedMeta.repos)})`,
   )
-  const engineLine = repoPanel.locator('.repo-row', { hasText: 'engine' })
-  const gameLine = repoPanel.locator('.repo-row', { hasText: 'game' })
+  const engineLine = repoPanel.getByRole('group', { name: 'engine', exact: true })
+  const gameLine = repoPanel.getByRole('group', { name: 'game', exact: true })
   check((await gameLine.getByRole('button', { name: 'Run' }).count()) === 1 && (await engineLine.getByRole('button', { name: 'Run' }).count()) === 1, 'each repo with a run has its own Run')
   const runsBeforeEngine = runs().length
   await engineLine.getByRole('button', { name: 'Run' }).click()
@@ -3632,7 +3721,7 @@ try {
   await dialog.getByRole('group', { name: 'Code repo 2' }).getByRole('button', { name: 'Remove' }).click()
   await dialog.getByRole('button', { name: 'Save' }).click()
   await until(async () => (await appDialogs().count()) === 0)
-  check(!!(await until(async () => (await repoPanel.locator('.repo-row').count()) === 1 && (await repoPanel.locator('.repo-name').count()) === 0)), 'removing the engine leaves one unnamed line')
+  check(!!(await until(async () => (await repoPanel.locator('.repo-box').count()) === 1)), 'removing the engine leaves one box')
 
   // Table view.
   await showMain()
