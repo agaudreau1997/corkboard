@@ -155,8 +155,8 @@ type State = UiPrefs & {
   /** A project's theme as its settings edit it, shown on the whole window until they close. */
   themePreview: { projectId: string; theme: ProjectTheme | null } | null
   /**
-   * The code repo panel's: the active tab's board, where each of its code repos stands (main
-   * first), and a push or pull under way, in the repo it names.
+   * The status bar's: the board in front (a session's own, under a session), where each of its
+   * code repos stands (main first), and a push or pull under way, in the repo it names.
    */
   repo: { path: string; statuses: RepoStatus[]; busy?: { repo: string; op: 'push' | 'pull' } } | null
   /** Runs being stopped (or restarted), as `runKey`s, so their Run button waits. */
@@ -386,7 +386,7 @@ export const actions = {
     api.on.ptyCreated(info => {
       set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
       // A session just started (a tackle, a discussion, a shell) comes to the front; a run stays
-      // behind its board, whose code repo panel has its Stop and Restart.
+      // behind its board, whose status bar has its Stop and Restart.
       if (info.kind !== 'run') set(s => fronted(s, info.id))
     })
     api.on.ptyUpdated(info => {
@@ -816,10 +816,23 @@ export const actions = {
       projects: s.projects.map(p => (p.id === projectId ? { ...p, sync: { ...p.sync, state: 'syncing' } } : p)),
     }))
     const status = await api.sync.now(projectId)
-    if (status.state === 'conflict' || status.state === 'offline') actions.toast(status.message ?? status.state, 'error')
+    if (status.state === 'conflict' || status.state === 'offline' || status.state === 'error') {
+      actions.toast(status.message ?? status.state, 'error')
+    }
   },
 
-  /** Follows a board's code repos in the code repo panel (null: none shown). */
+  /** A sync that stopped, looked at: a shell in the board repo, as one of the project's sessions. */
+  async lookAtSync(projectId: string) {
+    const project = get().projects.find(p => p.id === projectId)
+    if (!project) return
+    try {
+      await api.pty.create({ title: `${project.name}: board repo`, boardPath: project.mainBoard ?? project.boards[0]?.path, cwd: project.root })
+    } catch (error) {
+      actions.toast(errorText(error), 'error')
+    }
+  },
+
+  /** Follows a board's code repos in the status bar (null: none shown). */
   async watchRepo(path: string | null) {
     set({ repo: path ? { path, statuses: get().repo?.path === path ? (get().repo?.statuses ?? []) : [] } : null })
     const statuses = await api.git.watchRepo(path).catch(() => [])
@@ -855,7 +868,7 @@ export const actions = {
     })
   },
 
-  /** A push or pull in one repo: the panel's buttons wait for it, and what went wrong is a toast. */
+  /** A push or pull in one repo: the status bar's buttons wait for it, and what went wrong is a toast. */
   async repoOperation(path: string, name: string, op: 'push' | 'pull', run: () => Promise<RepoStatus | null>) {
     const mark = (next: Partial<NonNullable<State['repo']>>) =>
       set(s => (s.repo?.path === path ? { repo: { ...s.repo, ...next } } : s))

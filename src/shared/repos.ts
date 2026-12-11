@@ -7,7 +7,7 @@
 // This machine's own path for a repo is in the app config, beside the board's: the main one's
 // under the board key, as before there were several, the others' under `<board key>#<name>`.
 //
-// Each repo may have a run command (the code repo panel's Run, in that repo's checkout): the main
+// Each repo may have a run command (the status bar's Run, in that repo's checkout): the main
 // one's is the board's `run`, as before there were several, and inherited by child boards with it;
 // the others' sit on their entry in `repos`, and come with the list.
 

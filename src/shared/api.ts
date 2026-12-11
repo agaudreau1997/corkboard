@@ -163,7 +163,7 @@ export type CorkboardApi = {
     commitFiles(boardPath: string, sha: string, repo?: string): Promise<{ status: string; file: string }[]>
     commitBoardNow(): Promise<string | undefined>
     /**
-     * Watches the code repos of a board (the active tab's; null stops) for the code repo panel and
+     * Watches the code repos of a board (the one in front; null stops) for the status bar and
      * answers where each stands, main first; those not here or not git repos are left out.
      */
     watchRepo(boardPath: string | null): Promise<RepoStatus[]>

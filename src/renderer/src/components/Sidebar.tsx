@@ -4,6 +4,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import { sessionProject } from '@shared/sessions'
 import { inOrder } from '@shared/sideorder'
+import { syncNotice } from '@shared/syncstate'
 import { projectTab } from '@shared/tabs'
 import type { BoardNode, ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
 import { actions, api, flatten, projectIdOf, sessionInFront, useStore } from '../state'
@@ -132,9 +133,22 @@ function syncText(sync: SyncStatus): string {
       return `Synced ${time(sync.at)}${sync.pulled ? ` · ${sync.pulled} in` : ''}`
     case 'offline':
       return `Offline${sync.at ? ` · synced ${time(sync.at)}` : ''}`
+    case 'error':
+      return 'Sync stopped: the push was refused'
     case 'conflict':
       return 'Sync stopped: conflict'
   }
+}
+
+/** The board repo's sync on its row: a spinner while it runs, ⚠ once it stopped, nothing otherwise. */
+function SyncBadge({ sync }: { sync: SyncStatus }) {
+  const notice = syncNotice(sync)
+  if (!notice) return null
+  return (
+    <span className={`sync-badge ${notice.kind}`} role="img" aria-label={notice.text}>
+      {notice.kind === 'syncing' ? <span className="spinner" /> : '⚠'}
+    </span>
+  )
 }
 
 /**
@@ -189,7 +203,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
         <Twisty open={!folded} hidden={!sessions && !archived.length && !offer && !!main} onToggle={toggle} />
         <ProjectMark project={project} title={project.icon ? undefined : `Colours: ${project.theme?.name ?? 'custom'}`} />
         <span className="project-name">{project.name}</span>
-        <span className="dot" aria-label={syncText(project.sync)} />
+        <SyncBadge sync={project.sync} />
         <button
           className="icon-button small"
           aria-label={`${project.name} actions`}

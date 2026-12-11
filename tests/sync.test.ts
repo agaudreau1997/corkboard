@@ -355,6 +355,18 @@ describe('BoardSync', () => {
     expect(status.state).toBe('local')
   })
 
+  it('stops on a push the remote refuses, naming why, and goes on once it takes it', async () => {
+    const a = machine(clone('a'))
+    const hook = path.join(dir, 'remote.git', 'hooks', 'pre-receive')
+    writeFileSync(hook, '#!/bin/sh\necho "no pushes today" >&2\nexit 1\n', { mode: 0o755 })
+    writeFileSync(a.file('game/cards/G-1.md'), serializeCard(card('G-1', 'done', '2026-10-02T10:00:00.000Z')))
+    const refused = await a.sync.sync()
+    expect(refused.state).toBe('error')
+    expect(refused.message).toMatch(/remote rejected/)
+    rmSync(hook)
+    expect((await a.sync.sync()).state).toBe('synced')
+  })
+
   it('reports an unreachable remote as offline', async () => {
     const a = machine(clone('a'))
     run(a.root, 'remote', 'set-url', 'origin', path.join(dir, 'gone.git'))

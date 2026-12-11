@@ -1,4 +1,4 @@
-// The code repo panel's git: the status it reads, and push and pull against a scratch bare remote.
+// The status bar's git: the status it reads, and push and pull against a scratch bare remote.
 
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
