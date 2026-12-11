@@ -1,0 +1,30 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /…/askq
+
+
+❯ Use the AskUserQuestion tool exactly once, with two questions in that one call: first 'Which colour should the button 
+  be?' (header Colour, single choice: Red, Green, Blue, each with a short description), second 'Which sizes should it   
+  come in?' (header Sizes, multiSelect true: Small, Medium, Large). After I answer, reply with one sentence saying what 
+  I picked, and do nothing else.                                                                                        
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colour  ☒ Sizes  ✔ Submit  →
+
+Which sizes should it come in?
+
+❯ 1. [✔] Small
+         A compact button for tight layouts.
+  2. [ ] Medium
+         The default, general-purpose size.
+  3. [✔] Large
+         A prominent button for primary calls to action.
+  4. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

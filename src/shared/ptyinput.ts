@@ -12,6 +12,16 @@
 // it. Anything else (another dialog, a menu without numbers, a screen that is half drawn) is no
 // match, and the person answers in the terminal.
 //
+// A question the agent asks with its options (Claude Code's AskUserQuestion) is a dialog of its
+// own, read the same way by `readQuestionMenu`: a row of the questions' tabs under the dialog's top
+// edge, the question, its options numbered from 1 (each with its description under it, and a box
+// to tick when several can be picked), a last option to type an answer of one's own, then *Chat
+// about this* and the dialog's foot (captured from 2.1.332). A digit picks a single-choice option
+// and goes on to the next question, ticks or unticks a multiple-choice one, and Right goes to the
+// next question; once the last is answered, a review of the answers asks to submit them. A digit
+// typed while the pointer is on the free answer goes into its text instead, so no key is sent
+// unless the pointer is on one of the options the view offers.
+//
 // Pure (no Electron, no DOM), so the tests and the renderer share it.
 
 import type { ToolEvent } from './transcript'
@@ -23,6 +33,8 @@ export const KEYS = {
   enter: '\r',
   /** Claude Code's mode switch (manual, accept edits, plan, auto). */
   shiftTab: '\x1b[Z',
+  /** In a dialog of several questions, the next one. */
+  right: '\x1b[C',
 } as const
 
 /**
@@ -151,4 +163,166 @@ export function readClaudeMode(rows: string[]): string | undefined {
 export function answerKey(now: AskMenu | undefined, option: AskOption): string | undefined {
   const same = now?.options.find(o => o.key === option.key)
   return same && same.label === option.label ? same.key : undefined
+}
+
+/** One option of a question the agent asks, as the screen shows it. */
+export type QuestionOption = AskOption & {
+  /** The line under its label. */
+  description?: string
+  /** Ticked, in a question that takes several answers. */
+  checked?: boolean
+}
+
+/**
+ * A question the agent asks, read off the screen: `pick` takes one option (its digit picks it),
+ * `toggle` several (its digit ticks it), `review` is the last step of several questions, which
+ * submits the answers.
+ */
+export type QuestionMenu = {
+  kind: 'pick' | 'toggle' | 'review'
+  question: string
+  /** The options the view offers: not the free answer, nor *Chat about this*. */
+  options: QuestionOption[]
+  /** The dialog has several questions, and Right goes on to the next one. */
+  tabs: boolean
+  /** The pointer is on an offered option, so a digit is taken as one (not typed into the free answer). */
+  ready: boolean
+  /** The answers a review shows, a question each. */
+  review?: { question: string; answer: string }[]
+}
+
+const Q_OPTION = /^\s?(❯\s+|\s{2})([1-9])\.\s+(?:\[([ ✔])\]\s+)?(\S.*)$/
+const Q_CHAT = /^\s?(❯\s+|\s{2})([1-9])\.\s+Chat about this$/
+const Q_DESCRIPTION = /^\s{5,}\S/
+const Q_SUBMIT = /^\s?(❯\s*|\s{2,})Submit$/
+const Q_FOOTER = /^\s?Enter to select\b/
+/** The row of the questions' tabs: a box for each (`☐` to answer, `☒` answered), arrows when several. */
+const Q_TABS = /^\s?(←\s+)?[☐☒]\s+\S/
+const Q_REVIEW = /^\s?Review your answers$/
+
+/**
+ * The question the screen ends with, as Claude Code's AskUserQuestion dialog draws it, or undefined
+ * when the screen doesn't end with one that can be read for sure. `rows` are the screen's rows, top
+ * to bottom.
+ */
+export function readQuestionMenu(rows: string[]): QuestionMenu | undefined {
+  const lines = rows.map(r => r.replace(/\s+$/, ''))
+  let end = lines.length
+  while (end > 0 && !lines[end - 1]) end--
+  if (end > 0 && Q_FOOTER.test(lines[end - 1])) return readQuestion(lines, end - 1)
+  return readReview(lines, end)
+}
+
+/** The dialog's top: its tabs row, right under its edge, searched from row `at` up. Its index, or -1. */
+function tabsAbove(lines: string[], at: number): number {
+  let i = at
+  while (i >= 0 && !Q_TABS.test(lines[i])) i--
+  return i > 0 && RULE.test(lines[i - 1]) ? i : -1
+}
+
+/** A question over its options, the dialog's foot at row `foot`. */
+function readQuestion(lines: string[], foot: number): QuestionMenu | undefined {
+  let i = foot - 1
+  while (i >= 0 && !lines[i]) i--
+  let chatFocused = false
+  let chatKey: string | undefined
+  const chat = Q_CHAT.exec(lines[i] ?? '')
+  if (chat) {
+    chatFocused = chat[1].startsWith('❯')
+    chatKey = chat[2]
+    i--
+  }
+  if (!RULE.test(lines[i] ?? '')) return undefined
+  const bottom = i
+  const top = tabsAbove(lines, bottom - 1)
+  if (top < 0) return undefined
+  // The question: the rows of text after the tabs (it may wrap), then the options.
+  let at = top + 1
+  while (at < bottom && !lines[at]) at++
+  const text: string[] = []
+  while (at < bottom && lines[at] && !Q_OPTION.test(lines[at])) text.push(lines[at++].trim())
+  while (at < bottom && !lines[at]) at++
+  if (!text.length) return undefined
+  const all: QuestionOption[] = []
+  let submitFocused = false
+  for (const line of lines.slice(at, bottom)) {
+    const option = Q_OPTION.exec(line)
+    if (option) {
+      all.push({
+        key: option[2],
+        label: option[4].trim(),
+        focused: option[1].startsWith('❯'),
+        ...(option[3] !== undefined ? { checked: option[3] === '✔' } : {}),
+      })
+      continue
+    }
+    // A multiple-choice question's own *Submit* row, under its options.
+    const submit = Q_SUBMIT.exec(line)
+    if (submit && all.length && all.every(o => o.checked !== undefined)) {
+      submitFocused = submit[1].startsWith('❯')
+      continue
+    }
+    if (!all.length || !Q_DESCRIPTION.test(line)) return undefined
+    const last = all[all.length - 1]
+    last.description = last.description ? `${last.description} ${line.trim()}` : line.trim()
+  }
+  if (all.some((o, n) => o.key !== String(n + 1))) return undefined
+  if (chatKey !== undefined && chatKey !== String(all.length + 1)) return undefined
+  if (all.filter(o => o.focused).length + (chatFocused ? 1 : 0) + (submitFocused ? 1 : 0) !== 1) return undefined
+  const toggles = all.filter(o => o.checked !== undefined).length
+  if (toggles && toggles !== all.length) return undefined
+  // The last option is the free answer, typed: never offered.
+  const options = all.slice(0, -1)
+  if (options.length < 2) return undefined
+  return {
+    kind: toggles ? 'toggle' : 'pick',
+    question: text.join(' '),
+    options,
+    tabs: lines[top].includes('→'),
+    ready: options.some(o => o.focused),
+  }
+}
+
+/** The review of several answers: its menu (*Submit answers*, *Cancel*) ends the screen at row `end`. */
+function readReview(lines: string[], end: number): QuestionMenu | undefined {
+  let i = end - 1
+  while (i >= 0 && Q_OPTION.test(lines[i])) i--
+  const options: QuestionOption[] = []
+  for (const line of lines.slice(i + 1, end)) {
+    const option = Q_OPTION.exec(line)!
+    if (option[3] !== undefined) return undefined
+    options.push({ key: option[2], label: option[4].trim(), focused: option[1].startsWith('❯') })
+  }
+  if (options.length < 2 || options.some((o, n) => o.key !== String(n + 1))) return undefined
+  if (options.filter(o => o.focused).length !== 1) return undefined
+  // The answers above it, up to its heading: each question, and its answer under it.
+  const review: { question: string; answer: string }[] = []
+  for (; i >= 0 && !Q_REVIEW.test(lines[i]); i--) {
+    const line = lines[i]
+    if (!line) continue
+    const answer = /^\s+→\s+(.*)$/.exec(line)
+    const question = /^\s?●\s+(.*)$/.exec(line)
+    if (answer) review.unshift({ question: '', answer: answer[1].trim() })
+    else if (question && review.length && !review[0].question) review[0].question = question[1].trim()
+    else return undefined
+  }
+  if (i < 0 || tabsAbove(lines, i - 1) < 0 || !review.length || review.some(r => !r.question)) return undefined
+  return { kind: 'review', question: 'Review your answers', options, tabs: true, ready: true, review }
+}
+
+/**
+ * The key that answers `option` of the question clicked (`before`), if the screen's question now is
+ * still that one, with that option under the same digit and label, and the pointer on an offered
+ * option: read again right before a key is sent.
+ */
+export function questionKey(now: QuestionMenu | undefined, before: QuestionMenu, option: QuestionOption): string | undefined {
+  if (!now?.ready || now.kind !== before.kind || now.question !== before.question) return undefined
+  const same = now.options.find(o => o.key === option.key)
+  return same && same.label === option.label ? same.key : undefined
+}
+
+/** The key that goes on to the next question (Right), from a multiple-choice question still on screen. */
+export function nextQuestionKey(now: QuestionMenu | undefined, before: QuestionMenu): string | undefined {
+  if (!now?.ready || now.kind !== 'toggle' || !now.tabs || now.question !== before.question) return undefined
+  return KEYS.right
 }

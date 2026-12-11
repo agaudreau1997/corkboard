@@ -139,6 +139,77 @@ describe("Claude Code's transcript", () => {
     }
   })
 
+  it('reads an image read as an image, not as a file of no lines', () => {
+    // The shape 2.1.332 writes for a Read of a PNG (its base64 cut short): no line count.
+    const lines = [
+      { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 'toolu_img', name: 'Read', input: { file_path: '/repo/shot.png' } }] } },
+      {
+        type: 'user',
+        uuid: 'u1',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_img', content: [{ type: 'image', source: { type: 'base64', data: 'iVBORw0KGgo' } }] }] },
+        toolUseResult: { type: 'image', file: { base64: 'iVBORw0KGgo', type: 'image/png', originalSize: 22322, dimensions: { originalWidth: 1280, originalHeight: 900 } } },
+      },
+    ]
+    const [read] = eventsOf([lines.map(l => JSON.stringify(l)).join('\n') + '\n'])
+    expect(shape(read)).toEqual({ t: 'tool', kind: 'read', name: 'Read', title: '/repo/shot.png', ok: true, meta: 'image' })
+  })
+
+  it('reads a question to the person as its questions and options, then the answers by question', () => {
+    // The lines 2.1.332 wrote for an AskUserQuestion of two questions (both at once, once answered).
+    const questions = [
+      {
+        question: 'Which colour should the button be?',
+        header: 'Colour',
+        multiSelect: false,
+        options: [
+          { label: 'Red', description: 'A bold, high-contrast red button.' },
+          { label: 'Green', description: 'A calm, positive green button.' },
+          { label: 'Blue', description: 'A neutral, classic blue button.' },
+        ],
+      },
+      {
+        question: 'Which sizes should it come in?',
+        header: 'Sizes',
+        multiSelect: true,
+        options: [
+          { label: 'Small', description: 'A compact button for tight layouts.' },
+          { label: 'Medium', description: 'The default, general-purpose size.' },
+          { label: 'Large', description: 'A prominent button for primary calls to action.' },
+        ],
+      },
+    ]
+    const call = { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 'toolu_q', name: 'AskUserQuestion', input: { questions }, caller: { type: 'direct' } }] } }
+    const answers = { 'Which colour should the button be?': 'Blue', 'Which sizes should it come in?': 'Small, Large' }
+    const result = {
+      type: 'user',
+      uuid: 'u1',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_q',
+            content:
+              'Your questions have been answered: "Which colour should the button be?"="Blue", "Which sizes should it come in?"="Small, Large". You can now continue with these answers in mind.',
+          },
+        ],
+      },
+      toolUseResult: { questions, answers, annotations: {} },
+      permissionDecision: { decision: 'accept', source: 'user_temporary', grantScope: 'once', reasonCode: 'unknown' },
+    }
+    const parser = claudeTranscriptParser()
+    const [asked] = parser.push(JSON.stringify(call) + '\n')
+    expect(asked).toMatchObject({ t: 'tool', kind: 'ask', name: 'AskUserQuestion', title: 'Which colour should the button be?', pending: true })
+    expect(asked.t === 'tool' && asked.questions?.map(q => [q.header, q.multiSelect, q.options.length, q.answer])).toEqual([
+      ['Colour', undefined, 3, undefined],
+      ['Sizes', true, 3, undefined],
+    ])
+    const [answered] = parser.push(JSON.stringify(result) + '\n')
+    expect(answered).toMatchObject({ kind: 'ask', ok: true, meta: 'Blue · Small, Large', permission: { allowed: true, by: 'user' } })
+    expect(answered.t === 'tool' && answered.questions?.map(q => q.answer)).toEqual(['Blue', 'Small, Large'])
+    expect(answered).not.toHaveProperty('detail')
+    expect(answered.t === 'tool' && answered.questions?.[0].options[2]).toEqual({ label: 'Blue', description: 'A neutral, classic blue button.' })
+  })
+
   it('never throws on lines of shapes it does not know', () => {
     const parser = claudeTranscriptParser()
     const odd = [

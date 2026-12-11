@@ -1,0 +1,30 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /…/askq
+
+
+❯ Use the AskUserQuestion tool exactly once with one question: 'Which licence should the project use?' (header Licence, 
+  single choice: MIT, GPL-3.0, Apache-2.0, each with a one-line description). After I answer, reply with one sentence   
+  naming it, and do nothing else.                                                                                       
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Licence 
+
+Which licence should the project use?
+
+  1. MIT
+     Permissive: anyone can reuse, modify and redistribute with only a copyright notice kept.
+  2. GPL-3.0
+     Copyleft: derivative works must also be released under GPL-3.0 with source code.
+  3. Apache-2.0
+     Permissive, with an explicit patent grant and a requirement to note changes.
+❯ 4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · ctrl+g to edit in Micro · Esc to cancel
