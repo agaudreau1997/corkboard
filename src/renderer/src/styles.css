@@ -815,11 +815,11 @@ code,
   min-height: 37px;
 }
 
-/* *Boards | Agents*, at the bar's left end, centred on the tabs' height. */
+/* *Boards | Agents*, at the bar's left end, level with the tabs whichever mode is in front. */
 .mode-switch {
   flex: none;
-  align-self: center;
-  margin-bottom: 6px;
+  align-self: flex-start;
+  margin-top: 2px;
 }
 
 .mode-switch button {
@@ -827,13 +827,22 @@ code,
   font-size: 12px;
 }
 
-/* The tabs of the mode in front: they scroll sideways, the switch and the count stay put. */
+/* The tabs of the mode in front: they scroll sideways, the switch, the + and the count stay put. */
 .tab-strip {
   display: flex;
   gap: 2px;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
+}
+
+/* A thin scrollbar, so a bar full of tabs is barely taller than one with a few. */
+.tab-strip::-webkit-scrollbar {
+  height: 4px;
+}
+
+.tab-strip::-webkit-scrollbar-thumb {
+  border: none;
 }
 
 /* A project's tab and a session's look alike: the mode is the only thing that changes. */
@@ -886,7 +895,7 @@ code,
   align-self: center;
   display: inline-grid;
   place-items: center;
-  margin: 0 0 4px 4px;
+  margin: 0 0 4px -4px;
   padding: 3px;
   background: none;
   border: none;

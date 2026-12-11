@@ -78,19 +78,21 @@ function AgentTabs() {
   const bar = useRef<HTMLDivElement>(null)
   const tabs = ids ? ids.split('\n') : []
   return (
-    <div className="tab-strip" role="tablist" aria-label="Sessions" ref={bar}>
-      <TabStrip
-        ids={tabs}
-        bar={bar}
-        onReorder={actions.reorderSessionTabs}
-        outside={() => document.querySelector<HTMLElement>('.workspace')}
-        onDropOut={id => actions.popOutTerminal(id)}
-      >
-        {tabs.map(id => {
-          const info = terminals.find(t => t.id === id)
-          return info ? <SessionTab key={id} info={info} active={id === front} /> : null
-        })}
-      </TabStrip>
+    <>
+      <div className="tab-strip" role="tablist" aria-label="Sessions" ref={bar}>
+        <TabStrip
+          ids={tabs}
+          bar={bar}
+          onReorder={actions.reorderSessionTabs}
+          outside={() => document.querySelector<HTMLElement>('.workspace')}
+          onDropOut={id => actions.popOutTerminal(id)}
+        >
+          {tabs.map(id => {
+            const info = terminals.find(t => t.id === id)
+            return info ? <SessionTab key={id} info={info} active={id === front} /> : null
+          })}
+        </TabStrip>
+      </div>
       <button
         className="agent-new"
         aria-label="New terminal"
@@ -99,7 +101,7 @@ function AgentTabs() {
       >
         <Icon name="plus" />
       </button>
-    </div>
+    </>
   )
 }
 

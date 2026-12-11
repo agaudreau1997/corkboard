@@ -42,7 +42,7 @@ A card opens over its board and shows its description in Markdown, its links to 
 
 ![Sessions in the side panel: two waiting for you, a cloud session, one still working](docs/images/terminals.png)
 
-Sessions are listed in the side panel under their project, and the one you pick fills the main area. A spinner means Claude is working, a green dot means it's your turn, a turn that ends in a session you aren't looking at says so, and *n waiting for you* in the tab bar goes to the next one. When Claude finishes a turn while the window is in the background, a desktop notification says so, and a program of yours can run on every change, for a sound or a lamp.
+Sessions are listed in the side panel under their project, and have tabs of their own: the tab bar switches between *Boards*, a tab per project, and *Agents*, a tab per running session, the one in front filling the main area. A spinner means Claude is working, a green dot means it's your turn, a turn that ends in a session you aren't looking at says so, and *n waiting for you* in the tab bar goes to the next one. When Claude finishes a turn while the window is in the background, a desktop notification says so, and a program of yours can run on every change, for a sound or a lamp.
 
 ### Read a session as a conversation
 
