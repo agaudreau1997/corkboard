@@ -638,8 +638,24 @@ code,
   margin-bottom: -1px;
 }
 
-.tab-parent {
+/* A session in front lights its project's tab with a line of the project's accent. */
+.tab.active.session {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.tab-project {
+  font-weight: 600;
+}
+
+.tab-sub {
   color: var(--muted);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab.active .tab-sub {
+  color: var(--text-2);
 }
 
 .tab-close {
@@ -682,7 +698,7 @@ code,
 }
 
 /* The code repo panel floats over the board's bottom right corner: inside the board pane, so it
-   stays clear of the terminal panel below at any height, and just above the board's sideways
+   stays out of the way at any height, and just above the board's sideways
    scrollbar. One line per code repo, so it hides as little of the board as it can. */
 .repo-panel {
   position: absolute;
@@ -945,7 +961,7 @@ code,
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  /* No bottom padding: a list as tall as the board meets the terminal panel's top edge. */
+  /* No bottom padding: a list as tall as the board meets the window's bottom edge. */
   padding: 12px 14px 0;
   overflow: auto;
   cursor: grab;
@@ -1149,7 +1165,7 @@ code,
   border-color: var(--blue);
 }
 
-/* As tall as the board: it runs on under the terminal panel. */
+/* As tall as the board: it runs on past the window's bottom edge. */
 .column.full {
   border-bottom: none;
   border-bottom-left-radius: 0;
@@ -1189,7 +1205,7 @@ code,
 }
 
 /* The scrollbar's gutter is kept whether the list scrolls or not, so a list that starts scrolling
-   (a terminal opened under it) doesn't narrow its cards and reflow their text. The gutter stands in
+   (the window made shorter) doesn't narrow its cards and reflow their text. The gutter stands in
    for most of the right padding; the 2px left keeps a selected card's ring clear of the clip. */
 .column-body {
   overflow-y: auto;
@@ -2643,118 +2659,134 @@ select.quiet {
 
 /* ---- terminals --------------------------------------------------------------------------- */
 
-.terminal-panel {
-  position: relative;
-  z-index: 2;
-  flex: none;
+/* A session in front: it fills the main area in place of the board, under a header naming it. */
+.session-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--line);
   background: var(--term-bg);
-  /* Cast up over the board, so a list that reaches the panel seems to go on under it. */
-  box-shadow: 0 -2px 10px rgb(0 0 0 / 40%);
 }
 
-.terminal-tabs {
+.session-view[hidden] {
+  display: none;
+}
+
+.session-head {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px 6px;
-  height: 33px;
+  gap: 7px;
+  padding: 5px 8px 5px 12px;
+  min-height: 36px;
   flex: none;
   background: var(--bg-2);
-  overflow-x: auto;
-  overflow-y: hidden;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
 }
 
-.terminal-finished {
-  flex: none;
-  display: flex;
+.session-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.session-head.exited .session-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.session-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.session-card {
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--green) 45%, transparent);
+  padding: 1px 8px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--green) 12%, transparent);
-  color: var(--green);
-  font-weight: 600;
+  font-size: 12px;
+  font-family: var(--mono);
 }
 
-.terminal-finished:hover {
+.session-head .spacer {
+  flex: 1;
+}
+
+/* *n waiting for you*, at the end of the tab bar: the sessions waiting for the person. */
+.waiting-for-you {
+  flex: none;
+  align-self: center;
+  margin: 0 0 4px auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--green) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.waiting-for-you:hover {
   background: color-mix(in srgb, var(--green) 22%, transparent);
 }
 
-.terminal-tab-scroll {
-  display: flex;
-  gap: 2px;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
-}
-
-.terminal-tab-scroll::-webkit-scrollbar {
-  height: 4px;
-}
-
-.terminal-toggle {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  background: none;
-  border: none;
-  color: var(--text-2);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-/* A chevron drawn like the side panel's twisty: up while the panel is closed, turned down when it
-   opens, so it points the way a click moves the panel. */
-.terminal-toggle svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform 0.12s ease;
-}
-
-.terminal-toggle:hover svg {
-  stroke: currentColor;
-}
-
-.terminal-toggle.open svg {
-  transform: rotate(180deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .terminal-toggle svg {
-    transition: none;
-  }
-}
-
-.terminal-tab {
+/* A session in the side panel, under its project: its status, its agent and kind, its title. */
+.session-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 4px 3px 10px;
+  gap: 6px;
+  height: 26px;
+  padding: 0 2px 0 30px;
   border-radius: 6px;
   color: var(--text-2);
   cursor: pointer;
+  user-select: none;
   white-space: nowrap;
-  max-width: 220px;
-  flex: none;
 }
 
-.terminal-tab .term-title {
+.session-row:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+.session-row.active {
+  background: var(--active);
+  color: var(--text);
+}
+
+.session-row .term-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The kind of session a tab holds (terminal, worktree, cloud, resumed), before its title. */
+/* Sessions of no project (a shell from no board, `claude update`), after the projects. */
+.other-sessions {
+  margin-top: 6px;
+}
+
+.other-sessions-head {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 4px 0 30px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  user-select: none;
+}
+
+/* The kind of session (terminal, worktree, cloud, run, resumed), before its title. */
 .term-kind {
   flex: none;
   font-style: normal;
@@ -2762,26 +2794,31 @@ select.quiet {
   color: var(--muted);
 }
 
-.terminal-tab.active .term-kind {
+.session-row.active .term-kind {
   color: var(--text-2);
 }
 
-.terminal-tab.active {
-  background: var(--term-bg);
-  color: var(--text);
-}
-
-.terminal-tab.exited .term-title {
+.session-row.exited .term-title {
   text-decoration: line-through;
   color: var(--muted);
 }
 
-.terminal-tab.attention {
+/* A turn that ended while the session was out of sight: bold until it is looked at. */
+.session-row.attention .term-title {
   color: var(--text);
   font-weight: 600;
 }
 
-/* A tab's status: Claude working (a spinner), waiting for you (a dot, pulsing when it finished out
+.session-row .icon-button {
+  opacity: 0;
+}
+
+.session-row:hover .icon-button,
+.session-row .icon-button:focus-visible {
+  opacity: 1;
+}
+
+/* A session's status: Claude working (a spinner), waiting for you (a dot, pulsing when it finished out
    of sight), asking for a permission (a question mark), stopped on an error (a red bang, pulsing
    out of sight too), a plain shell (a prompt), ended (a square, red for a failure). */
 .term-status {
@@ -2879,20 +2916,12 @@ select.quiet {
   position: relative;
 }
 
-/* A tab popped out into its own window: its header, then the terminal filling the rest. */
+/* A session in a window of its own: its header, then the terminal filling the rest. */
 .terminal-popout {
   display: flex;
   flex-direction: column;
   height: 100vh;
   background: var(--term-bg);
-}
-
-.terminal-popout .terminal-tab {
-  cursor: default;
-  max-width: none;
-  min-width: 0;
-  flex: 1 1 auto;
-  margin-right: auto;
 }
 
 .popout-dock {
@@ -2902,16 +2931,6 @@ select.quiet {
 .xterm-host {
   position: absolute;
   inset: 6px 4px 4px 10px;
-}
-
-.resize-y {
-  position: absolute;
-  top: -3px;
-  left: 0;
-  right: 0;
-  height: 6px;
-  cursor: row-resize;
-  z-index: 5;
 }
 
 /* ---- modals and toasts ------------------------------------------------------------------- */
@@ -3984,10 +4003,6 @@ button.danger-fill:hover {
   height: 12px;
 }
 
-.tab-parent .theme-swatch {
-  margin-right: 5px;
-}
-
 .theme-colors {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -4075,10 +4090,6 @@ button.danger-fill:hover {
   object-fit: contain;
   border-radius: 3px;
   vertical-align: middle;
-}
-
-.tab-parent .project-icon {
-  margin-right: 5px;
 }
 
 .icon-preview {

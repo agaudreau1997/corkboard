@@ -31,7 +31,7 @@ export function BoardPane({ path }: { path: string }) {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return
       // Shells use Ctrl+F for "cursor forward"; leave it to the terminal.
-      if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.terminal-panel')) return
+      if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
       e.preventDefault()
       filterInput.current?.focus()
       filterInput.current?.select()

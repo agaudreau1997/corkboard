@@ -75,6 +75,16 @@ describe('Popouts', () => {
     expect(popouts.target('t1')).toBe(main.webContents)
   })
 
+  it('docks a session asked back from the main window, as its window closing would', () => {
+    const { opened, docked, popouts } = setup()
+    popouts.popOut(info)
+    popouts.dock('t1')
+    expect(opened[0].destroyed).toBe(true)
+    expect(docked).toEqual(['t1'])
+    popouts.dock('t1')
+    expect(docked).toEqual(['t1'])
+  })
+
   it('closes the window of a tab that was closed, with nothing to dock', () => {
     const { main, opened, docked, popouts } = setup()
     popouts.popOut(info)

@@ -4,7 +4,7 @@ import '@xyflow/react/dist/style.css'
 import './styles.css'
 import { App } from './App'
 import { ContextMenuHost } from './components/ContextMenu'
-import { TerminalPopout } from './components/TerminalPanel'
+import { TerminalPopout } from './components/SessionView'
 import { actions, POPOUT } from './state'
 
 // A file dropped where nothing takes it would navigate the window to it, and the board with it.
@@ -14,7 +14,7 @@ for (const type of ['dragover', 'drop'] as const) {
   })
 }
 
-// The same page serves a terminal tab popped out into its own window, given its id.
+// The same page serves a session popped out into its own window, given its id.
 const root = createRoot(document.getElementById('root')!)
 if (POPOUT) {
   root.render(

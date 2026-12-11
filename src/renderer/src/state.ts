@@ -4,7 +4,8 @@ import { patchMeta } from '@shared/boardmeta'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
-import { foldTabs, hasPlace, showBoard } from '@shared/tabs'
+import { nextWaiting, needsYou, sessionProject, sessionsByProject } from '@shared/sessions'
+import { foldTabs, hasPlace, projectTab, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
 import { type AgentDefinition, AGENTS, chosenAgent } from '@shared/agents'
 import type {
@@ -63,7 +64,6 @@ type UiPrefs = {
   sidebarWidth: number
   /** The side panel folded to its rail of project marks. */
   sidebarCollapsed: boolean
-  terminalHeight: number
   expanded: string[]
   /** Projects folded shut in the side panel. */
   foldedProjects: string[]
@@ -88,7 +88,6 @@ function loadPrefs(): UiPrefs {
     recent: [],
     sidebarWidth: 260,
     sidebarCollapsed: false,
-    terminalHeight: 300,
     expanded: [],
     foldedProjects: [],
     noGuide: [],
@@ -129,11 +128,16 @@ type State = UiPrefs & {
   exited: Record<string, number>
   /** Per terminal, once its first title came in; none means a plain shell. */
   terminalStatus: Record<string, TerminalStatus>
-  /** Terminals whose Claude finished while their tab was out of sight, until it is looked at. */
+  /** Sessions whose turn ended while they were out of sight, until they are looked at. */
   attention: string[]
+  /** The session last brought to the front: the one the main area shows while `sessionFront`. */
   activeTerminal: string | null
-  terminalOpen: boolean
-  /** Terminals in windows of their own: still the panel's for their status, out of its tab strip. */
+  /**
+   * A session fills the main area, its project's tab lit, rather than the active tab's board. The
+   * two take turns in the same place: there is no terminal panel under the board.
+   */
+  sessionFront: boolean
+  /** Sessions in windows of their own: still listed and counted here, drawn there. */
   poppedOut: string[]
   modal: Modal | null
   toast: { text: string; tone: 'info' | 'error' } | null
@@ -175,7 +179,7 @@ export const useStore = create<State>(() => ({
   terminalStatus: {},
   attention: [],
   activeTerminal: null,
-  terminalOpen: false,
+  sessionFront: false,
   runStopping: [],
   poppedOut: [],
   modal: null,
@@ -207,7 +211,6 @@ useStore.subscribe(state => {
     recent: state.recent,
     sidebarWidth: state.sidebarWidth,
     sidebarCollapsed: state.sidebarCollapsed,
-    terminalHeight: state.terminalHeight,
     expanded: state.expanded,
     foldedProjects: state.foldedProjects,
     noGuide: state.noGuide,
@@ -221,9 +224,9 @@ useStore.subscribe(state => {
   }
 })
 
-// A terminal on screen has been seen: its attention mark goes.
+// A session on screen has been seen: its attention mark goes.
 useStore.subscribe(state => {
-  const shown = state.terminalOpen ? state.activeTerminal : null
+  const shown = state.sessionFront ? state.activeTerminal : null
   if (shown && state.attention.includes(shown)) set({ attention: state.attention.filter(t => t !== shown) })
 })
 
@@ -240,20 +243,51 @@ useStore.subscribe(state => {
   })
 })
 
-/** One board tab per project (Corkboard settings): on unless this machine's config turns it off. */
-export const oneTabPerProject = (state: Pick<State, 'config'>) => state.config?.oneTabPerProject !== false
-
-/** The tabs and the tab in front once `path` is shown (`showBoard`), in `view` when given. */
 /** Claude is in the middle of a turn: working, or holding a tool call for a permission. */
 function midTurn(status: TerminalStatus | undefined): boolean {
   return status === 'working' || status === 'permission'
 }
 
-function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab'> {
+/**
+ * The tabs and the tab in front once `path` is shown in its project's tab (`showBoard`), in `view`
+ * when given. A board shown takes the main area back from a session.
+ */
+function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab' | 'sessionFront'> {
   // An archived board is only ever shown in the table view, the way in to what is archived.
   if (isArchivedBoard(s, path)) view = 'table'
-  const tabs = showBoard(s.tabs, path, { view, views: s.views, perProject: oneTabPerProject(s), fallback: 'board' })
-  return { tabs, activeTab: path }
+  const tabs = showBoard(s.tabs, path, { view, views: s.views, fallback: 'board' })
+  return { tabs, activeTab: path, sessionFront: false }
+}
+
+/**
+ * A session brought to the front: it fills the main area, and its project's tab is the one lit.
+ * A project with no tab gets one, on the board the session was opened for.
+ */
+function fronted(s: State, id: string): Partial<State> {
+  const info = s.terminals.find(t => t.id === id)
+  const project = info && sessionProject(info)
+  const tab = project ? projectTab(s.tabs, project) : undefined
+  const place = tab ? { activeTab: tab.path } : info?.boardKey ? shown(s, info.boardKey) : {}
+  return { ...place, activeTerminal: id, sessionFront: true }
+}
+
+/** The session filling the main area, if one does: in front, still open, and not in a window of its own. */
+export function sessionInFront(s: Pick<State, 'sessionFront' | 'activeTerminal' | 'terminals' | 'poppedOut'>): string | null {
+  const id = s.sessionFront ? s.activeTerminal : null
+  return id && s.terminals.some(t => t.id === id) && !s.poppedOut.includes(id) ? id : null
+}
+
+/** The sessions in the side panel's order: by project, in this machine's order, then the rest. */
+export function sessionsInOrder(s: Pick<State, 'terminals' | 'projects' | 'config'>): PtyInfo[] {
+  const projects = inOrder(s.projects, p => p.id, s.config?.order?.projects).map(p => p.id)
+  return [...sessionsByProject(s.terminals, projects).values()].flat()
+}
+
+/** The sessions waiting for the person (your turn, a permission, an error), in the side panel's order. */
+export function waitingSessions(s: Pick<State, 'terminals' | 'projects' | 'config' | 'terminalStatus' | 'exited'>): string[] {
+  return sessionsInOrder(s)
+    .filter(t => needsYou(s.terminalStatus[t.id], s.exited[t.id] !== undefined))
+    .map(t => t.id)
 }
 
 // ---- back and forward through the tabs ----------------------------------------------------------
@@ -350,11 +384,10 @@ export const actions = {
     api.on.treeChanged(() => void actions.refreshTree())
     api.on.boardCommitted((projectId, summary) => set({ lastCommit: { projectId, summary, at: Date.now() } }))
     api.on.ptyCreated(info => {
-      set(s => ({
-        terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info],
-        activeTerminal: info.id,
-        terminalOpen: true,
-      }))
+      set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
+      // A session just started (a tackle, a discussion, a shell) comes to the front; a run stays
+      // behind its board, whose code repo panel has its Stop and Restart.
+      if (info.kind !== 'run') set(s => fronted(s, info.id))
     })
     api.on.ptyUpdated(info => {
       set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) }))
@@ -363,14 +396,14 @@ export const actions = {
     api.on.ptyStatus((id, status) => {
       set(s => {
         const finished = s.terminalStatus[id] === 'working' && (status === 'waiting' || status === 'error')
-        const unseen = !(s.terminalOpen && s.activeTerminal === id)
+        const unseen = !(s.sessionFront && s.activeTerminal === id)
         const attention = s.attention.filter(t => t !== id)
         if (finished && unseen) attention.push(id)
         return { terminalStatus: { ...s.terminalStatus, [id]: status }, attention }
       })
     })
     api.on.ptyShow(id => {
-      if (get().terminals.some(t => t.id === id)) set({ activeTerminal: id, terminalOpen: true })
+      if (get().terminals.some(t => t.id === id)) set(s => fronted(s, id))
     })
     api.on.ptySeen(id => set(s => ({ attention: s.attention.filter(t => t !== id) })))
     api.on.ptyDocked(id => {
@@ -378,14 +411,9 @@ export const actions = {
       ptyBuffers.delete(id)
       reattach.add(id)
       set(s => {
-        const info = s.terminals.find(t => t.id === id)
-        if (!info) return s
-        return {
-          terminals: [...s.terminals.filter(t => t.id !== id), info],
-          poppedOut: s.poppedOut.filter(t => t !== id),
-          activeTerminal: id,
-          terminalOpen: true,
-        }
+        if (!s.terminals.some(t => t.id === id)) return s
+        const back = { ...s, poppedOut: s.poppedOut.filter(t => t !== id) }
+        return { poppedOut: back.poppedOut, ...fronted(back, id) }
       })
     })
     api.on.showCard(async (boardPath, id) => {
@@ -439,7 +467,8 @@ export const actions = {
     const tabs = get().tabs.filter(t => known.has(t.path))
     let activeTab = get().activeTab
     if (!activeTab || !known.has(activeTab)) activeTab = tabs[0]?.path ?? null
-    set({ tabs: oneTabPerProject(get()) ? foldTabs(tabs, activeTab, get().recent) : tabs, activeTab })
+    // A build that had a tab per board saved several of a project's: they fold into its one.
+    set({ tabs: foldTabs(tabs, activeTab, get().recent), activeTab })
     for (const tab of get().tabs) await actions.loadBoard(tab.path)
   },
 
@@ -485,16 +514,6 @@ export const actions = {
   async setDiscussIn(where: DiscussIn) {
     await api.config.setDiscussIn(where)
     set({ config: await api.config.get() })
-  },
-
-  /**
-   * One board tab per project (app settings). Turned on, the tabs open fold into one per project,
-   * each on its most recently active board; turned off, they stay as they are.
-   */
-  async setOneTabPerProject(on: boolean) {
-    await api.config.setOneTabPerProject(on)
-    set({ config: await api.config.get() })
-    if (on) set(s => ({ tabs: foldTabs(s.tabs, s.activeTab, s.recent) }))
   },
 
   /**
@@ -551,7 +570,7 @@ export const actions = {
     set(s => ({ commits: { ...s.commits, [path]: commits } }))
   },
 
-  /** Shows a board: in its tab, else in its project's (one tab per project), else in a new one. */
+  /** Shows a board in its project's tab (a new one when the project has none), in front of any session. */
   async openBoard(path: string, view?: ViewMode) {
     set(s => shown(s, path, view))
     if (!get().boards[path]) await actions.loadBoard(path)
@@ -581,11 +600,45 @@ export const actions = {
       const tabs = s.tabs.filter(t => t.path !== path)
       const activeTab = s.activeTab === path ? (tabs[Math.max(0, index - 1)]?.path ?? null) : s.activeTab
       const openCard = s.openCard?.boardPath === path ? null : s.openCard
-      return { tabs, activeTab, openCard }
+      // The session in front was lit in this tab: with the tab gone, the board beside it shows.
+      const sessionFront = s.activeTab === path ? false : s.sessionFront
+      return { tabs, activeTab, openCard, sessionFront }
     })
   },
 
-  /** Puts the board tabs in the order of `paths` (a tab dragged along the bar). */
+  /** A project's tab clicked: its board comes back to the front, in place of a session. */
+  showTab(path: string) {
+    set({ activeTab: path, sessionFront: false })
+  },
+
+  /**
+   * Brings a session to the front of the main area; one in a window of its own has that window
+   * brought up instead.
+   */
+  showSession(id: string) {
+    const s = get()
+    const info = s.terminals.find(t => t.id === id)
+    if (!info) return
+    if (s.poppedOut.includes(id)) void api.pty.popOut(info)
+    else set(fronted(s, id))
+  },
+
+  /** *n waiting for you*: the next session waiting for the person, down the side panel. */
+  showNextWaiting() {
+    const s = get()
+    const next = nextWaiting(waitingSessions(s), s.sessionFront ? s.activeTerminal : null)
+    if (next) actions.showSession(next)
+  },
+
+  /** Ctrl+`: from a board to the session shown last, and back. */
+  toggleSession() {
+    const s = get()
+    if (s.sessionFront) set({ sessionFront: false })
+    else if (s.activeTerminal && s.terminals.some(t => t.id === s.activeTerminal) && !s.poppedOut.includes(s.activeTerminal))
+      set(fronted(s, s.activeTerminal))
+  },
+
+  /** Puts the project tabs in the order of `paths` (a tab dragged along the bar). */
   reorderTabs(paths: string[]) {
     set(s => ({ tabs: inOrder(s.tabs, t => t.path, paths) }))
   },
@@ -596,13 +649,13 @@ export const actions = {
   },
 
   /**
-   * Back (-1) or forward (1) to the board and view shown before, passing over closed tabs. With one
-   * tab per project, a board shown before in its project's tab comes back into it.
+   * Back (-1) or forward (1) to the board and view shown before, passing over closed tabs: a board
+   * shown before in its project's tab comes back into it.
    */
   navigate(dir: -1 | 1) {
     const s = get()
     const known = new Set(flatten(s.tree).map(n => n.path))
-    const open = (path: string) => known.has(path) && hasPlace(s.tabs, path, oneTabPerProject(s))
+    const open = (path: string) => known.has(path) && hasPlace(s.tabs, path)
     const moved = step(history, dir, placeOf(s), open)
     if (!moved) return
     history = moved.history
@@ -1010,11 +1063,6 @@ export const actions = {
     await api.pty.create({ title: 'shell', boardPath })
   },
 
-  /** Puts the terminal tabs in the order of `ids`; the window keeps it, a restart doesn't. */
-  reorderTerminals(ids: string[]) {
-    set(s => ({ terminals: inOrder(s.terminals, t => t.id, ids) }))
-  },
-
   /** Closes a terminal from its tab, asking first when closing would stop something running in it. */
   async requestCloseTerminal(id: string) {
     const s = get()
@@ -1033,20 +1081,19 @@ export const actions = {
     actions.closeTerminal(id)
   },
 
+  /** Ends a session at once; when it was in front, its board comes back in its place. */
   closeTerminal(id: string) {
     api.pty.kill(id)
     set(s => {
-      const terminals = s.terminals.filter(t => t.id !== id)
-      const poppedOut = s.poppedOut.filter(t => t !== id)
-      const inPanel = terminals.filter(t => !poppedOut.includes(t.id))
       const { [id]: _, ...terminalStatus } = s.terminalStatus
+      const shown = s.activeTerminal === id
       return {
-        terminals,
+        terminals: s.terminals.filter(t => t.id !== id),
         terminalStatus,
-        poppedOut,
+        poppedOut: s.poppedOut.filter(t => t !== id),
         attention: s.attention.filter(t => t !== id),
-        activeTerminal: s.activeTerminal === id ? (inPanel.at(-1)?.id ?? null) : s.activeTerminal,
-        terminalOpen: inPanel.length ? s.terminalOpen : false,
+        activeTerminal: shown ? null : s.activeTerminal,
+        sessionFront: shown ? false : s.sessionFront,
       }
     })
     ptyBuffers.delete(id)
@@ -1055,23 +1102,25 @@ export const actions = {
   },
 
   /**
-   * Moves a tab into a window of its own; its program runs on. Closing that window docks it back
-   * at the end of the strip. A tab already out has its window brought up.
+   * Moves a session into a window of its own; its program runs on, and it stays listed in the side
+   * panel. Closing that window, or *Back in the window*, brings it back to the front here. A
+   * session already out has its window brought up.
    */
   popOutTerminal(id: string) {
     const info = get().terminals.find(t => t.id === id)
     if (!info) return
-    set(s => {
-      const poppedOut = s.poppedOut.includes(id) ? s.poppedOut : [...s.poppedOut, id]
-      const inPanel = s.terminals.filter(t => !poppedOut.includes(t.id))
-      return {
-        poppedOut,
-        attention: s.attention.filter(t => t !== id),
-        activeTerminal: s.activeTerminal === id ? (inPanel.at(-1)?.id ?? null) : s.activeTerminal,
-        terminalOpen: inPanel.length ? s.terminalOpen : false,
-      }
-    })
+    set(s => ({
+      poppedOut: s.poppedOut.includes(id) ? s.poppedOut : [...s.poppedOut, id],
+      attention: s.attention.filter(t => t !== id),
+      // It was in front: its board takes the main area back.
+      sessionFront: s.activeTerminal === id ? false : s.sessionFront,
+    }))
     void api.pty.popOut(info)
+  },
+
+  /** *Back in the window*: closes a session's own window, which brings the session back here. */
+  dockTerminal(id: string) {
+    void api.pty.dock(id)
   },
 
   /** A pop-out's window: the one terminal it shows, and the projects for that terminal's colours. */
@@ -1088,7 +1137,7 @@ export const actions = {
     set(s => ({
       terminals: [info],
       activeTerminal: id,
-      terminalOpen: true,
+      sessionFront: true,
       terminalStatus: status ? { ...s.terminalStatus, [id]: status } : s.terminalStatus,
     }))
   },

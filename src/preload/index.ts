@@ -18,7 +18,6 @@ const api: CorkboardApi = {
     setNotify: notify => invoke('config:setNotify', notify),
     setDiscussIn: where => invoke('config:setDiscussIn', where),
     tryNotify: command => invoke('config:tryNotify', command),
-    setOneTabPerProject: on => invoke('config:setOneTabPerProject', on),
     setOrder: patch => invoke('config:setOrder', patch),
     setWorkClaudeDir: dir => invoke('config:setWorkClaudeDir', dir),
     setDefaultAgent: id => invoke('config:setDefaultAgent', id),
@@ -100,6 +99,7 @@ const api: CorkboardApi = {
     list: () => invoke('pty:list'),
     running: id => invoke('pty:running', id),
     popOut: info => invoke('pty:popOut', info),
+    dock: id => invoke('pty:dock', id),
     attach: id => invoke('pty:attach', id),
   },
   run: {

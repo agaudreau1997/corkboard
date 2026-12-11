@@ -1,16 +1,19 @@
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import type { CSSProperties, ReactNode } from 'react'
+import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import { sideBoards } from '@shared/project'
+import { sessionProject } from '@shared/sessions'
 import { inOrder } from '@shared/sideorder'
-import type { BoardNode, ProjectNode, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
-import { actions, api, flatten, projectIdOf, useStore } from '../state'
+import { projectTab } from '@shared/tabs'
+import type { BoardNode, ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
+import { actions, api, flatten, projectIdOf, sessionInFront, useStore } from '../state'
 import { discussPlaces } from '../menus'
 import { discussBoard, untangleCards } from '../tackle'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
+import { sessionKind, sessionMenu, sessionState } from './SessionView'
 
 /** The menu of the side panel's own space: its header, and below the projects. */
 const panelMenu = (): MenuItem[] => [{ label: 'Add project…', onSelect: () => actions.setModal({ kind: 'addProject' }) }]
@@ -43,6 +46,7 @@ export function Sidebar() {
           ))}
         </Reorder>
         {!projects.length && <p className="muted pad">No projects yet.</p>}
+        <OtherSessions projects={projects} />
       </div>
       <footer className="sidebar-foot">
         <UpdateLine />
@@ -204,6 +208,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
       {!!project.sync.renumbered?.length && <RenumberNotice project={project} />}
       {!folded && (
         <div role="group">
+          <SessionList project={project.id} />
           <BoardList nodes={listed} depth={1} />
           {archived.length > 0 && <ArchivedBoards project={project} boards={archived} />}
           {/* A project added now always has its main board: only a repo emptied by hand, or made
@@ -219,6 +224,96 @@ function ProjectRow({ project }: { project: ProjectNode }) {
           {offer && <GuideOffer project={project} />}
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * A project's sessions, in the order they were opened: the side panel is where sessions are
+ * listed, since they have no tabs. A click brings one to the front of the main area.
+ */
+function SessionList({ project }: { project: string }) {
+  const all = useStore(s => s.terminals)
+  const sessions = useMemo(() => all.filter(t => sessionProject(t) === project), [all, project])
+  return (
+    <>
+      {sessions.map(info => (
+        <SessionRow key={info.id} info={info} />
+      ))}
+    </>
+  )
+}
+
+/**
+ * The sessions of no project here (a shell opened from no board, `claude update`, or one whose
+ * project was removed), after the projects.
+ */
+function OtherSessions({ projects }: { projects: ProjectNode[] }) {
+  const all = useStore(s => s.terminals)
+  const sessions = useMemo(() => {
+    const known = new Set(projects.map(p => p.id))
+    return all.filter(t => !known.has(sessionProject(t) ?? ''))
+  }, [all, projects])
+  if (!sessions.length) return null
+  return (
+    <div role="treeitem" className="other-sessions" aria-expanded>
+      <div className="other-sessions-head">
+        Other sessions
+      </div>
+      <div role="group">
+        {sessions.map(info => (
+          <SessionRow key={info.id} info={info} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SessionRow({ info }: { info: PtyInfo }) {
+  const status = useStore(s => s.terminalStatus[info.id])
+  const exitCode = useStore(s => s.exited[info.id])
+  const attention = useStore(s => s.attention.includes(info.id))
+  const front = useStore(s => sessionInFront(s) === info.id)
+  const away = useStore(s => s.poppedOut.includes(info.id))
+  const state = sessionState(status, exitCode, attention)
+  const kind = sessionKind(info)
+  const menu = (e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void }) =>
+    openContextMenu(e, sessionMenu(info))
+  return (
+    <div
+      role="treeitem"
+      className={`session-row${front ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}${away ? ' away' : ''}`}
+      data-session={info.id}
+      title={[info.title, kind?.label, state.label, info.worktree ?? info.cwd].filter(Boolean).join('\n')}
+      onClick={() => actions.showSession(info.id)}
+      // A middle click ends it, as one did a terminal's tab. Otherwise the press would start
+      // autoscroll, and the release on Linux would paste the selection.
+      onMouseDown={e => e.button === 1 && e.preventDefault()}
+      onMouseUp={e => e.button === 1 && e.preventDefault()}
+      onAuxClick={e => {
+        if (e.button !== 1) return
+        e.preventDefault()
+        void actions.requestCloseTerminal(info.id)
+      }}
+      onContextMenu={menu}
+    >
+      <i className={`term-status ${state.kind}${state.attention ? ' attention' : ''}`} role="img" aria-label={state.label} />
+      {kind && (
+        <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
+          {kind.glyph}
+        </i>
+      )}
+      <span className="term-title">{info.title}</span>
+      <button
+        className="icon-button small"
+        aria-label="Session menu"
+        onClick={e => {
+          e.stopPropagation()
+          menu(e)
+        }}
+      >
+        ⋯
+      </button>
     </div>
   )
 }
@@ -355,6 +450,12 @@ function projectMenu(project: ProjectNode): MenuItem[] {
     { heading: project.name },
     ...(main ? [{ label: 'Main board', hint: main.title, items: boardMenu(main) }] : []),
     { label: 'New board…', onSelect: () => actions.setModal({ kind: 'newBoard', parent: `${project.id}:` }) },
+    {
+      label: 'New terminal',
+      hint: 'a shell in the code repo',
+      // The code repo of the board in the project's tab, else the main board's.
+      onSelect: () => void actions.newTerminal(projectTab(useStore.getState().tabs, project.id)?.path ?? project.mainBoard),
+    },
     {
       label: 'Sync now',
       hint: syncText(project.sync),

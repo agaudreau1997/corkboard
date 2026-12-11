@@ -11,7 +11,7 @@ import { arrayMove, horizontalListSortingStrategy, SortableContext, useSortable 
 import { CSS } from '@dnd-kit/utilities'
 import { useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
-// The tabs of a bar (the boards', the terminals'), reordered by dragging them sideways. The drag
+// The project tabs of the tab bar, reordered by dragging them sideways. The drag
 // starts only past a few pixels, so a click, a middle click and a right click stay what they were;
 // and only the primary button drags. While the pointer is out of the bar nothing is under it: the
 // other tabs go back to their places, and a drop there puts the tab back where it was.

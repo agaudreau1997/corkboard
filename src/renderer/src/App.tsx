@@ -5,13 +5,14 @@ import { ContextMenuHost } from './components/ContextMenu'
 import { Modals } from './components/Modals'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
-import { TerminalPanel } from './components/TerminalPanel'
-import { actions, useStore } from './state'
+import { SessionStage } from './components/SessionView'
+import { actions, sessionInFront, useStore } from './state'
 import { useProjectTheme } from './theme'
 
 export function App() {
   const config = useStore(s => s.config)
   const activeTab = useStore(s => s.activeTab)
+  const session = useStore(sessionInFront)
   const toast = useStore(s => s.toast)
   const sidebarWidth = useStore(s => (s.sidebarCollapsed ? RAIL_WIDTH : s.sidebarWidth))
   useProjectTheme()
@@ -20,7 +21,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key === '`') {
         e.preventDefault()
-        useStore.setState(s => ({ terminalOpen: !s.terminalOpen }))
+        actions.toggleSession()
       } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
         // A field of the open card is left first, which saves it; the next Escape closes the card.
         const field = modalField()
@@ -31,7 +32,7 @@ export function App() {
         actions.closeCard()
         // A text field (a rename, the terminal) keeps Escape for itself.
         const target = e.target as HTMLElement | null
-        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .terminal-panel')) return
+        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
         const { activeTab } = useStore.getState()
         if (activeTab) actions.clearSelection(activeTab)
       }
@@ -59,11 +60,12 @@ export function App() {
       <Sidebar />
       <main className="main">
         <TabBar />
+        {/* The board and the sessions take turns here: a session in front fills it all. */}
         <div className="workspace">
-          {activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />}
-          <CardDetail />
+          {!session && (activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />)}
+          {!session && <CardDetail />}
+          <SessionStage />
         </div>
-        <TerminalPanel />
       </main>
       <Modals />
       <ContextMenuHost />
