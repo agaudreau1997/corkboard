@@ -19,13 +19,14 @@ import { normalizeKey, ticketLink } from '@shared/project'
 import { isDivider, listSort, orderList } from '@shared/cardfile'
 import { agentOf, chosenAgent } from '@shared/agents'
 import { findCycle } from '@shared/tackleorder'
-import { applyFormat, continueList, editOf, FORMATS, formatForKey, indentItems, type TextState } from '@shared/mdformat'
+import { applyFormat, continueList, FORMATS, formatForKey, indentItems, type TextState } from '@shared/mdformat'
 import { actions, api, commitsFor, listColor, localTime, projectIdOf, useStore } from '../state'
 import { cardCopyItems, cardMenu, cardTackleItems, discussItems } from '../menus'
 import { type MenuItem, openContextMenu } from './ContextMenu'
 import { Icon } from './Icon'
 import { LabelEditor } from './Labels'
 import { Lightbox } from './Lightbox'
+import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor'
 
 type IndexEntry = { id: string; title: string; boardPath: string; boardTitle: string; archived?: boolean }
 
@@ -73,7 +74,10 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
   const [index, setIndex] = useState<IndexEntry[]>([])
   const [picking, setPicking] = useState<'link' | 'after' | null>(null)
   const [tab, setTab] = useState<'sessions' | 'commits'>(card.sessions.length || !commits.length ? 'sessions' : 'commits')
-  const bodyInput = useRef<HTMLTextAreaElement>(null)
+  const bodyInput = useRef<MarkdownEditorHandle>(null)
+  // Where the preview was clicked to edit it (the editor opens with the cursor there), the end for
+  // the Edit button, or nowhere: a card with no description opens its box unfocused.
+  const [editAt, setEditAt] = useState<{ x: number; y: number } | 'end' | null>(null)
   // The card's images in the lightbox's order, and the one it shows (none while it is shut).
   const gallery = useMemo(() => cardGallery(card.body, card.cover), [card.body, card.cover])
   const [viewing, setViewing] = useState<number | null>(null)
@@ -131,12 +135,12 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
     try {
       const { markdown, scaled } = await saveImages(board.path, card.id, files)
       const input = bodyInput.current
-      const text = at && input ? input.value : card.body
+      const text = at && input ? input.textState().text : card.body
       const where = at ?? { start: text.length, end: text.length }
       const next = insertAt(text, where.start, where.end, markdown)
+      if (at && input) input.apply({ text: next.text, start: next.cursor, end: next.cursor })
       setBody(next.text)
       save({ body: next.text })
-      if (at && input) requestAnimationFrame(() => input.setSelectionRange(next.cursor, next.cursor))
       if (scaled) actions.toast(`Scaled ${scaled === 1 ? 'the image' : `${scaled} images`} down to fit under 1 MB`)
     } catch (error) {
       actions.toast((error as Error).message, 'error')
@@ -148,7 +152,6 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
     e.preventDefault()
     void addImages(files, at)
   }
-  const selection = (el: HTMLTextAreaElement) => ({ start: el.selectionStart, end: el.selectionEnd })
   // Kept from one render to the next: a new one would be a new component type each time, and every
   // image of the description would load again.
   const markdownParts = useMemo<Components>(
@@ -289,7 +292,13 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
             <section className="cm-sec">
               <div className="section-head">
                 <h3>Description</h3>
-                <button className="link" onClick={() => setEditing(e => !e)}>
+                <button
+                  className="link"
+                  onClick={() => {
+                    setEditAt('end')
+                    setEditing(e => !e)
+                  }}
+                >
                   {editing ? 'Preview' : 'Edit'}
                 </button>
               </div>
@@ -303,7 +312,7 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
                       title={`${f.name} (${MOD}+${f.keys})`}
                       // Keeps the focus, and the selection, in the box.
                       onMouseDown={e => e.preventDefault()}
-                      onClick={() => bodyInput.current && typeEdit(bodyInput.current, applyFormat(textState(bodyInput.current), f.format))}
+                      onClick={() => bodyInput.current?.apply(applyFormat(bodyInput.current.textState(), f.format))}
                     >
                       {f.label}
                     </button>
@@ -311,36 +320,27 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
                 </div>
               )}
               {editing ? (
-                <textarea
+                <MarkdownEditor
                   ref={bodyInput}
-                  className="body-input"
-                  data-field="body"
                   value={body}
                   placeholder="Markdown; paste or drop an image to add it"
-                  rows={Math.min(24, Math.max(6, body.split('\n').length + 1))}
-                  onChange={e => setBody(e.target.value)}
-                  onBlur={() => body !== card.body && save({ body })}
-                  onKeyDown={e => {
-                    if (e.nativeEvent.isComposing) return
-                    const el = e.currentTarget
+                  focusAt={editAt}
+                  onChange={setBody}
+                  onBlur={() => {
+                    const text = bodyInput.current?.textState().text ?? body
+                    if (text !== card.body) save({ body: text })
+                  }}
+                  onKey={(e, s) => {
                     const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
                     const format = formatForKey({ code: e.code, mod, shift: e.shiftKey, alt: e.altKey })
-                    let next: TextState | null = null
-                    if (format) next = applyFormat(textState(el), format)
-                    else if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey) next = continueList(textState(el))
-                    else if (e.key === 'Tab' && !mod && !e.altKey) next = indentItems(textState(el), e.shiftKey)
-                    if (!next) return
-                    e.preventDefault()
-                    typeEdit(el, next)
+                    if (format) return applyFormat(s, format)
+                    if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey) return continueList(s)
+                    if (e.key === 'Tab' && !mod && !e.altKey) return indentItems(s, e.shiftKey)
+                    return null
                   }}
-                  onPaste={e => {
-                    const files = imageFiles(e.clipboardData)
-                    if (!files.length) return
-                    e.preventDefault()
-                    void addImages(files, selection(e.currentTarget))
-                  }}
-                  onDragOver={e => e.dataTransfer.types.includes('Files') && e.preventDefault()}
-                  onDrop={e => dropImages(e, selection(e.currentTarget))}
+                  onImages={(files, at) => void addImages(files, at)}
+                  imageSrc={src => imageUrl(board.path, src)}
+                  onOpenImage={openImage}
                 />
               ) : (
                 <div
@@ -349,8 +349,8 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
                   // A click edits, unless it follows a link or ends a selection of text to copy.
                   onClick={e => {
                     if ((e.target as HTMLElement).closest('a') || getSelection()?.toString()) return
+                    setEditAt({ x: e.clientX, y: e.clientY })
                     setEditing(true)
-                    requestAnimationFrame(() => bodyInput.current?.focus())
                   }}
                   onDragOver={e => e.dataTransfer.types.includes('Files') && e.preventDefault()}
                   onDrop={e => dropImages(e)}
@@ -664,27 +664,6 @@ function CoverBanner({ url, onOpen }: { url?: string; onOpen: () => void }) {
 
 const MAC = navigator.userAgent.includes('Macintosh')
 const MOD = MAC ? 'Cmd' : 'Ctrl'
-
-const textState = (el: HTMLTextAreaElement): TextState => ({ text: el.value, start: el.selectionStart, end: el.selectionEnd })
-
-/**
- * Puts a formatting change into the description box as if it were typed: one replacement through
- * the browser's own editing, so it is a single step of the box's undo, and React hears it as input.
- */
-function typeEdit(el: HTMLTextAreaElement, next: TextState) {
-  const edit = editOf(el.value, next)
-  el.focus()
-  if (edit.from !== edit.to || edit.insert) {
-    el.setSelectionRange(edit.from, edit.to)
-    const typed = edit.insert ? document.execCommand('insertText', false, edit.insert) : document.execCommand('delete')
-    // Without editing commands, the text still changes; only the undo step is lost.
-    if (!typed) {
-      el.setRangeText(edit.insert, edit.from, edit.to)
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-  }
-  el.setSelectionRange(edit.start, edit.end)
-}
 
 /**
  * An image of the description. One in the board repo comes through the app's protocol, and a click

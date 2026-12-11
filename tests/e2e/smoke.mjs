@@ -2573,15 +2573,24 @@ try {
   const imagesDir = path.join(root, MAIN.path, 'cards', openId)
   const imageLinks = () => [...readFileSync(imageCardFile, 'utf8').matchAll(/!\[\]\(([^)]+)\)/g)].map(m => m[1])
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Edit', exact: true }).click()
-  const bodyInput = page.locator('.card-modal .body-input')
-  await bodyInput.evaluate(el => {
-    el.focus()
-    el.setSelectionRange(0, 0)
-  })
-  await imageEvent('.card-modal .body-input', 'paste', false)
+  // The description's editor (CodeMirror): its text, and a selection set in it, as the textarea's were.
+  const bodyInput = page.locator('.card-modal .body-input .cm-editor')
+  const bodyText = () => bodyInput.evaluate(el => el.cmView.state.doc.toString())
+  const bodySelect = (from, to = from) =>
+    bodyInput.evaluate(
+      (el, [a, b]) => {
+        const view = el.cmView
+        const len = view.state.doc.length
+        view.dispatch({ selection: { anchor: a < 0 ? len + a + 1 : a, head: b < 0 ? len + b + 1 : b } })
+        view.focus()
+      },
+      [from, to],
+    )
+  await bodySelect(0)
+  await imageEvent('.card-modal .body-input .cm-content', 'paste', false)
   const pastedImage = await until(() => imageLinks()[0])
   check(new RegExp(`^${openId}/[0-9a-f]{16}\\.png$`).test(pastedImage ?? ''), `a pasted image is written into the description at the cursor: ${pastedImage}`)
-  check(!!pastedImage && (await bodyInput.inputValue()).startsWith(`![](${pastedImage})\n`), 'at the top, where the cursor was, on a line of its own')
+  check(!!pastedImage && (await bodyText()).startsWith(`![](${pastedImage})\n`), 'at the top, where the cursor was, on a line of its own')
   check(!!pastedImage && existsSync(path.join(root, MAIN.path, 'cards', pastedImage)), `and saved beside the card, in cards/${openId}/`)
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
   const bigSize = await imageEvent('.card-modal .markdown', 'drop', true)
@@ -2611,11 +2620,8 @@ try {
 
   // ---- the description's formatting help: lists that carry on, Slack's shortcuts, the toolbar ----
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Edit', exact: true }).click()
-  const bodyBefore = await bodyInput.inputValue()
-  await bodyInput.evaluate(el => {
-    el.focus()
-    el.setSelectionRange(el.value.length, el.value.length)
-  })
+  const bodyBefore = await bodyText()
+  await bodySelect(-1)
   await page.keyboard.press('Enter')
   await page.keyboard.type('- milk')
   await page.keyboard.press('Enter')
@@ -2626,18 +2632,27 @@ try {
   await page.keyboard.type('1. one')
   await page.keyboard.press('Enter')
   await page.keyboard.type('two')
-  const typedList = (await bodyInput.inputValue()).slice(bodyBefore.length)
+  const typedList = (await bodyText()).slice(bodyBefore.length)
   check(typedList === '\n- milk\n- eggs\n\n1. one\n2. two', `Enter in a list starts the next item, numbered, and on an empty one ends the list (${JSON.stringify(typedList)})`)
-  await bodyInput.evaluate(el => el.setSelectionRange(el.value.length - 3, el.value.length))
+  await bodySelect(-4, -1)
   await page.keyboard.press('ControlOrMeta+b')
-  check((await bodyInput.inputValue()).endsWith('2. **two**'), 'Ctrl+B makes the selection bold')
+  check((await bodyText()).endsWith('2. **two**'), 'Ctrl+B makes the selection bold')
+  check((await page.locator('.card-modal .body-input .cm-md-strong').count()) > 0, 'and the box draws it bold as it is typed (CORK-232)')
   await page.keyboard.press('ControlOrMeta+z')
-  check((await bodyInput.inputValue()).endsWith('2. two'), 'and Ctrl+Z takes it back in one step')
+  check((await bodyText()).endsWith('2. two'), 'and Ctrl+Z takes it back in one step')
   const quoteButton = page.locator('.card-modal .format-bar').getByRole('button', { name: 'Quote' })
   check((await quoteButton.getAttribute('title')) === `Quote (${process.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+Shift+9)`, 'the toolbar names each format and its shortcut')
   await quoteButton.click()
-  check((await bodyInput.inputValue()).endsWith('\n> 2. two'), 'and its button formats the line the cursor is on')
-  await bodyInput.fill(bodyBefore)
+  check((await bodyText()).endsWith('\n> 2. two'), 'and its button formats the line the cursor is on')
+  const shownHeading = await bodyInput.evaluate(el => {
+    const view = el.cmView
+    view.dispatch({ changes: { from: 0, insert: '# A heading\n\n' }, selection: { anchor: view.state.doc.length + 13 } })
+    const line = el.querySelector('.cm-md-h1')
+    return { text: line?.textContent, big: line ? parseFloat(getComputedStyle(line).fontSize) : 0 }
+  })
+  check(shownHeading.text === 'A heading' && shownHeading.big > 13, `a heading off the cursor's line reads large, its # hidden (${JSON.stringify(shownHeading)})`)
+  await shot('04d-description-editing')
+  await bodyInput.evaluate((el, text) => el.cmView.dispatch({ changes: { from: 0, to: el.cmView.state.doc.length, insert: text } }), bodyBefore)
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
 
   // ---- a cover: one of the description's images, picked in the card modal, on the card's face ----

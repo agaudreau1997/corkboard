@@ -2909,10 +2909,140 @@ select.quiet {
   justify-content: space-between;
 }
 
+/* The description being edited: its Markdown drawn as it will read (MarkdownEditor), in the
+   preview's box and type, with the marks of the line being typed on shown dimmed. */
 .body-input {
   width: 100%;
+}
+
+.body-input .cm-editor {
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  min-height: 120px;
+  max-height: 60vh;
+  overflow-wrap: anywhere;
+}
+
+.body-input .cm-editor.cm-focused {
+  outline: none;
+  border-color: var(--blue);
+}
+
+.body-input .cm-scroller {
+  font-family: var(--font);
+  line-height: 1.5;
+  overflow: auto;
+}
+
+.body-input .cm-content {
+  padding: 8px 4px;
+  caret-color: var(--text);
+}
+
+.body-input .cm-line {
+  padding: 0 8px;
+}
+
+.body-input .cm-placeholder {
+  color: var(--muted);
+}
+
+.body-input .cm-md-h1 {
+  font-size: 1.6em;
+  font-weight: 700;
+}
+
+.body-input .cm-md-h2 {
+  font-size: 1.35em;
+  font-weight: 700;
+}
+
+.body-input .cm-md-h3 {
+  font-size: 1.15em;
+  font-weight: 700;
+}
+
+.body-input .cm-md-h4,
+.body-input .cm-md-h5,
+.body-input .cm-md-h6 {
+  font-weight: 700;
+}
+
+.body-input .cm-md-strong {
+  font-weight: 700;
+}
+
+.body-input .cm-md-em {
+  font-style: italic;
+}
+
+.body-input .cm-md-strike {
+  text-decoration: line-through;
+}
+
+.body-input .cm-md-code {
   font-family: var(--mono);
   font-size: 12px;
+  background: var(--bg-3);
+  border-radius: 3px;
+}
+
+.body-input .cm-md-link {
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+.body-input .cm-md-mark,
+.body-input .cm-md-listmark {
+  color: var(--muted);
+}
+
+.body-input .cm-md-strong .cm-md-mark,
+.body-input .cm-md-h1 .cm-md-mark {
+  font-weight: 400;
+}
+
+.body-input .cm-md-quote {
+  border-left: 3px solid var(--line-2);
+  color: var(--text-2);
+}
+
+.body-input .cm-md-codeblock,
+.body-input .cm-md-table {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--bg-2);
+}
+
+.body-input .cm-md-bullet {
+  color: var(--text-2);
+}
+
+.body-input .cm-md-task {
+  margin: 0 2px;
+  vertical-align: -2px;
+  cursor: pointer;
+}
+
+.body-input .cm-md-rule {
+  display: inline-block;
+  width: 100%;
+  border-top: 1px solid var(--line-2);
+  vertical-align: middle;
+}
+
+.body-input .cm-md-imagebox {
+  display: block;
+}
+
+.body-input .cm-md-image {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  margin: 6px 0;
+  border-radius: 4px;
+  cursor: zoom-in;
 }
 
 .format-bar {
