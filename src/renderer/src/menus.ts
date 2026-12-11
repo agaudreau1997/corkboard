@@ -9,7 +9,7 @@ import { ticketLink } from '@shared/project'
 import { type AgentDefinition, AGENTS } from '@shared/agents'
 import type { MenuItem } from './components/ContextMenu'
 import { discussCards, discussMode, tackleCards, untangleCards } from './tackle'
-import { actions, agentInstalled, api, boardAgent, findNode, flatten, isWork, projectIdOf, useStore } from './state'
+import { actions, agentInstalled, api, boardAgent, type CardAt, findNode, flatten, isWork, projectIdOf, useStore } from './state'
 
 /**
  * Every other board as "Parent / Child" (behind its project's name when there are several), the
@@ -177,6 +177,36 @@ export function cardCopyItems(board: LoadedBoard, card: Card): MenuItem[] {
           },
           { label: 'Discuss prompt', onSelect: () => void copyPrompt(board, card.id, 'discuss') },
         ]),
+  ]
+}
+
+/**
+ * Where a selection can move: the lists of the board it is shown on (each checked when every card
+ * is in it already), its map, and any list or map of another board. Each card leaves its own board,
+ * the board's or a preview's.
+ */
+export function moveSelectionItems(board: LoadedBoard, cards: CardAt[]): MenuItem[] {
+  const all = (list: string | null) =>
+    cards.every(({ path, id }) => path === board.path && board.cards.find(c => c.id === id)?.list === list)
+  const go = (toPath: string, list: string | null) => () => void actions.moveCards(cards, toPath, list)
+  const boards = otherBoards(board.path)
+  return [
+    ...listsOf(board).map(l => ({ label: l.title, checked: all(l.id), disabled: all(l.id), onSelect: go(board.path, l.id) })),
+    'separator',
+    { label: 'Map only (idea)', checked: all(null), disabled: all(null), onSelect: go(board.path, null) },
+    'separator',
+    {
+      label: 'Another board',
+      disabled: !boards.length,
+      items: boards.map(b => ({
+        label: b.label,
+        items: [
+          ...b.lists.map(l => ({ label: l.title, onSelect: go(b.node.path, l.id) })),
+          ...(b.lists.length ? ['separator' as const] : []),
+          { label: 'Map only (idea)', onSelect: go(b.node.path, null) },
+        ],
+      })),
+    },
   ]
 }
 

@@ -1087,7 +1087,7 @@ try {
   check(one >= 0 && two >= 0 && Math.abs(one - two) === 1, `the selection lands together (${doneTitles.join(', ')})`)
   await sleep(120)
   // A selected card archived from its menu leaves the selection: the bar counts the one left.
-  const archiveSelBar = page.locator('.selection-bar span')
+  const archiveSelBar = page.locator('.selection-bar .sel-count')
   check((await archiveSelBar.textContent()) === '2 selected', 'the dropped pair is still selected')
   await page.locator('.column[data-list="done"] .card', { hasText: 'Group one' }).click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Archive', exact: true }).click()
@@ -1479,15 +1479,21 @@ try {
   await other.click({ modifiers: ['ControlOrMeta'] })
   const bar = page.locator('.selection-bar')
   check(
-    (await bar.locator('span').textContent()) === '2 selected' && (await page.locator(`.card.selected[data-card="${openId}"]`).count()) === 1,
+    (await bar.locator('.sel-count').textContent()) === '2 selected' && (await page.locator(`.card.selected[data-card="${openId}"]`).count()) === 1,
     `Ctrl+click on ${openId} and ${otherId} selects both`,
   )
   check((await bar.getByRole('button', { name: 'Tackle ▾' }).count()) === 1, 'two selected cards offer Tackle')
   await other.click({ modifiers: ['ControlOrMeta'] })
   check(
-    (await bar.locator('span').textContent()) === '1 selected' && (await bar.getByRole('button', { name: /Tackle|Discuss/ }).count()) === 0,
-    'one selected card offers no Tackle or Discuss in the bar',
+    (await bar.locator('.sel-count').textContent()) === '1 selected' && (await bar.getByRole('button', { name: 'Link ▾' }).isDisabled()),
+    'one selected card keeps the bar, Link greyed: a link needs two',
   )
+  await bar.getByRole('button', { name: 'Tackle ▾' }).click()
+  check(
+    !!(await until(async () => (await page.locator('.ctx-menu').getByRole('menuitem', { name: 'In a terminal, in a worktree' }).count()) === 1)),
+    "and its Tackle ▾ offers the card's own places",
+  )
+  await page.keyboard.press('Escape')
   await bar.getByRole('button', { name: 'Clear' }).click()
   check((await bar.count()) === 0, 'Clear empties the selection')
 
@@ -1509,7 +1515,7 @@ try {
   check(await page.evaluate(() => getSelection().toString() === ''), 'and selects no text across them')
   await page.locator(`.kanban .card[data-card="${rangeWant[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
   check(
-    (await bar.locator('span').textContent()) === `${rangeWant.length - 1} selected` && (await page.locator(`.card.selected[data-card="${rangeWant[1]}"]`).count()) === 0,
+    (await bar.locator('.sel-count').textContent()) === `${rangeWant.length - 1} selected` && (await page.locator(`.card.selected[data-card="${rangeWant[1]}"]`).count()) === 0,
     'Ctrl-click still toggles one card',
   )
   // A selected card's menu acts on the whole selection: tackle it or discuss it.
@@ -1528,7 +1534,7 @@ try {
   )
   await page.keyboard.press('Escape')
   check(
-    !!(await until(async () => (await selMenu.count()) === 0)) && (await bar.locator('span').textContent()) === `${rangeN} selected`,
+    !!(await until(async () => (await selMenu.count()) === 0)) && (await bar.locator('.sel-count').textContent()) === `${rangeN} selected`,
     'Escape closes the menu and keeps the selection',
   )
   // Link ▾ links every two selected cards once, each on one of its two cards; Unlink undoes it.
@@ -1559,6 +1565,143 @@ try {
     return pairs(all).every(n => n === 0) ? all : null
   })
   check(!!unlinkedAll, `a selected card's Unlink the ${rangeN} selected takes them away`)
+  await bar.getByRole('button', { name: 'Clear' }).click()
+
+  // ---- the selection's bar: at the board's foot, Move, Label and Archive for every card ----
+  const selTitles = ['Selection one', 'Selection two', 'Selection three']
+  const selIds = await page.evaluate(
+    async ({ key, titles }) => {
+      const ids = []
+      for (const title of titles) ids.push((await window.corkboard.cards.create(key, { title, list: 'next' })).id)
+      return ids
+    },
+    { key: mainKey(), titles: selTitles },
+  )
+  const selCard = id => page.locator(`.kanban .card[data-card="${id}"]`)
+  const selFile = (id, board = MAIN) => path.join(root, board.path, 'cards', `${id}.md`)
+  await selCard(selIds[2]).waitFor()
+  await selCard(selIds[0]).click({ modifiers: ['ControlOrMeta'] })
+  await selCard(selIds[1]).click({ modifiers: ['ControlOrMeta'] })
+  const selPaneBox = await page.locator('.board-pane').boundingBox()
+  const selBarBox = await bar.boundingBox()
+  check(
+    selBarBox.y > selPaneBox.y + selPaneBox.height * 0.75 && selPaneBox.y + selPaneBox.height - (selBarBox.y + selBarBox.height) < 40,
+    `the bar floats at the foot of the board (${Math.round(selBarBox.y)} in ${Math.round(selPaneBox.y)}–${Math.round(selPaneBox.y + selPaneBox.height)})`,
+  )
+  check((await page.locator('.board-head .selection-bar').count()) === 0, 'not in the header')
+  const barButtons = await bar.getByRole('button').allTextContents()
+  check(
+    barButtons.join('|') === 'Tackle ▾|Discuss ▾|Move ▾|Link ▾|Label ▾|Archive|Clear',
+    `it offers Tackle, Discuss, Move, Link, Label, Archive and Clear (${barButtons.join(', ')})`,
+  )
+  // Label ▾: the boards' labels, or one typed; every selected card gets it.
+  await bar.getByRole('button', { name: 'Label ▾' }).click()
+  const selLabels = page.locator('.sel-labels')
+  check((await selLabels.locator('.label-offer').first().textContent()).startsWith('bug'), "Label ▾ offers the board's labels, the most used first")
+  await selLabels.locator('input').fill('triage')
+  await selLabels.locator('input').press('Enter')
+  check(
+    !!(await until(() => selIds.slice(0, 2).every(id => readFileSync(selFile(id), 'utf8').includes('labels:\n  - triage\n')))) &&
+      !readFileSync(selFile(selIds[2]), 'utf8').includes('triage'),
+    'a label typed in Label ▾ goes on every selected card, and on no other',
+  )
+  check(!!(await until(async () => (await bar.locator('.sel-count').textContent()) === '2 selected')), 'and the selection stays')
+  await bar.getByRole('button', { name: 'Label ▾' }).click()
+  const triageOffer = selLabels.locator('.label-offer', { hasText: 'triage' })
+  check((await triageOffer.isDisabled()) && (await triageOffer.textContent()).includes('✓'), 'a label every selected card has is ticked and greyed')
+  await selLabels.locator('input').press('Escape')
+  check((await selLabels.count()) === 0 && (await bar.count()) === 1, 'Escape closes Label ▾ and keeps the selection')
+  // Move ▾: the board's lists, its map, another board's lists.
+  await bar.getByRole('button', { name: 'Move ▾' }).click()
+  const selBarMenu = page.locator('.ctx-menu')
+  check(await selBarMenu.getByRole('menuitem', { name: 'Next up' }).isDisabled(), "Move ▾ greys the list they're all in")
+  const selMenuBox = await selBarMenu.first().boundingBox()
+  check(selMenuBox.y + selMenuBox.height <= selBarBox.y + 2, 'and opens above the bar')
+  await selBarMenu.getByRole('menuitem', { name: 'Map only (idea)' }).click()
+  check(
+    !!(await until(() => selIds.slice(0, 2).every(id => /^list: null$/m.test(readFileSync(selFile(id), 'utf8'))))),
+    'Move ▾ › Map only (idea) takes every selected card off the lists',
+  )
+  await bar.getByRole('button', { name: 'Move ▾' }).click()
+  await selBarMenu.getByRole('menuitem', { name: 'Another board' }).hover()
+  // "Parent / Child", behind the project's name when there are several.
+  const storyItem = page.locator('.ctx-menu [role="menuitem"]').filter({ has: page.locator('.ctx-label', { hasText: new RegExp(`${MAIN.title} / ${STORY.title}$`) }) })
+  await storyItem.hover()
+  await itemNamed('Crew').click()
+  check(
+    !!(await until(() => selIds.slice(0, 2).every(id => existsSync(selFile(id, STORY)) && readFileSync(selFile(id, STORY), 'utf8').includes('list: crew')))) &&
+      selIds.slice(0, 2).every(id => !existsSync(selFile(id))),
+    `Move ▾ › Another board moves every selected card to that board's list (${STORY.title} › Crew)`,
+  )
+  // A selection in a child board's preview: the bar counts it with the board's, Escape clears both.
+  const storyCrew = page.locator(`.board-preview[data-board$=":${STORY.path}"] .preview-list[data-list="crew"]`)
+  await until(async () => (await storyCrew.locator(`.card[data-card="${selIds[1]}"]`).count()) === 1)
+  check(!!(await until(async () => (await bar.count()) === 0)), 'the cards gone to another board leave the selection')
+  await storyCrew.locator(`.card[data-card="${selIds[0]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  check(
+    !!(await until(async () => (await bar.locator('.sel-count').textContent().catch(() => '')) === '1 selected')),
+    "a card Ctrl-clicked in a preview shows the board's bar",
+  )
+  await storyCrew.locator(`.card[data-card="${selIds[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  await selCard(selIds[2]).click({ modifiers: ['ControlOrMeta'] })
+  check(
+    !!(await until(async () => (await bar.locator('.sel-count').textContent()) === '3 selected')) && (await bar.locator('.sel-where').textContent()) === 'on 2 boards',
+    `a selection on the board and in its preview counts both, and says so (${await bar.textContent()})`,
+  )
+  await bar.getByRole('button', { name: 'Tackle ▾' }).click()
+  check(
+    (await selBarMenu.locator('.ctx-heading').first().textContent()) === 'One board at a time' &&
+      (await itemNamed(MAIN.title).count()) === 1 &&
+      (await itemNamed(STORY.title).count()) === 1,
+    'across boards, Tackle ▾ names each board',
+  )
+  await page.keyboard.press('Escape')
+  await until(async () => (await selBarMenu.count()) === 0)
+  await page.keyboard.press('Escape')
+  check(
+    !!(await until(async () => (await bar.count()) === 0 && (await page.locator('.kanban .card.selected').count()) === 0)),
+    "Escape clears the selection, the preview's with the board's",
+  )
+  // Archive: every selected card, on either board.
+  await storyCrew.locator(`.card[data-card="${selIds[0]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  await storyCrew.locator(`.card[data-card="${selIds[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  await selCard(selIds[2]).click({ modifiers: ['ControlOrMeta'] })
+  await until(async () => (await bar.locator('.sel-count').textContent().catch(() => '')) === '3 selected')
+  await bar.getByRole('button', { name: 'Archive', exact: true }).click()
+  check(
+    !!(await until(() =>
+      [selFile(selIds[0], STORY), selFile(selIds[1], STORY), selFile(selIds[2])].every(f => /^archived: true$/m.test(readFileSync(f, 'utf8'))),
+    )),
+    'Archive archives every selected card, in the preview and on the board',
+  )
+  check(!!(await until(async () => (await bar.count()) === 0)), 'and the bar goes with them')
+
+  // ---- tackling a selection asks first: the session's order, the waits, the folders to trust ----
+  const otherTodo = await page
+    .locator('.column[data-list="todo"] .card[data-card]')
+    .evaluateAll((els, skip) => els.map(e => e.dataset.card).find(id => !skip.includes(id)), [ORDERED.first, ORDERED.then])
+  await selCard(otherTodo).click({ modifiers: ['ControlOrMeta'] })
+  await selCard(ORDERED.then).click({ modifiers: ['ControlOrMeta'] })
+  await bar.getByRole('button', { name: 'Tackle ▾' }).click()
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: /In a terminal, one session/ }).click()
+  const tackleAsk = appDialogs().filter({ hasText: 'Tackle 2 cards' })
+  check(!!(await until(async () => (await tackleAsk.count()) === 1)), 'Tackle ▾ on a selection opens a confirmation')
+  const askRows = await tackleAsk.locator('.tackle-sessions li').allTextContents()
+  check(
+    askRows.length === 1 && askRows[0].startsWith('In order') && askRows[0].includes(otherTodo) && askRows[0].includes(ORDERED.then),
+    `which says the one session works them in order (${askRows.join(' / ')})`,
+  )
+  check(
+    (await tackleAsk.locator('.tackle-waits').textContent()).includes(`${ORDERED.then} waits on ${ORDERED.first}`),
+    `and that ${ORDERED.then} waits on ${ORDERED.first}, outside the tackle`,
+  )
+  check(
+    (await tackleAsk.locator('.tackle-trust').textContent()).includes(root) && (await tackleAsk.getByRole('button', { name: /^Trust (it|them)$/ }).count()) === 1,
+    'and offers to trust the board repo, which Claude Code has not trusted yet',
+  )
+  await tackleAsk.getByRole('button', { name: 'Cancel' }).click()
+  check(!!(await until(async () => (await tackleAsk.count()) === 0)) && sessionCalls().length === 0, 'Cancel starts nothing')
+  check((await bar.locator('.sel-count').textContent()) === '2 selected', 'and keeps the selection')
   await bar.getByRole('button', { name: 'Clear' }).click()
 
   // The card opens again for what follows.
@@ -2151,8 +2294,12 @@ try {
   await prime.locator('.column-head').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Tackle all' }).hover()
   await page.getByRole('menuitem', { name: /In terminals, in parallel/ }).click()
-  const parallelBody = await appDialogs().textContent()
-  check(parallelBody.includes(`share a session, in that order: ${ORDERED.first} → ${ORDERED.then}`), 'the dialog says which cards share a session')
+  const parallelRows = await appDialogs().locator('.tackle-sessions li').allTextContents()
+  const pairRow = parallelRows.find(r => r.includes(ORDERED.then)) ?? ''
+  check(
+    parallelRows.length === primeCount && pairRow.startsWith('Session') && pairRow.indexOf(ORDERED.first) >= 0 && pairRow.indexOf(ORDERED.first) < pairRow.indexOf(ORDERED.then),
+    `the dialog says which cards share a session, in order (${pairRow})`,
+  )
   await page.getByRole('button', { name: `Start ${primeCount} sessions` }).click()
   const after = await until(async () => ((await page.locator('.session-row').count()) === before + primeCount ? true : false), 15000)
   check(after, `parallel tackle opened ${primeCount} terminals`)

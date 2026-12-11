@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { cardMatcher } from '@shared/search'
-import { actions, findNode, projectIdOf, useStore, type ViewMode, NONE } from '../state'
+import { actions, findNode, projectIdOf, useStore, type ViewMode } from '../state'
 import { ProjectMark } from './ProjectMark'
 import { KanbanView } from './KanbanView'
 import { MapView } from './MapView'
 import { TableView } from './TableView'
-import { discussItems, linkItems, tackleAllItems } from '../menus'
-import { openContextMenu } from './ContextMenu'
+import { SelectionBar } from './SelectionBar'
 import { BoardCrumbs } from './BoardCrumbs'
 
 const VIEWS: { id: ViewMode; label: string }[] = [
@@ -18,7 +17,6 @@ const VIEWS: { id: ViewMode; label: string }[] = [
 export function BoardPane({ path }: { path: string }) {
   const board = useStore(s => s.boards[path])
   const view = useStore(s => s.tabs.find(t => t.path === path)?.view ?? 'board')
-  const selected = useStore(s => s.selected[path] ?? NONE)
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
   // Archived, itself or with a parent board: only the table shows it, under a banner.
   const node = useStore(s => findNode(s.tree, path))
@@ -72,53 +70,6 @@ export function BoardPane({ path }: { path: string }) {
           onChange={e => actions.setFilter(path, e.target.value)}
         />
         <div className="spacer" />
-        {selected.length > 0 && (
-          <div className="selection-bar">
-            <span>{selected.length} selected</span>
-            {/* One card is tackled, discussed or linked from its own menu; these are for several. */}
-            {selected.length > 1 && (
-              <>
-                <button
-                  className="accent"
-                  onClick={e => {
-                    const r = e.currentTarget.getBoundingClientRect()
-                    openContextMenu(
-                      { clientX: r.left, clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} },
-                      tackleAllItems(board, selected),
-                    )
-                  }}
-                >
-                  Tackle ▾
-                </button>
-                <button
-                  onClick={e => {
-                    const r = e.currentTarget.getBoundingClientRect()
-                    openContextMenu(
-                      { clientX: r.left, clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} },
-                      discussItems(board, selected),
-                    )
-                  }}
-                >
-                  Discuss ▾
-                </button>
-                <button
-                  onClick={e => {
-                    const r = e.currentTarget.getBoundingClientRect()
-                    openContextMenu(
-                      { clientX: r.left, clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} },
-                      linkItems(board, selected),
-                    )
-                  }}
-                >
-                  Link ▾
-                </button>
-              </>
-            )}
-            <button className="ghost" onClick={() => actions.clearSelection(path)}>
-              Clear
-            </button>
-          </div>
-        )}
         {/* Both scopes one click away, each named: the project's carries its mark. */}
         <div className="head-settings">
           {project && (
@@ -144,6 +95,7 @@ export function BoardPane({ path }: { path: string }) {
       {view === 'board' && !archived && <KanbanView board={board} matches={matches} />}
       {view === 'map' && !archived && <MapView board={board} matches={matches} />}
       {(view === 'table' || archived) && <TableView key={String(archived)} board={board} matches={matches} archivedBoard={archived} />}
+      <SelectionBar board={board} />
     </section>
   )
 }

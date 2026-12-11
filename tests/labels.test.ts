@@ -1,7 +1,7 @@
 // A card's labels as both apps show them: colour, face, offers and the filter a pill sets.
 
 import { describe, expect, it } from 'vitest'
-import { boardLabels, faceLabels, labelFilter, labelHue, labelToAdd, offeredLabels, withLabel } from '@shared/labels'
+import { boardLabels, faceLabels, labelFilter, labelHue, labelToAdd, offeredLabels, selectionLabels, withLabel } from '@shared/labels'
 import { cardMatcher } from '@shared/search'
 
 const cards = [
@@ -58,5 +58,25 @@ describe('labels', () => {
     const card = { id: 'A-1', title: 't', body: '', labels: ['to do'] }
     expect(cardMatcher(labelFilter('to do'))(card)).toBe(true)
     expect(cardMatcher(labelFilter('to'))(card)).toBe(false)
+  })
+})
+
+describe('labels for a selection', () => {
+  const cards = [
+    { labels: ['ui', 'bug'], archived: false },
+    { labels: ['ui'], archived: false },
+    { labels: ['audio'], archived: false },
+  ]
+
+  it('offers the most used first, with how many of the picked cards have each', () => {
+    expect(selectionLabels([{ labels: ['UI'] }, { labels: [] }], cards)).toEqual([
+      { label: 'ui', have: 1 },
+      { label: 'audio', have: 0 },
+      { label: 'bug', have: 0 },
+    ])
+  })
+
+  it('keeps the ones holding what was typed', () => {
+    expect(selectionLabels([{ labels: ['Audio'] }], cards, ' AU ')).toEqual([{ label: 'audio', have: 1 }])
   })
 })
