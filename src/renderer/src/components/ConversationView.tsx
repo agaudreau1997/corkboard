@@ -12,7 +12,9 @@
 //
 // The session's cards are in a bar at the top of the column, and each move of one of them is a line
 // among the conversation's, by time (ConversationCards.tsx): those come from the board, not the
-// transcript, and are kept from the session's start, so a view opened late shows them all.
+// transcript, and are kept from the session's start, so a view opened late shows them all. The
+// subagents the session started are in the right gutter's floater, read from the transcript and kept
+// aside from its events (ConversationAgents.tsx); a click on one shows its call here (`reveal`).
 //
 // The foot of the column is a composer (`Composer`), which types into the session's terminal: a
 // message as a bracketed paste and Enter, Esc, Shift+Tab and a leading `/` as keys
@@ -30,6 +32,7 @@ import remarkGfm from 'remark-gfm'
 import {
   askingTool,
   asksOnScreen,
+  callItem,
   type CardMove,
   conversationItems,
   type ConversationItem,
@@ -62,11 +65,12 @@ import {
   readQuestionMenu,
 } from '@shared/ptyinput'
 import { modeName, modelLine } from '@shared/sessionsettings'
-import { EventLog, type SessionSettings, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
+import { EventLog, type SessionSettings, type Subagent, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { imageFiles, prepareImage } from '../images'
 import { onScreen, screenRows } from '../screens'
 import { api, useStore } from '../state'
+import { SubagentsFloater } from './ConversationAgents'
 import { MoveLine, SessionCardsBar } from './ConversationCards'
 import { DiffLines } from './DiffLines'
 import { Icon } from './Icon'
@@ -81,6 +85,8 @@ type Transcript = {
   ended: boolean
   /** How the session runs, as the transcript last said. */
   settings?: SessionSettings
+  /** The subagents the session started, as the transcript last said. */
+  subagents?: Subagent[]
 }
 
 /** Follows a session's transcript while the view is mounted. */
@@ -98,8 +104,8 @@ function useTranscript(info: PtyInfo, exited: boolean): Transcript {
     // Updates heard before the first events came: applied on top of them (upserts, so twice is once).
     let early: TranscriptUpdate[] | null = []
     const show = (loaded: boolean) => {
-      const { events, earlier, settings } = log.snapshot()
-      setState({ events, earlier: before + earlier, loaded, ended, settings })
+      const { events, earlier, settings, subagents } = log.snapshot()
+      setState({ events, earlier: before + earlier, loaded, ended, settings, subagents: subagents?.agents })
     }
     const off = api.on.transcript(update => {
       if (!live || update.sessionId !== sessionId) return
@@ -122,6 +128,7 @@ function useTranscript(info: PtyInfo, exited: boolean): Transcript {
         if (snapshot) {
           log.apply(snapshot.events)
           if (snapshot.settings) log.apply([snapshot.settings])
+          if (snapshot.subagents) log.apply([snapshot.subagents])
           before = snapshot.earlier
         }
         for (const update of early ?? []) {
@@ -215,9 +222,36 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
     setShown(n => n + SHOWN_STEP)
   }
 
+  // A subagent's call, shown from the gutter: the earlier items drawn and its run opened as needed,
+  // then its line scrolled to once it is drawn.
+  const root = useRef<HTMLDivElement>(null)
+  const [revealing, setRevealing] = useState<string>()
+  const reveal = (call: string) => {
+    const at = callItem(items, call)
+    if (!at) return
+    const need = items.length - at.index
+    if (need > shown) setShown(Math.ceil(need / SHOWN_STEP) * SHOWN_STEP)
+    if (at.run && !open.has(at.run)) toggle(at.run)
+    setRevealing(call)
+  }
+  useEffect(() => {
+    if (!revealing) return
+    setRevealing(undefined)
+    const line = scroller.current?.querySelector<HTMLElement>(`[data-call="${CSS.escape(revealing)}"]`)
+    if (!line) return
+    atEnd.current = false
+    line.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    line.classList.remove('revealed')
+    void line.offsetWidth
+    line.classList.add('revealed')
+  }, [revealing])
+
   return (
-    <div className="conversation">
+    <div className="conversation" ref={root}>
       <SessionCardsBar info={info} />
+      {transcript.subagents && (
+        <SubagentsFloater id={info.id} agents={transcript.subagents} ended={exited || transcript.ended} conversation={root} onReveal={reveal} />
+      )}
       <div className="conv-scroll" ref={scroller} onScroll={onScroll}>
         <div className="conv-col" role="log" aria-label="Conversation" aria-busy={working}>
           {recent.hidden > 0 && (
@@ -748,7 +782,7 @@ function Tool({ tool, open, onToggle, asking, ask, onTerminal }: ToolProps) {
     </>
   )
   return (
-    <div className={`ev-tool${isOpen ? ' open' : ''}${state}`} data-tool={tool.kind}>
+    <div className={`ev-tool${isOpen ? ' open' : ''}${state}`} data-tool={tool.kind} data-call={tool.id}>
       {opens ? (
         <button aria-expanded={isOpen} title={isOpen ? 'Fold' : tool.diff ? 'Show the diff' : 'Show the output'} onClick={() => onToggle(tool.id)}>
           {head}

@@ -79,6 +79,7 @@ export type TranscriptEvent =
   /** The agent finished its turn and waits for the person, after `ms` of work when it said. */
   | (Base & { t: 'turn'; ms?: number })
   | SettingsEvent
+  | SubagentsEvent
 
 /** Turns a transcript's text into events, kept between calls: feed it the file as it is read. */
 export type TranscriptParser = {
@@ -116,6 +117,8 @@ export type TranscriptSnapshot = {
   earlier: number
   /** How the session runs, as the transcript last said: kept aside from `events` (`EventLog`). */
   settings?: SettingsEvent
+  /** The subagents the session started, as the transcript last said: kept aside too. */
+  subagents?: SubagentsEvent
 }
 
 /**
@@ -146,11 +149,17 @@ export class EventLog {
 
   /** The latest settings: kept aside, so the cap never lets them go and they are no line of the conversation. */
   settings?: SettingsEvent
+  /** The latest list of subagents, kept aside as the settings are. */
+  subagents?: SubagentsEvent
 
   apply(events: TranscriptEvent[]): void {
     for (const event of events) {
       if (event.t === 'settings') {
         this.settings = event
+        continue
+      }
+      if (event.t === 'subagents') {
+        this.subagents = event
         continue
       }
       if (this.gone.delete(event.id)) continue
@@ -170,16 +179,22 @@ export class EventLog {
     this.gone.clear()
     this.earlier = 0
     this.settings = undefined
+    this.subagents = undefined
   }
 
   snapshot(): TranscriptSnapshot {
-    return { events: [...this.kept.values()], earlier: this.earlier, ...(this.settings ? { settings: this.settings } : {}) }
+    return {
+      events: [...this.kept.values()],
+      earlier: this.earlier,
+      ...(this.settings ? { settings: this.settings } : {}),
+      ...(this.subagents ? { subagents: this.subagents } : {}),
+    }
   }
 
-  /** Everything kept, the settings included, as upserts that rebuild it (for a file read again). */
+  /** Everything kept, the settings and subagents included, as upserts that rebuild it (for a file read again). */
   all(): TranscriptEvent[] {
-    const events = [...this.kept.values()]
-    return this.settings ? [...events, this.settings] : events
+    const aside = [this.settings, this.subagents].filter((e): e is SettingsEvent | SubagentsEvent => !!e)
+    return [...this.kept.values(), ...aside]
   }
 }
 
@@ -260,3 +275,41 @@ export class SettingsTracker {
     return changed ? { id: 'settings', t: 'settings', ...this.now } : undefined
   }
 }
+
+// The subagents a session started (Claude Code's Agent tool), each with its state: what the
+// conversation's right gutter lists. Like the settings, they aren't a line of the conversation but
+// a state the whole of it builds, so a parser sends them as one `subagents` event, the whole list,
+// upserted whenever one of them changes, and every `EventLog` keeps it aside: a subagent started at
+// the session's start still shows once the cap has let its call go.
+
+/** Where a subagent is: at work, finished, failed, or stopped before it finished. */
+export type SubagentState = 'running' | 'done' | 'failed' | 'stopped'
+
+/** A subagent the session started. */
+export type Subagent = {
+  /** The call that started it: its tool call's id, the line in the conversation. */
+  call: string
+  /** The agent's own id, once its result says it (a background one's, at once). */
+  agentId?: string
+  /** What it was asked to do, in the few words the call gave. */
+  description: string
+  /** Its type (`Explore`, `general-purpose`), when the call named one. */
+  type?: string
+  /** The model it ran on, when its result said. */
+  model?: string
+  /** Started in the background: the session went on while it worked. */
+  background?: boolean
+  state: SubagentState
+  /** When it started, and when it last finished (ISO), as the transcript's lines say. */
+  started?: string
+  ended?: string
+  /** How long it worked, its tool calls and tokens, once it reported them. */
+  ms?: number
+  tools?: number
+  tokens?: number
+  /** One line on how it ended: its notification's summary, or the error. */
+  note?: string
+}
+
+/** The session's subagents: one event, its id always `subagents`, the latest list replacing the one before. */
+export type SubagentsEvent = Base & { t: 'subagents'; agents: Subagent[] }

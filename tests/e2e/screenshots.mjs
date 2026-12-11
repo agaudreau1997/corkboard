@@ -142,8 +142,8 @@ commit({ 'tests/test_headlights.gd': 'extends GutTest\n' }, `Test the headlights
 // while it works, ✳ when it waits) and a few lines of work. A tackle in a worktree or a resumed
 // session finishes its turn after a moment; any other keeps working; a cloud one prints its URL.
 // The tackle of the oxygen meter's card also writes its transcript, as Claude Code does, where the
-// app looks for it (CORKBOARD_TRANSCRIPTS_DIR): the turn so far, a minute's work, for its
-// Conversation view.
+// app looks for it (CORKBOARD_TRANSCRIPTS_DIR): the turn so far, a minute's work with a subagent
+// done and one in the background, for its Conversation view.
 const fakeScript = path.join(scratch, 'fake-claude.mjs')
 const oxygenTranscript = String.raw`
 const sid = argv.includes('--session-id') ? argv[argv.indexOf('--session-id') + 1] : ''
@@ -167,6 +167,10 @@ if (sid && id === ${JSON.stringify(SHOWN.oxygen)} && process.env.CORKBOARD_TRANS
     result('toolu_02', 'extends Node', { type: 'text', file: { filePath: save, numLines: 112 } }),
     call('toolu_03', 'Grep', { pattern: 'tank_changed', path: nodePath.join(cwd, 'src') }),
     result('toolu_03', 'Found 2 files', { mode: 'files_with_matches', numFiles: 2, filenames: ['src/player/tank.gd', 'src/hud/oxygen_meter.gd'] }),
+    call('toolu_06', 'Agent', { description: 'Find what else reads the tank', subagent_type: 'Explore', prompt: 'List every reader of the tank.' }),
+    result('toolu_06', 'Only the meter and the save.', { status: 'completed', agentId: 'a6e5', agentType: 'Explore', totalDurationMs: 38_000, totalToolUseCount: 9, totalTokens: 21_000 }),
+    call('toolu_07', 'Agent', { description: 'Check the other HUD meters', subagent_type: 'general-purpose', run_in_background: true, prompt: 'Do the depth and health meters have the same bug?' }),
+    result('toolu_07', 'Async agent launched successfully.', { isAsync: true, status: 'async_launched', agentId: 'a7f1', description: 'Check the other HUD meters' }),
     say('The meter reads the tank once, in \`_ready()\`, and that runs before \`load_game()\` restores it: so it shows **0** until the tank next changes, at the first breath. It should read the tank again once a save is loaded.'),
     call('toolu_04', 'Edit', { file_path: at, old_string: 'value = tank.oxygen', new_string: 'value = tank.oxygen\n\tSaveGame.loaded.connect(_on_loaded)' }),
     result('toolu_04', 'The file has been updated.', {

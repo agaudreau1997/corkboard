@@ -31,12 +31,37 @@
 //   for a permission, its line is written only once the person answered, with its result: while the
 //   question is asked, the transcript holds nothing of it (2.1.332, in manual and auto mode alike),
 //   so the view reads the question off the terminal's screen (src/shared/ptyinput.ts).
+// - A subagent is an Agent call (`Task` before), its `description` and `subagent_type` in its
+//   input. One in the foreground has its result when it finishes (`toolUseResult.status`
+//   `completed`, with `totalDurationMs`, `totalToolUseCount`, `totalTokens`). One in the background
+//   has one at once (`async_launched`, with its `agentId`), and a `<task-notification>` in a later
+//   user line (its `origin` `task-notification`) says how it ended: `<task-id>` its agent id (or
+//   several, for a session that ended under them), `<status>` `completed`, `failed`, `killed` or
+//   `stopped`, a `<summary>` and its `<usage>`. One that comes while a turn runs is queued first,
+//   in a `queue-operation` line (`operation` `enqueue`, the notification its `content`), as it
+//   comes. A TaskStop call stops one by id, and a SendMessage
+//   to a finished one starts it again (`resumedAgentId` in its result). Its own lines are in a file
+//   of their own (`<session>/subagents/`), not read here: the list says where each one is, not
+//   what it does (`Subagents`).
 
-import type { ToolEvent, ToolKind, ToolPermission, ToolQuestion, TranscriptEvent, TranscriptParser } from './transcript'
+import type {
+  Subagent,
+  SubagentState,
+  ToolEvent,
+  ToolKind,
+  ToolPermission,
+  ToolQuestion,
+  TranscriptEvent,
+  TranscriptParser,
+} from './transcript'
 import { capLines, firstLine, LineSplitter, SettingsTracker } from './transcript'
 
 /** Calls whose result is still to come that the parser remembers (an interrupted turn leaves some). */
 const MAX_OPEN = 200
+/** Subagents the list keeps, the latest ones: an orchestrating session starts hundreds. */
+const MAX_SUBAGENTS = 100
+/** The tool that starts a subagent, by its name now and before. */
+const AGENT_TOOLS = ['Agent', 'Task']
 
 type Block = { type?: unknown; [k: string]: unknown }
 type Line = {
@@ -47,6 +72,7 @@ type Line = {
   cwd?: unknown
   level?: unknown
   content?: unknown
+  operation?: unknown
   durationMs?: unknown
   isMeta?: unknown
   isSidechain?: unknown
@@ -66,7 +92,8 @@ const INJECTED =
   /^\s*<(system-reminder|local-command-[\w-]+|bash-stdout|bash-stderr|task-notification|ci-monitor-event|ide_[\w-]+|scheduled-task|artifact-content[\w-]*|command-message|command-args)\b/
 // A line whose type is a bookkeeping one, told from its start without parsing it: most of a long
 // transcript's bytes are these (`api-request-blob` lines reach a megabyte).
-const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system"|permission-mode")/
+// A queue-operation line is read for the subagents' notifications it queues.
+const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system"|permission-mode"|queue-operation")/
 const INTERRUPTED = /^\[Request interrupted by user( for tool use)?\]/
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -180,6 +207,130 @@ function permissionOf(line: Line, rejected: boolean): ToolPermission | undefined
 /** A call that awaits its result: the event as sent, and its input, for a diff the result lacks. */
 type Open = { event: ToolEvent; input: Record<string, unknown> }
 
+/** A notification's status, as a subagent's state; another status (a shell's) is none. */
+const NOTIFIED: Record<string, SubagentState> = { completed: 'done', failed: 'failed', killed: 'stopped', stopped: 'stopped' }
+
+/**
+ * The session's subagents as the lines tell of them, in the order they started: `changed` says
+ * when the list is news, and `event` is the list to send then.
+ */
+class Subagents {
+  private list: Subagent[] = []
+  changed = false
+
+  start(call: string, input: Record<string, unknown>, at: string): void {
+    const type = str(input.subagent_type)
+    this.list.push({
+      call,
+      description: firstLine(str(input.description) || str(input.prompt) || 'A subagent', 80),
+      ...(type ? { type } : {}),
+      ...(input.run_in_background === true ? { background: true } : {}),
+      state: 'running',
+      ...(at ? { started: at } : {}),
+    })
+    if (this.list.length > MAX_SUBAGENTS) this.list.shift()
+    this.changed = true
+  }
+
+  /** Changes the subagent a call started, or the one an agent id names; a field set to undefined goes. */
+  update(by: { call?: string; agentId?: string }, change: Partial<Subagent>): void {
+    const i = this.list.findIndex(a => (by.call && a.call === by.call) || (by.agentId && a.agentId === by.agentId))
+    if (i < 0) return
+    const now = this.list[i]
+    // The same end told twice (queued while a turn ran, then handed to the model) keeps its first time.
+    const again = change.state && change.state === now.state && now.ended && change.ended
+    const next: Subagent = { ...now, ...change, ...(again ? { ended: now.ended } : {}) }
+    for (const key of Object.keys(next) as (keyof Subagent)[]) if (next[key] === undefined) delete next[key]
+    if (JSON.stringify(next) === JSON.stringify(now)) return
+    this.list[i] = next
+    this.changed = true
+  }
+
+  has(agentId: string): boolean {
+    return this.list.some(a => a.agentId === agentId)
+  }
+
+  event(): TranscriptEvent {
+    this.changed = false
+    return { id: 'subagents', t: 'subagents', agents: this.list.map(a => ({ ...a })) }
+  }
+}
+
+/** A number of a notification's `<usage>`, by its tag. */
+function usageOf(text: string, tag: string): number | undefined {
+  const m = new RegExp(`<${tag}>(\\d+)</${tag}>`).exec(text)
+  return m ? Number(m[1]) : undefined
+}
+
+/** What the `<task-notification>` blocks of a user line say of the session's subagents. */
+function notified(text: string, agents: Subagents, at: string): void {
+  for (const [block] of text.matchAll(/<task-notification>[\s\S]*?(?:<\/task-notification>|$)/g)) {
+    const state = NOTIFIED[/<status>([^<]*)<\/status>/.exec(block)?.[1].trim() ?? '']
+    if (!state) continue
+    const ids = [...block.matchAll(/<task-id>([^<]*)<\/task-id>/g)].map(m => m[1].trim())
+    const call = /<tool-use-id>([^<]*)<\/tool-use-id>/.exec(block)?.[1].trim()
+    const summary = /<summary>([\s\S]*?)<\/summary>/.exec(block)?.[1]
+    const change: Partial<Subagent> = { state, ...(at ? { ended: at } : {}), ...(summary ? { note: firstLine(summary, 160) } : {}) }
+    const ms = usageOf(block, 'duration_ms')
+    const tools = usageOf(block, 'tool_uses')
+    const tokens = usageOf(block, 'subagent_tokens')
+    if (ms !== undefined) change.ms = ms
+    if (tools !== undefined) change.tools = tools
+    if (tokens !== undefined) change.tokens = tokens
+    if (call) agents.update({ call }, change)
+    for (const agentId of ids) if (agents.has(agentId)) agents.update({ agentId }, change)
+  }
+}
+
+/** A user line's text: its string, or its text blocks. */
+function lineText(content: unknown): string {
+  return typeof content === 'string' ? content : blocks(content).map(b => (b.type === 'text' ? str(b.text) : '')).join('\n')
+}
+
+/** What a call's result says of the subagents: one it started, stopped, or started again. */
+function subagentResult(
+  agents: Subagents,
+  call: Open,
+  result: Record<string, unknown> | undefined,
+  text: string,
+  failed: boolean,
+  rejected: boolean,
+  at: string,
+): void {
+  const name = call.event.name
+  const ended = at ? { ended: at } : {}
+  if (AGENT_TOOLS.includes(name)) {
+    const by = { call: call.event.id }
+    if (rejected) return agents.update(by, { state: 'stopped', note: 'Refused', ...ended })
+    if (failed) {
+      const interrupted = INTERRUPTED.test(text)
+      const note = interrupted ? 'Interrupted' : firstLine(text.replace(/^Error: /, ''), 160) || undefined
+      return agents.update(by, { state: interrupted ? 'stopped' : 'failed', note, ...ended })
+    }
+    const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
+    const known = { agentId: str(result?.agentId) || undefined, model: str(result?.resolvedModel) || undefined }
+    if (result?.status === 'async_launched') return agents.update(by, { ...known, background: true })
+    return agents.update(by, {
+      ...known,
+      type: str(result?.agentType) || str(call.input.subagent_type) || undefined,
+      state: 'done',
+      ms: num(result?.totalDurationMs),
+      tools: num(result?.totalToolUseCount),
+      tokens: num(result?.totalTokens),
+      ...ended,
+    })
+  }
+  if (failed) return
+  if (name === 'TaskStop') {
+    const agentId = str(result?.task_id) || str(call.input.task_id)
+    if (agentId) agents.update({ agentId }, { state: 'stopped', note: 'Stopped', ...ended })
+  } else if (name === 'SendMessage') {
+    // A message to a finished subagent starts it again; one to a running one only queues.
+    const agentId = str(result?.resumedAgentId)
+    if (agentId) agents.update({ agentId }, { state: 'running', ended: undefined, note: undefined })
+  }
+}
+
 /** A parser for one Claude Code transcript, from its first line. */
 export function claudeTranscriptParser(): TranscriptParser {
   const splitter = new LineSplitter()
@@ -188,6 +339,7 @@ export function claudeTranscriptParser(): TranscriptParser {
   let prompted = false
   let count = 0
   const settings = new SettingsTracker()
+  const agents = new Subagents()
 
   /** An id for an event that has none of its own: the line's, with the block's place in it. */
   const idOf = (line: Line, i: number) => (str(line.uuid) ? `${str(line.uuid)}:${i}` : `n${count++}`)
@@ -231,8 +383,16 @@ export function claudeTranscriptParser(): TranscriptParser {
     const rejected = line.toolUseResult === 'User rejected tool use'
     const failed = block.is_error === true || rejected
     const text = resultText(block.content)
+    subagentResult(agents, call, result, text, failed, rejected, str(line.timestamp))
     const event: ToolEvent = { ...call.event, ok: !failed }
     delete event.pending
+    if (result?.status === 'async_launched' && AGENT_TOOLS.includes(event.name)) {
+      // A subagent sent to the background: its result is Claude Code's note to the model, not the
+      // agent's report, which comes later (the gutter's list of subagents follows it).
+      event.meta = 'In the background'
+      out.push(event)
+      return
+    }
     const permission = permissionOf(line, rejected)
     if (permission) event.permission = permission
     if (rejected) event.meta = 'Refused'
@@ -282,6 +442,11 @@ export function claudeTranscriptParser(): TranscriptParser {
   }
 
   function user(line: Line, out: TranscriptEvent[]): void {
+    // A background subagent's end: never the person's words, so it goes no further.
+    const told = lineText(line.message?.content)
+    if (str(obj(line.origin)?.kind) === 'task-notification' || told.includes('<task-notification>')) {
+      notified(told, agents, str(line.timestamp))
+    }
     if (line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true) return
     const origin = str(obj(line.origin)?.kind)
     if (origin && origin !== 'human') return
@@ -326,6 +491,7 @@ export function claudeTranscriptParser(): TranscriptParser {
           pending: true,
         }
         if (event.kind === 'ask') event.questions = toolQuestions(input)
+        if (AGENT_TOOLS.includes(name)) agents.start(event.id, input, str(line.timestamp))
         open.set(event.id, { event, input })
         if (open.size > MAX_OPEN) open.delete(open.keys().next().value as string)
         out.push(event)
@@ -358,6 +524,10 @@ export function claudeTranscriptParser(): TranscriptParser {
         if (!obj(line) || line.isSidechain === true) continue
         if (str(line.cwd)) cwd = str(line.cwd)
         try {
+          if (line.type === 'queue-operation' && line.operation === 'enqueue') {
+            const queued = lineText(line.content)
+            if (queued.includes('<task-notification>')) notified(queued, agents, str(line.timestamp))
+          }
           if (line.type === 'permission-mode' || line.type === 'user') {
             const changed = settings.set({ mode: str(line.permissionMode) })
             if (changed) out.push(changed)
@@ -368,6 +538,7 @@ export function claudeTranscriptParser(): TranscriptParser {
         } catch {
           // A line of a shape this build doesn't know: skipped, as an unknown type is.
         }
+        if (agents.changed) out.push(agents.event())
       }
       return out
     },
