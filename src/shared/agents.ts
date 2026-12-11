@@ -3,12 +3,14 @@
 // fills in what its CLI offers, and a field it leaves out turns that feature off here, in one
 // place, rather than in every caller: no resume button without `resume`, the tab's generic status
 // without `titleStatus`, no trust check without `trust`, the file rules in the prompt without
-// `mcp`, and so on.
+// `mcp`, no rich view of a session without `transcript`, and so on.
 //
 // Pure (no Electron, no Node I/O), so the renderer and the tests can read it. What can't be pure
 // (finding a session id an agent only writes once it has started, reading its trust file) is in
 // the main process, keyed by the agent's id.
 
+import { claudeTranscriptParser } from './claudetranscript'
+import type { TranscriptSource } from './transcript'
 import type { AppConfig, TerminalStatus } from './types'
 
 export type AgentId = 'claude' | 'agy' | 'codex'
@@ -102,6 +104,8 @@ export type AgentDefinition = {
   instructions: string
   /** The argv that updates the program itself, without the program. None: the settings offer no update. */
   update?: string[]
+  /** Where it writes a session's transcript, and how to read it. None: no rich view, the terminal only. */
+  transcript?: TranscriptSource
 }
 
 /**
@@ -152,6 +156,16 @@ export const CLAUDE_CODE: AgentDefinition = {
   cloud: target => ['--cloud', target],
   instructions: 'CLAUDE.md',
   update: ['update'],
+  // `<config folder>/projects/<the folder's path, every other character a dash>/<session id>.jsonl`.
+  // The project folder isn't worked out from the session's folder (a `-w` session's is a worktree
+  // Claude made): every project folder is looked in for the id.
+  transcript: {
+    home: { dir: '.claude', envVar: 'CLAUDE_CONFIG_DIR' },
+    folder: 'projects',
+    depth: 1,
+    isFile: (name, sessionId) => name === `${sessionId}.jsonl`,
+    parser: claudeTranscriptParser,
+  },
 }
 
 /** Each folder as its own `--add-dir`, for a CLI whose flag takes one folder and repeats. */

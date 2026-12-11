@@ -44,6 +44,24 @@ const RUN_ARGS =
   'Remove-Item Env:CORKBOARD_ARGS, Env:CORKBOARD_ARGS_LEGACY; ' +
   '$a = @($j | ConvertFrom-Json | ForEach-Object { $_ }); $rest = @($a | Select-Object -Skip 1); & $a[0] @rest'
 
+/**
+ * The app's environment as the terminals inherit it, without what marks a Claude Code session.
+ * When Corkboard itself runs from one (a `claude` that started `npm run dev`), it inherits
+ * `CLAUDECODE` and the session's `CLAUDE_CODE_*` variables, and an interactive `claude` started with
+ * them writes no transcript, so the session would have no rich view (tried with 2.1.332). Only then
+ * are `CLAUDE_CODE_*` left out: set by the person themselves, without `CLAUDECODE`, they are their
+ * settings (`CLAUDE_CODE_USE_BEDROCK`), and stay. What the app adds for a session comes after.
+ */
+export function inheritedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const inSession = env.CLAUDECODE !== undefined
+  const kept: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined || key === 'CLAUDECODE' || (inSession && key.startsWith('CLAUDE_CODE_'))) continue
+    kept[key] = value
+  }
+  return kept
+}
+
 export type ShellLaunch = { file: string; args: string[]; env: Record<string, string> }
 
 /**
@@ -54,7 +72,7 @@ export type ShellLaunch = { file: string; args: string[]; env: Record<string, st
  */
 export function shellLaunch(command?: string[], extra?: Record<string, string>): ShellLaunch {
   const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+    ...inheritedEnv(),
     ...extra,
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
@@ -85,7 +103,7 @@ export function shellLaunch(command?: string[], extra?: Record<string, string>):
  */
 export function shellLine(line: string, extra?: Record<string, string>): ShellLaunch {
   const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+    ...inheritedEnv(),
     ...extra,
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
@@ -105,7 +123,7 @@ export function shellLine(line: string, extra?: Record<string, string>): ShellLa
  * goes into its environment (the work account's config folder, for a work project).
  */
 export function shellRun(command: string[], extra?: Record<string, string>): ShellLaunch {
-  const env: Record<string, string> = { ...(process.env as Record<string, string>), ...extra }
+  const env: Record<string, string> = { ...inheritedEnv(), ...extra }
   if (WINDOWS) {
     env.CORKBOARD_ARGS = JSON.stringify(command)
     env.CORKBOARD_ARGS_LEGACY = JSON.stringify([command[0], ...command.slice(1).map(legacyArg)])
