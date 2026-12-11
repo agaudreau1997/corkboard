@@ -105,7 +105,7 @@ export type CorkboardApi = {
     suggestTheme(id: string): Promise<ThemeSuggestion>
     /** Writes the board repo's CLAUDE.md (the card format) when it has none. */
     addGuide(id: string): Promise<void>
-    /** What the project has archived (boards, lists, cards, from every board), for its Archive page. */
+    /** What the project has archived (boards, lists, cards, from every board), for the Archive section of its settings. */
     archive(id: string): Promise<ProjectArchive>
     /** Takes the cards a sync renumbered off its sync status (the notice was read). */
     dismissRenumbered(id: string): Promise<void>
@@ -252,7 +252,7 @@ export type CorkboardApi = {
     /** A project window went to another board or view (its tab comes back there). */
     moved(place: ProjectPlace): void
     /**
-     * Shows a board (a card on it, or its project's Archive page) in the window its project is in,
+     * Shows a board (a card on it, or its project's archive) in the window its project is in,
      * brought to the front.
      */
     show(boardPath: string, opts?: BoardShow): Promise<void>

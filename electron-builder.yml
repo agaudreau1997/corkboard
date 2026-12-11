@@ -78,7 +78,9 @@ linux:
     - "!node_modules/node-pty/third_party/**"
     - "!node_modules/node-pty/deps/**"
 mac:
-  icon: build/icon.png
+  # The icon inside the margin Apple's icon grid leaves around the rounded square (make-icon.py):
+  # the Dock adds none, so the full-bleed icon.png would stand larger than its neighbours.
+  icon: build/icon-mac.png
   extraResources:
     - from: LICENSE
       to: LICENSE

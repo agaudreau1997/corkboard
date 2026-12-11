@@ -717,12 +717,82 @@ async function checkConversationCards(cardId, sessionId, file, { mcpUrl, mcpToke
   check(!!(await until(async () => (await inBar(other.id).count()) === 0 && (await conv.locator(`.ev-move[data-move="release"][data-card="${other.id}"]`).count()) === 1)), 'released, it leaves the bar, and a line says so')
 
   await shot('25-conversation-cards')
+  await checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey })
   // *Open card*: the card modal, over its board.
   await bar.getByRole('button', { name: 'Open card' }).click()
   check(
     !!(await until(async () => (await page.locator('.session-view').isHidden()) && ((await page.locator('.card-modal .card-id').textContent()) ?? '').trim() === cardId)),
     'Open card shows the card modal over its board',
   )
+}
+
+/**
+ * A session holding many cards (adopted through the board tools): its name folds to the first and
+ * a count, its header's chips to the first and `+n`, and its Conversation view's cards bar folds to
+ * a line on a narrow window and floats in the gutter beside the column on a wide one. The cards are
+ * let go of again at the end, and the window put back to its size.
+ */
+async function checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey }) {
+  const conv = page.locator('.session-view .conversation')
+  const bar = conv.locator('.conv-cards')
+  const others = (await mcpTool(mcpUrl, mcpToken, 'search_cards', { board: boardKey })).cards.filter(c => c.id !== cardId).slice(0, 5).map(c => c.id)
+  check(others.length === 5, `the board has five more cards to adopt (${others})`)
+  for (const id of others) await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: sessionId, id })
+  check(!!(await until(async () => (await bar.locator('.conv-card').count()) === 6)), `the bar holds all six cards (${await bar.locator('.conv-card').count()})`)
+
+  // The name, in the side panel, the tab and the header: the first card and a count.
+  const folded = `${cardId} +5`
+  const row = page.locator('.session-row').first()
+  check(!!(await until(async () => (await row.locator('.term-title').textContent()) === folded)), `the side panel folds the name (${await row.locator('.term-title').textContent()})`)
+  check(((await row.getAttribute('title')) ?? '').includes(`Cards: ${[cardId, ...others].join(' ')}`), 'with every card in its tooltip')
+  check((await page.locator('.tab.active.session .tab-sub').textContent()) === `› ${folded}`, `and so does the tab (${await page.locator('.tab.active.session .tab-sub').textContent()})`)
+  const head = page.locator('.session-view .session-head')
+  check((await head.locator('.session-title').textContent()) === folded, `and the header (${await head.locator('.session-title').textContent()})`)
+
+  // The header's chips: the first card, then +5 with the rest in a menu.
+  const chips = head.locator('.session-card')
+  check((await chips.count()) === 2 && ((await chips.first().textContent()) ?? '').endsWith(cardId), `the header shows the first card (${await chips.allTextContents()})`)
+  const more = head.locator('.session-more')
+  check((await more.textContent()) === '+5', `then +5 (${await more.textContent()})`)
+  await more.click()
+  const menuItems = page.locator('.ctx-menu [role="menuitem"] .ctx-label')
+  check(!!(await until(async () => (await menuItems.allTextContents()).join() === others.join())), `+5 opens the other cards in a menu (${await menuItems.allTextContents()})`)
+  await page.keyboard.press('Escape')
+  await page.locator('.ctx-menu').waitFor({ state: 'detached' })
+
+  // A narrow window: the bar folds to one line, which opens the list.
+  const fold = bar.locator('.conv-cards-fold')
+  check(!!(await until(() => fold.isVisible())), 'on a narrow window the bar folds to a line')
+  check(/^6 cards · \d+ done ▸$/.test(((await fold.textContent()) ?? '').trim()), `counting the cards and those done (${await fold.textContent()})`)
+  check(!(await bar.locator('.conv-card').first().isVisible()), 'its cards hidden')
+  check((await bar.getByRole('button', { name: /Move .*to Done/ }).isVisible()) && (await bar.getByRole('button', { name: 'Open card' }).isVisible()), 'Move to Done and Open card still on the line')
+  const lineHeight = (await bar.boundingBox()).height
+  check(lineHeight < 60, `one line high (${lineHeight}px)`)
+  await fold.click()
+  check(!!(await until(async () => (await bar.locator('.conv-card').nth(5).isVisible()) && (await fold.getAttribute('aria-expanded')) === 'true')), 'a click opens the full list')
+  await fold.click()
+  check(!!(await until(async () => !(await bar.locator('.conv-card').first().isVisible()))), 'and another folds it again')
+
+  // A wide window: a narrow list in the gutter left of the column, never over it.
+  await page.setViewportSize({ width: 2000, height: 940 }).catch(() => {})
+  const panel = bar.locator('.conv-cards-panel')
+  const col = conv.locator('.conv-col')
+  check(!!(await until(async () => !(await fold.isVisible()) && (await bar.locator('.conv-card').nth(5).isVisible()))), 'on a wide window every card shows, with no line to open')
+  const p = await panel.boundingBox()
+  const c = await col.boundingBox()
+  check(!!p && !!c && p.x + p.width <= c.x && p.width < 260, `in the gutter beside the column, narrow (${JSON.stringify(p)} vs ${JSON.stringify(c)})`)
+  check((await bar.boundingBox()).height < 2, 'taking no room in the column')
+  check(((await bar.locator('.conv-cards-count').textContent()) ?? '').startsWith('6 cards'), 'headed by the count')
+  check((await bar.getByRole('button', { name: /Move .*to Done/ }).isVisible()) && (await bar.getByRole('button', { name: 'Open card' }).isVisible()), 'with Move to Done and Open card')
+  await conv.locator('.conv-scroll').evaluate(el => (el.scrollTop = el.scrollHeight))
+  const scrolled = await panel.boundingBox()
+  const view = await conv.locator('.conv-scroll').boundingBox()
+  check(!!scrolled && scrolled.y >= view.y && scrolled.y + scrolled.height <= view.y + view.height + 1, `it stays in view as the conversation scrolls (${JSON.stringify(scrolled)} in ${JSON.stringify(view)})`)
+  await shot('25b-conversation-cards-gutter')
+  await page.setViewportSize({ width: 1500, height: 940 }).catch(() => {})
+
+  for (const id of others) await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id })
+  check(!!(await until(async () => (await bar.locator('.conv-card').count()) === 1 && !(await fold.count()))), 'let go of, the bar holds the one card again, unfolded')
 }
 
 /**
@@ -1221,8 +1291,8 @@ try {
           .then(() => true)
       : page.evaluate(b => {
           const opts = { button: b, bubbles: true, cancelable: true }
-          // The main area: a board's pane, or a project's Archive page in its place.
-          const target = document.querySelector('.board-pane, .archive-page')
+          // The main area: a board's pane.
+          const target = document.querySelector('.board-pane')
           target.dispatchEvent(new MouseEvent('mousedown', opts))
           return !target.dispatchEvent(new MouseEvent('mouseup', opts))
         }, button)
@@ -2318,6 +2388,54 @@ try {
   check(!!coverBox && coverBox.h <= 140 && Math.abs(coverBox.width - coverBox.card) <= 2, `the card's face shows it across its top, at most 140 px tall (${JSON.stringify(coverBox)})`)
   check(!!(await until(async () => (await page.locator('.card-modal .cm-cover img').count()) === 1)), 'and the card modal, as a banner')
   await shot('04b-card-cover')
+
+  // ---- the lightbox: a card's images whole, over the window, stepped through in their order ----
+  // The description names the pasted image, the one not pulled yet, then the dropped one (the cover).
+  const lightbox = page.locator('.lightbox')
+  const lbState = () =>
+    lightbox
+      .evaluate(el => {
+        const img = el.querySelector('.lb-stage img')
+        return {
+          name: el.querySelector('.lb-name')?.textContent,
+          count: el.querySelector('.lb-count')?.textContent,
+          w: img?.naturalWidth ?? 0,
+          fits: !img || (img.getBoundingClientRect().width <= innerWidth && img.getBoundingClientRect().height <= innerHeight),
+          missing: !!el.querySelector('.lb-missing'),
+        }
+      })
+      .catch(() => null)
+  const lbShows = (name, count) => until(async () => {
+    const s = await lbState()
+    return s && s.name === name && s.count === count && (s.missing || s.w > 0) ? s : null
+  })
+  const baseName = src => src.split('/').at(-1)
+  await page.locator('.card-modal .markdown img.zoomable').first().click()
+  const lbFirst = await lbShows(baseName(pastedImage), '1 of 3')
+  check(!!lbFirst && lbFirst.fits, `a click on an image of the description opens it in the lightbox, with its name and 1 of 3 (${JSON.stringify(lbFirst ?? (await lbState()))})`)
+  check((await page.locator('.card-modal .body-input').count()) === 0, 'and leaves the description unedited')
+  await page.keyboard.press('ArrowRight')
+  check(!!(await lbShows('not-pulled-yet.png', '2 of 3'))?.missing, '→ steps to the next image, one not here yet saying so')
+  await page.keyboard.press('ArrowRight')
+  const lbThird = await lbShows(baseName(droppedImage), '3 of 3')
+  check(!!lbThird && lbThird.fits, `and to the third, the big one fitted to the window (${JSON.stringify(lbThird ?? (await lbState()))})`)
+  // Past its fade in, so the picture shows it at rest.
+  await page.waitForTimeout(250)
+  await shot('04c-lightbox')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => (await lightbox.count()) === 0)) && (await page.locator('.card-modal').count()) === 1, 'Escape closes the lightbox, and the card stays open')
+  await page.locator('.card-modal .cm-cover').click()
+  check(!!(await lbShows(baseName(droppedImage), '3 of 3')), 'a click on the cover banner opens the cover, at its place among the images')
+  await lightbox.getByRole('button', { name: 'Next image' }).click()
+  check(!!(await lbShows(baseName(pastedImage), '1 of 3')), 'the next button steps on, from the last round to the first')
+  await lightbox.locator('.lb-stage').click({ position: { x: 4, y: 4 } })
+  check(!!(await until(async () => (await lightbox.count()) === 0)) && (await page.locator('.card-modal').count()) === 1, 'a click on the scrim closes it, the card still open')
+  await page.locator('.card-modal').getByRole('button', { name: `Open ${pastedImage}` }).click()
+  check(!!(await lbShows(baseName(pastedImage), '1 of 3')), "a cover's magnifier in the picker opens that image")
+  await lightbox.getByRole('button', { name: 'Close the image' }).click()
+  check(!!(await until(async () => (await lightbox.count()) === 0)), '× closes it')
+  check(readFileSync(imageCardFile, 'utf8').includes(`\ncover: ${droppedImage}\n`), 'and the magnifier left the cover as it was')
+
   await page.locator('.card-modal .covers').getByRole('button', { name: 'None' }).click()
   check(!!(await until(() => !readFileSync(imageCardFile, 'utf8').includes('cover:'))) && (await until(async () => (await faceCover.count()) === 0)), 'None takes the cover off the card and its face')
   // A card with no image in its description still has Cover: Add an image picks a file, saved
@@ -2594,7 +2712,7 @@ try {
   const adopted = await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: sessionId, id: joined })
   check(adopted.cards?.join() === `${tackleId},${joined}`, `adopt_card takes ${joined} into the session (${JSON.stringify(adopted)})`)
   check(readFileSync(cardFileOf(joined), 'utf8').includes(`id: ${sessionId}`), 'its card file records the session')
-  check(!!(await until(async () => (await tackleTitle()) === `${tackleId} ${joined}`)), `and the tab is titled after both (${await tackleTitle()})`)
+  check(!!(await until(async () => (await tackleTitle()) === `${tackleId} +1`)), `and the tab is titled after both, folded (${await tackleTitle()})`)
   check((await mcpTool(mcpUrl, mcpToken, 'session_cards', { session: sessionId })).cards?.length === 2, 'session_cards names both')
   const released = await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id: joined })
   check(released.cards?.join() === tackleId, `release_card lets go of it (${JSON.stringify(released)})`)
@@ -3892,12 +4010,14 @@ try {
   await mainRow.click()
   check(!!(await until(async () => (await focusedUrl()).includes('project='))), 'a click on its row brings its window to the front')
   check(app.windows().length === windowsOut && (await mainTab.count()) === 0, 'and opens nothing in the main window')
-  // Its Archive entry, under its row, opens the Archive page in its window too; its tab goes back.
-  await page.locator(`.archive-entry[data-archive="${mainProject}"]`).click()
-  check(!!(await until(async () => (await projectWindow.locator('.archive-page').count()) === 1)), "the project's Archive entry opens its Archive page in its window")
-  check((await mainTab.count()) === 0 && (await page.locator('.archive-page').count()) === 0, 'and not in the main window')
-  await projectWindow.locator('.archive-page .board-crumbs .crumb').click()
-  check(!!(await until(async () => (await projectWindow.locator('.board-crumbs h2').textContent().catch(() => '')) === MAIN.title)), 'whose breadcrumb goes back to the main board there')
+  // Its menu's Archive… opens the project's archive in its window too, in the settings there.
+  await mainRow.click({ button: 'right' })
+  await menuItem(page, 'Archive…').click()
+  const windowArchive = projectWindow.locator('.settings-window .set-nav [data-section="archive"][aria-current="page"]')
+  check(!!(await until(async () => (await windowArchive.count()) === 1)), "the project's menu's Archive… opens its archive in its window, in the settings")
+  check((await mainTab.count()) === 0 && (await page.locator('.settings-window').count()) === 0, 'and not in the main window')
+  await projectWindow.locator('.settings-window').getByRole('button', { name: 'Cancel' }).click()
+  check(!!(await until(async () => (await projectWindow.locator('.settings-window').count()) === 0)), 'whose Cancel closes it there')
   // The window goes to the map; its Back in the window gives the tab back on the map.
   await projectWindow.locator('.board-head .segmented').getByRole('tab', { name: 'Map' }).click()
   await projectWindow.locator('.react-flow').waitFor()
@@ -3945,7 +4065,7 @@ try {
   check(!!(await until(async () => (await mainTab.count()) === 1)), 'and closing its window brings it back')
   await showMain()
 
-  // ---- archive a board, and the project's Archive page: open read-only, restore each kind ----
+  // ---- archive a board, and the project's archive in its settings: open read-only, restore each kind ----
   const qaDir = path.join(second, 'qa')
   mkdirSync(path.join(qaDir, 'cards'), { recursive: true })
   writeFileSync(path.join(qaDir, 'cards/QA-1.md'), '---\nid: QA-1\ntitle: Smoke test\nlist: todo\npos: 1024\n---\n')
@@ -3955,37 +4075,56 @@ try {
     path.join(qaDir, 'board.json'),
     `${JSON.stringify({ key: 'QA', title: 'QA', lists: [{ id: 'todo', title: 'To do' }, { id: 'old', title: 'Old sprint', archived: true }] }, null, 2)}\n`,
   )
-  const archiveEntry = page.locator('.project[data-project="side-project"] .archive-entry')
-  const archiveCountIs = n => until(async () => ((await archiveEntry.locator('.tree-count').textContent()) ?? '') === String(n))
-  check(!!(await archiveCountIs(2)), "the project's Archive entry counts its archived things: a list and a card")
-  await page.locator('.project[data-project="side-project"] .project-row').click()
+  check((await page.locator('.archive-entry').count()) === 0, 'the side panel has no Archive row: the archive is in the settings')
+  const archiveDialog = page.locator('.settings-window')
+  const archiveSection = kind => archiveDialog.locator(`.archive-section[data-kind="${kind}"]`)
+  // What the section counts, its three kinds together.
+  const archiveCountIs = n =>
+    until(async () => {
+      const counts = await archiveDialog.locator('.archive-section .tree-count').allTextContents()
+      return counts.length === 3 && counts.reduce((sum, c) => sum + Number(c), 0) === n
+    })
+  /** The side project's archive, from its menu in the side panel. */
+  const openArchive = async () => {
+    await sideRow.click({ button: 'right' })
+    await menuItem(page, 'Archive…').click()
+    await archiveDialog.locator('.set-nav [data-section="archive"][aria-current="page"]').waitFor()
+  }
+  const closeArchive = async () => {
+    await archiveDialog.getByRole('button', { name: 'Cancel' }).click()
+    await until(async () => (await archiveDialog.count()) === 0)
+  }
+  await openArchive()
+  check((await archiveDialog.locator('.set-head h2').textContent()) === 'Archive', "the project's menu's Archive… opens Settings › Project › Archive")
+  check(!!(await archiveCountIs(2)), 'which counts its archived things: a list and a card')
+  await closeArchive()
+  await sideRow.click({ button: 'right' })
+  check(((await menuItem(page, 'Archive…').textContent()) ?? '').includes('2 archived'), "the menu's Archive… says how much is archived")
+  await page.keyboard.press('Escape')
+  await sideRow.click()
   await boardMenuOf('QA')
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /Archive board/ }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Archive board' }).click()
   const qaMeta = () => JSON.parse(readFileSync(path.join(qaDir, 'board.json'), 'utf8'))
   check(!!(await until(() => qaMeta().archived === true)), 'Archive board… writes archived: true in its board.json')
-  await page.locator('.project[data-project="side-project"] .project-row').click()
+  await sideRow.click()
   await until(async () => (await page.locator('.tab.active').getAttribute('title')) === 'side-project:side-project')
   await page.locator('.board-head .boards-button').click()
   check(!!(await until(async () => (await itemNamed('QA').count()) === 0)), "the board leaves the Boards menu")
   await page.keyboard.press('Escape')
   check((await page.locator('.tab[title="side-project:qa"]').count()) === 0, 'and its tab closes')
   check(existsSync(path.join(qaDir, 'cards/QA-1.md')), 'its folder and cards stay')
-  check((await page.locator('.project[data-project="side-project"] .archived-row').count()) === 0, 'no Archived boards row: the Archive entry replaces it')
+  check((await page.locator('.project[data-project="side-project"] .archived-row').count()) === 0, 'no Archived boards row in the side panel')
+  await openArchive()
   check(!!(await archiveCountIs(1)), 'the count is the board alone: what was archived in it goes with it')
-  await archiveEntry.click()
-  const archivePage = page.locator('.archive-page')
-  check(!!(await until(async () => (await archivePage.count()) === 1)), "the Archive entry opens the project's Archive page")
-  check(((await page.locator('.tab.active').textContent()) ?? '').includes('› Archive'), 'in the project tab, which reads Project › Archive')
-  check((await archivePage.locator('.board-crumbs').textContent()) === 'Side project›Archive', 'under the breadcrumb Project › Archive')
-  check(await archiveEntry.evaluate(el => el.classList.contains('active')), 'its entry lit in the side panel')
-  const qaRow = archivePage.locator('.archive-row[data-board="side-project:qa"]')
+  const qaRow = archiveSection('boards').locator('.archive-row[data-board="side-project:qa"]')
   const qaRowText = (await qaRow.textContent()) ?? ''
   check(qaRowText.includes('QA') && qaRowText.includes('1 archived list') && qaRowText.includes('1 archived card'), 'the board is listed, with the archived list and card inside it')
-  check((await archivePage.locator('.archive-section[data-kind="lists"] .archive-row').count()) === 0, 'which are not listed on their own')
-  await shot('14a-archive-page')
+  check((await archiveSection('lists').locator('.archive-row').count()) === 0, 'which are not listed on their own')
+  await shot('14a-archive-section')
   await qaRow.getByRole('button', { name: 'Open read-only' }).click()
-  check(!!(await until(async () => ((await page.locator('.tab.active').getAttribute('title')) ?? '') === 'side-project:qa')), 'Open read-only opens it')
+  check(!!(await until(async () => (await archiveDialog.count()) === 0)), 'Open read-only closes the settings')
+  check(!!(await until(async () => ((await page.locator('.tab.active').getAttribute('title')) ?? '') === 'side-project:qa')), 'and opens it')
   const qaPane = page.locator('.board-pane')
   check((await qaPane.getByRole('tab', { name: 'Table' }).getAttribute('aria-selected')) === 'true', 'in the table view')
   check(await qaPane.getByRole('tab', { name: 'Board' }).isDisabled(), 'the only view it has')
@@ -3994,55 +4133,65 @@ try {
   check(((await qaPane.locator('.archived-banner').textContent()) ?? '').includes('Archived'), 'under an Archived banner')
   await shot('14b-archived-board')
   await qaPane.locator('.board-crumbs').getByRole('button', { name: 'Archive' }).click()
-  check(!!(await until(async () => (await archivePage.count()) === 1)), 'its Archive crumb goes back to the Archive page')
-  // The Archive page is a stop in the history, as a board is: back to the board opened from it,
-  // forward to it again, and back past the board to the Archive page it was first opened on.
+  check(
+    !!(await until(async () => (await archiveDialog.locator('.set-nav [data-section="archive"][aria-current="page"]').count()) === 1)),
+    "its Archive crumb opens the project's archive in the settings",
+  )
+  await closeArchive()
+  // The archive is no stop in the history: back from the board goes to the board before it.
   const activeTitle = () => page.locator('.tab.active').getAttribute('title')
   await mouseNav(3)
   check(
-    !!(await until(async () => (await archivePage.count()) === 0 && (await activeTitle()) === 'side-project:qa')),
-    `mouse 4 on the Archive page goes back to the board opened from it (${await activeTitle()})`,
+    !!(await until(async () => (await activeTitle()) === 'side-project:side-project')),
+    `mouse 4 on the archived board goes back to the board before it (${await activeTitle()})`,
   )
-  await mouseNav(4)
-  check(!!(await until(async () => (await archivePage.count()) === 1)), 'mouse 5 goes forward to the Archive page again')
-  check(((await page.locator('.tab.active').textContent()) ?? '').includes('› Archive'), 'its tab reading Project › Archive again')
-  await mouseNav(3)
-  await until(async () => (await archivePage.count()) === 0)
-  await mouseNav(3)
-  check(!!(await until(async () => (await archivePage.count()) === 1)), 'and back past that board, to the Archive page opened before it')
   // Nothing moves onto it: another board's card menu leaves it out.
   await showMain()
-  check((await archivePage.count()) === 0, 'opening a board puts the Archive page away')
   await page.locator('.card').first().click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Move to board' }).hover()
   const moveTargets = await page.locator('.ctx-menu [role="menuitem"]').allTextContents()
   check(!moveTargets.some(t => /›\s*QA\b/.test(t)), 'Move to board leaves the archived board out')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
-  await archiveEntry.click()
+  await openArchive()
   await qaRow.getByRole('button', { name: 'Restore' }).click()
   check(!!(await until(() => !('archived' in qaMeta()))), 'Restore takes archived out of board.json')
-  check(!!(await until(async () => (await qaRow.count()) === 0)), 'the board leaves the Archive page')
-  const oldRow = archivePage.locator('.archive-row[data-list="side-project:qa#old"]')
-  const qa2Row = archivePage.locator('.archive-row[data-card="QA-2"]')
+  check(!!(await until(async () => (await qaRow.count()) === 0)), 'the board leaves the archive')
+  const oldRow = archiveSection('lists').locator('.archive-row[data-list="side-project:qa#old"]')
+  const qa2Row = archiveSection('cards').locator('.archive-row[data-card="QA-2"]')
   check(!!(await until(async () => (await oldRow.count()) === 1 && (await qa2Row.count()) === 1)), 'and what was archived inside it is listed on its own')
   check(readFileSync(path.join(qaDir, 'cards/QA-2.md'), 'utf8').includes('archived: true'), 'its archived card still archived')
   const oldText = (await oldRow.textContent()) ?? ''
   check(oldText.includes('Old sprint') && oldText.includes('On QA') && oldText.includes('1 card'), 'a list names its board and its card count')
   check(((await qa2Row.textContent()) ?? '').includes('Was in QA › To do'), 'a card names where it was')
   check(!!(await archiveCountIs(2)), 'the count follows')
-  // Archived elsewhere (here, a session writing the file): the page shows it as it happens.
+  // Archived elsewhere (here, a session writing the file): the section shows it as it happens.
   writeFileSync(path.join(qaDir, 'cards/QA-1.md'), '---\nid: QA-1\ntitle: Smoke test\nlist: todo\npos: 1024\nupdated: 2026-01-03T00:00:00.000Z\narchived: true\n---\n')
-  check(!!(await until(async () => (await archivePage.locator('.archive-row[data-card="QA-1"]').count()) === 1)), 'a card archived on disk shows on the open page')
+  check(!!(await until(async () => (await archiveSection('cards').locator('.archive-row[data-card="QA-1"]').count()) === 1)), 'a card archived on disk shows in the open section')
   check(!!(await archiveCountIs(3)), 'and in the count')
   await oldRow.getByRole('button', { name: 'Restore' }).click()
   check(!!(await until(() => !qaMeta().lists.some(l => l.archived))), "a list's Restore takes archived out of its board.json")
-  check(!!(await until(async () => (await oldRow.count()) === 0)), 'and the list leaves the page')
+  check(!!(await until(async () => (await oldRow.count()) === 0)), 'and the list leaves the section')
   await qa2Row.getByRole('button', { name: 'Restore' }).click()
   check(!!(await until(() => !readFileSync(path.join(qaDir, 'cards/QA-2.md'), 'utf8').includes('archived:'))), "a card's Restore takes archived out of its file")
-  check(!!(await until(async () => (await qa2Row.count()) === 0)), 'and the card leaves the page')
+  check(!!(await until(async () => (await qa2Row.count()) === 0)), 'and the card leaves the section')
   check(!!(await archiveCountIs(1)), 'the count is down to the card archived on disk')
-  await page.locator('.project[data-project="side-project"] .project-row').click()
+  await closeArchive()
+  // Search's Show the archive opens the same section.
+  await page.keyboard.press('Control+K')
+  await page.keyboard.type('show the archive')
+  const archiveAction = page.locator('[role="option"][aria-selected="true"]')
+  check(
+    !!(await until(async () => ((await archiveAction.textContent().catch(() => '')) ?? '').includes('Show the archive'))),
+    'search offers Show the archive',
+  )
+  await page.keyboard.press('Enter')
+  check(
+    !!(await until(async () => (await archiveDialog.locator('.set-nav [data-section="archive"][aria-current="page"]').count()) === 1)),
+    "search's Show the archive opens the archive in the settings",
+  )
+  await closeArchive()
+  await sideRow.click()
   await openBoard('QA')
   check((await page.locator('.board-crumbs h2').textContent()) === 'QA', "the board is back in the project's Boards menu")
 
@@ -4498,11 +4647,16 @@ try {
   check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the table's empty rows clears the selection")
   await page.locator('.board-head .filter').fill('')
 
-  // The side project's Archive page in front at the quit: the restart finds it there.
-  const sideProject = page.locator('.project[data-project="side-project"]')
-  if (!(await sideProject.locator('.archive-entry').count())) await sideProject.locator('.project-row .twisty').click()
-  await sideProject.locator('.archive-entry').click()
-  await page.locator('.archive-page').waitFor()
+  // A layout saved by an older build names the Archive page it had in front (archiveFront): every
+  // save from here to the quit writes one, which the restart must read past.
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'corkboard.ui') value = JSON.stringify({ ...JSON.parse(value), archiveFront: 'side-project' })
+      return setItem.call(this, key, value)
+    }
+    localStorage.setItem('corkboard.ui', localStorage.getItem('corkboard.ui') ?? '{}')
+  })
 
   // Folded again for the restart, which finds it so. (Unfolded until now: the sessions are listed
   // in the side panel.)
@@ -4547,10 +4701,14 @@ if (rememberedOrder) {
     })
     check(JSON.stringify(railAgain) === JSON.stringify(rememberedOrder.projects), `after a restart the side panel is still folded to its rail, marks in order (${railAgain})`)
     check(
-      !!(await until(async () => (await pageAgain.locator('.archive-page').count()) === 1)) &&
-        ((await pageAgain.locator('.tab.active').textContent()) ?? '').includes('› Archive') &&
-        ((await pageAgain.locator('.tab.active').getAttribute('title')) ?? '').startsWith('side-project:'),
-      'after a restart the Archive page in front at the quit is in front again',
+      !!(await until(async () => (await pageAgain.locator('.board-pane').count()) === 1)) &&
+        !((await pageAgain.locator('.tab.active').textContent()) ?? '').includes('Archive') &&
+        (await pageAgain.locator('.settings-window').count()) === 0,
+      "after a restart, a saved layout's archiveFront from an older build is read past: the board is in front",
+    )
+    check(
+      !!(await until(() => pageAgain.evaluate(() => !('archiveFront' in JSON.parse(localStorage.getItem('corkboard.ui') ?? '{}'))))),
+      'and the next save of the layout drops it',
     )
     await pageAgain.locator('.sidebar-head').getByRole('button', { name: 'Expand the side panel' }).click()
     const idsAgain = () => pageAgain.locator('.project').evaluateAll(els => els.map(el => el.dataset.project))

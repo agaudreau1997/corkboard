@@ -150,7 +150,7 @@ export class Project {
     return { ...this.store.board(rel), path: this.key(rel) }
   }
 
-  /** What the project has archived, by board key, for its Archive page. */
+  /** What the project has archived, by board key, for the Archive section of its settings. */
   archive(): ProjectArchive {
     return projectArchive(this.store.allBoards().map(b => ({ ...b, path: this.key(b.path) })))
   }
