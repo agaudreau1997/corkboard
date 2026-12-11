@@ -718,11 +718,12 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
 }
 
 /**
- * The board in the tackle's Conversation view: the bar of its cards at the top of the column, and
- * the card's moves among the conversation's lines, by time. The card is moved by hand in its file
- * (as an agent without the board tools would) between two lines the session writes, then by the
- * bar's *Move to Done*; a card adopted and released over MCP gets a line each, and the bar follows.
- * Ends on *Open card*: the card modal over the board, the session behind it.
+ * The board in the tackle's Conversation view: the dropdown of its cards at the top of the column,
+ * and the card's moves among the conversation's lines, by time. The card is moved by hand in its
+ * file (as an agent without the board tools would) between two lines the session writes, then back
+ * to Done by the board tools; a card adopted and released over MCP gets a line each, and the
+ * dropdown follows. Ends on a click on the card in the dropdown: the card modal over the board, the
+ * session behind it.
  */
 async function checkConversationCards(cardId, sessionId, file, { mcpUrl, mcpToken, boardKey }) {
   const cardFile = path.join(root, MAIN.path, 'cards', `${cardId}.md`)
@@ -733,8 +734,20 @@ async function checkConversationCards(cardId, sessionId, file, { mcpUrl, mcpToke
   const conv = page.locator('.session-view .conversation')
   const bar = conv.locator('.conv-cards')
   const inBar = id => bar.locator(`.conv-card[data-card="${id}"]`)
-  check(!!(await until(async () => ((await inBar(cardId).textContent()) ?? '').includes('· Done'))), `the bar names the session's card and its list (${await inBar(cardId).textContent()})`)
+  const head = bar.locator('.conv-cards-head')
+  check(!!(await until(() => head.isVisible())), 'the conversation shows the dropdown of its cards')
+  check(((await head.textContent()) ?? '').startsWith(cardId), `its header names the one card by its id and title (${await head.textContent()})`)
+  check(!(await inBar(cardId).isVisible()) && (await head.getAttribute('aria-expanded')) === 'false', 'its list hidden until the header is clicked')
+  await head.click()
+  check(!!(await until(async () => await inBar(cardId).isVisible())), 'a click on the header opens the list')
+  check(!!(await until(async () => ((await inBar(cardId).textContent()) ?? '').includes('· Done'))), `the list names the session's card and its list (${await inBar(cardId).textContent()})`)
   check(((await bar.locator('.conv-card').first().textContent()) ?? '').startsWith(cardId), 'by its id')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => !(await inBar(cardId).isVisible()))), 'Escape closes it')
+  await head.click()
+  await until(() => inBar(cardId).isVisible())
+  await conv.locator('.conv-scroll').click({ position: { x: 5, y: 5 } })
+  check(!!(await until(async () => !(await inBar(cardId).isVisible()))), 'and so does a click outside it')
 
   // A line the session writes, the card moved by hand, then another line: the move goes between.
   const said = (n, text) =>
@@ -761,13 +774,12 @@ async function checkConversationCards(cardId, sessionId, file, { mcpUrl, mcpToke
   check(before >= 0 && before < move && move < after, `the move is in order, between the two lines (${before}, ${move}, ${after})`)
   check(!!(await until(async () => ((await inBar(cardId).textContent()) ?? '').includes('· To fix'))), 'the bar follows the card to its list')
 
-  // *Move to Done*, as the companion mod's pane does it.
-  await bar.getByRole('button', { name: 'Move to Done' }).click()
-  check(!!(await until(() => /^list: done$/m.test(readFileSync(cardFile, 'utf8')))), 'Move to Done moves the card to the done list')
-  check(/^complete: true$/m.test(readFileSync(cardFile, 'utf8')), 'ticked complete')
+  // Back to Done, by the board tools.
+  await mcpTool(mcpUrl, mcpToken, 'move_card', { id: cardId, list: 'done' })
+  check(!!(await until(() => /^list: done$/m.test(readFileSync(cardFile, 'utf8')))), 'the board tools move the card back to the done list')
   check(!!(await until(async () => ((await inBar(cardId).textContent()) ?? '').includes('· Done'))), 'the bar shows it there')
   check(!!(await until(async () => (await conv.locator(`.ev-move[data-card="${cardId}"]`, { hasText: 'To fix' }).filter({ hasText: /To fix\s*→\s*Done/ }).count()) === 1)), 'and so does a line')
-  check(await bar.getByRole('button', { name: 'Move to Done' }).isDisabled(), 'with nothing left to move, Move to Done waits')
+  check(!(await bar.getByRole('button', { name: /Move .*to Done|Open card/ }).count()), 'the bar has no buttons but its header and its cards')
 
   // A card adopted through the board tools, then let go of: the bar and a line show each.
   const other = (await mcpTool(mcpUrl, mcpToken, 'search_cards', { board: boardKey, list: 'done' })).cards.find(c => c.id !== cardId)
@@ -781,19 +793,21 @@ async function checkConversationCards(cardId, sessionId, file, { mcpUrl, mcpToke
 
   await shot('25-conversation-cards')
   await checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey })
-  // *Open card*: the card modal, over its board.
-  await bar.getByRole('button', { name: 'Open card' }).click()
+  // A click on a card in the list: the card modal, over its board.
+  if (!(await inBar(cardId).isVisible())) await head.click()
+  await inBar(cardId).click()
   check(
     !!(await until(async () => (await page.locator('.session-view').isHidden()) && ((await page.locator('.card-modal .card-id').textContent()) ?? '').trim() === cardId)),
-    'Open card shows the card modal over its board',
+    'a click on a card in the list shows the card modal over its board',
   )
 }
 
 /**
  * A session holding many cards (adopted through the board tools): its name folds to the first and
- * a count, its header's chips to the first and `+n`, and its Conversation view's cards bar folds to
- * a line on a narrow window and floats in the gutter beside the column on a wide one. The cards are
- * let go of again at the end, and the window put back to its size.
+ * a count, its header's chips to the first and `+n`, and its Conversation view's cards dropdown is
+ * headed by a count, at the top of the column on a narrow window and in the conversation's top left
+ * corner on a wide one. The cards are let go of again at the end, and the window put back to its
+ * size.
  */
 async function checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey }) {
   const conv = page.locator('.session-view .conversation')
@@ -823,39 +837,52 @@ async function checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey })
   await page.keyboard.press('Escape')
   await page.locator('.ctx-menu').waitFor({ state: 'detached' })
 
-  // A narrow window: the bar folds to one line, which opens the list.
-  const fold = bar.locator('.conv-cards-fold')
-  check(!!(await until(() => fold.isVisible())), 'on a narrow window the bar folds to a line')
-  check(/^6 cards · \d+ done ▸$/.test(((await fold.textContent()) ?? '').trim()), `counting the cards and those done (${await fold.textContent()})`)
+  // A narrow window: a header line at the top of the column, which opens the list under it.
+  const drop = bar.locator('.conv-cards-head')
+  const list = bar.locator('.conv-cards-list')
+  const col = conv.locator('.conv-col')
+  check(!!(await until(() => drop.isVisible())), 'on a narrow window the dropdown shows its header')
+  check(/^6 cards · \d+ done\s*▾$/.test(((await drop.textContent()) ?? '').trim()), `counting the cards and those done (${await drop.textContent()})`)
   check(!(await bar.locator('.conv-card').first().isVisible()), 'its cards hidden')
-  check((await bar.getByRole('button', { name: /Move .*to Done/ }).isVisible()) && (await bar.getByRole('button', { name: 'Open card' }).isVisible()), 'Move to Done and Open card still on the line')
   const lineHeight = (await bar.boundingBox()).height
   check(lineHeight < 60, `one line high (${lineHeight}px)`)
-  await fold.click()
-  check(!!(await until(async () => (await bar.locator('.conv-card').nth(5).isVisible()) && (await fold.getAttribute('aria-expanded')) === 'true')), 'a click opens the full list')
-  await fold.click()
-  check(!!(await until(async () => !(await bar.locator('.conv-card').first().isVisible()))), 'and another folds it again')
+  const narrowBar = await bar.boundingBox()
+  const narrowCol = await col.boundingBox()
+  check(Math.abs(narrowBar.x - narrowCol.x) < 12 && Math.abs(narrowBar.width - narrowCol.width) < 12 && narrowBar.y + narrowBar.height <= (await conv.locator('.conv-scroll').boundingBox()).y + 1, `at the top of the column, as wide, above the lines it scrolls (${JSON.stringify(narrowBar)} vs ${JSON.stringify(narrowCol)})`)
+  await drop.click()
+  check(!!(await until(async () => (await bar.locator('.conv-card').nth(5).isVisible()) && (await drop.getAttribute('aria-expanded')) === 'true')), 'a click opens the full list')
+  check(Math.abs((await col.boundingBox()).y - narrowCol.y) < 1, 'dropping over the conversation, not pushing it down')
+  await drop.click()
+  check(!!(await until(async () => !(await bar.locator('.conv-card').first().isVisible()))), 'and another closes it again')
 
-  // A wide window: a narrow list in the gutter left of the column, never over it.
+  // A wide window: the conversation's top left corner, clear of the column.
   await page.setViewportSize({ width: 2000, height: 940 }).catch(() => {})
-  const panel = bar.locator('.conv-cards-panel')
-  const col = conv.locator('.conv-col')
-  check(!!(await until(async () => !(await fold.isVisible()) && (await bar.locator('.conv-card').nth(5).isVisible()))), 'on a wide window every card shows, with no line to open')
-  const p = await panel.boundingBox()
+  const area = await conv.boundingBox()
+  const corner = async () => {
+    const h = await bar.boundingBox()
+    return !!h && h.x - area.x >= 4 && h.x - area.x <= 20 && h.y - area.y >= 4 && h.y - area.y <= 20
+  }
+  check(!!(await until(corner)), `on a wide window the header sits at the conversation's top left corner (${JSON.stringify(await bar.boundingBox())} in ${JSON.stringify(area)})`)
   const c = await col.boundingBox()
-  check(!!p && !!c && p.x + p.width <= c.x && p.width < 260, `in the gutter beside the column, narrow (${JSON.stringify(p)} vs ${JSON.stringify(c)})`)
-  check((await bar.boundingBox()).height < 2, 'taking no room in the column')
-  check(((await bar.locator('.conv-cards-count').textContent()) ?? '').startsWith('6 cards'), 'headed by the count')
-  check((await bar.getByRole('button', { name: /Move .*to Done/ }).isVisible()) && (await bar.getByRole('button', { name: 'Open card' }).isVisible()), 'with Move to Done and Open card')
+  const h = await bar.boundingBox()
+  check(!!h && !!c && h.x + h.width <= c.x && h.width < 260, `narrow, left of the column (${JSON.stringify(h)} vs ${JSON.stringify(c)})`)
+  check(!(await bar.locator('.conv-card').first().isVisible()), 'its list hidden until the header is clicked')
+  check(((await drop.textContent()) ?? '').startsWith('6 cards'), `headed by the count (${await drop.textContent()})`)
+  await shot('25b-conversation-cards-closed')
+  await drop.click()
+  check(!!(await until(async () => await bar.locator('.conv-card').nth(5).isVisible())), 'a click opens the list under it')
+  const l = await list.boundingBox()
+  check(!!l && l.y >= h.y + h.height && l.x + l.width <= c.x, `under the header, clear of the column (${JSON.stringify(l)} vs ${JSON.stringify(c)})`)
   await conv.locator('.conv-scroll').evaluate(el => (el.scrollTop = el.scrollHeight))
-  const scrolled = await panel.boundingBox()
-  const view = await conv.locator('.conv-scroll').boundingBox()
-  check(!!scrolled && scrolled.y >= view.y && scrolled.y + scrolled.height <= view.y + view.height + 1, `it stays in view as the conversation scrolls (${JSON.stringify(scrolled)} in ${JSON.stringify(view)})`)
-  await shot('25b-conversation-cards-gutter')
+  const scrolled = await bar.boundingBox()
+  check(!!scrolled && Math.abs(scrolled.y - h.y) < 1 && Math.abs(scrolled.x - h.x) < 1, `it stays in its corner as the conversation scrolls (${JSON.stringify(scrolled)} vs ${JSON.stringify(h)})`)
+  await shot('25c-conversation-cards-open')
+  await drop.click()
+  check(!!(await until(async () => !(await bar.locator('.conv-card').first().isVisible()))), 'and another click closes it')
   await page.setViewportSize({ width: 1500, height: 940 }).catch(() => {})
 
   for (const id of others) await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id })
-  check(!!(await until(async () => (await bar.locator('.conv-card').count()) === 1 && !(await fold.count()))), 'let go of, the bar holds the one card again, unfolded')
+  check(!!(await until(async () => (await bar.locator('.conv-card').count()) === 1 && ((await drop.textContent()) ?? '').startsWith(cardId))), 'let go of, the bar holds the one card again, named in its header')
 }
 
 /**

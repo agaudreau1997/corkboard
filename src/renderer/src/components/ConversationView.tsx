@@ -217,9 +217,9 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
 
   return (
     <div className="conversation">
+      <SessionCardsBar info={info} />
       <div className="conv-scroll" ref={scroller} onScroll={onScroll}>
         <div className="conv-col" role="log" aria-label="Conversation" aria-busy={working}>
-          <SessionCardsBar info={info} />
           {recent.hidden > 0 && (
             <button className="conv-earlier" onClick={showEarlier}>
               Show earlier · {recent.hidden}
