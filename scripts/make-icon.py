@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Draws Corkboard's icons: three cards hanging from a red string by their pins, on a cork square
-with a dark frame (the kanban and the mind map), then renders the PNG sizes with Inkscape.
+"""Draws Corkboard's icons: three lists of cards, side by side on a cork square in a dark frame,
+then renders the PNG sizes with Inkscape.
 
     python3 scripts/make-icon.py
 
 The shapes are flat, in a few solid colours, so the icon sits beside the flat icons of a KDE,
 Windows or macOS desktop and still reads at 16 px. That size is drawn apart, on whole pixels:
-scaled down, the large drawing's dashes and string would melt into a smudge.
+scaled down, the large drawing's dashes would melt into a smudge.
 
 - build/icon.svg: the icon, and icon.png (512) and icon-<size>.png from it (16 from
   icon-small.svg, the same picture snapped to whole pixels).
@@ -25,10 +25,17 @@ OUT = Path(__file__).resolve().parent.parent / 'build'
 FRAME = '#33241a'
 CORK = '#c9935a'
 SHADOW = '#a8743f'
-STRING = '#b3261e'
-PIN = '#e5484d'
 # Each card's colour and the ink of its lines: the app's --blue, --accent and --green.
 CARDS = [('#5b8def', '#21479a'), ('#f0c674', '#8a6114'), ('#4cb782', '#17603b')]
+
+# The 16 px drawing, shared by the coloured and the symbolic icon: each card as (x, y, width,
+# height), three, four and three pixels wide, a pixel apart and from the frame's inside, their tops
+# in line; then its lines, as (x, y, width) one pixel high.
+SMALL = [
+    ((2, 3, 3, 8), [(3, 5, 1), (3, 7, 1), (3, 9, 1)]),
+    ((6, 3, 4, 10), [(7, 5, 2), (7, 7, 1), (7, 9, 2), (7, 11, 1)]),
+    ((11, 3, 3, 6), [(12, 5, 1), (12, 7, 1)]),
+]
 
 
 def rect(x, y, w, h, r, fill):
@@ -36,64 +43,37 @@ def rect(x, y, w, h, r, fill):
 
 
 def large():
-    """The icon on a 512 canvas, for 48 px and up."""
-    # (x, top, width, height, the lengths of each line's dashes)
+    """The icon on a 512 canvas, for 32 px and up."""
+    # (x, width, height, the lengths of each line's dashes): evenly spaced across the cork, tops
+    # in line like a board's lists.
+    top = 104
     cards = [
-        (76, 152, 108, 214, [(64,), (34, 18), (50,)]),
-        (204, 176, 112, 262, [(68,), (26, 30), (52,), (36,)]),
-        (336, 140, 108, 182, [(30, 22), (64,)]),
+        (70, 108, 226, [(64,), (34, 18), (50,), (28, 24)]),
+        (202, 108, 296, [(64,), (24, 28), (50,), (40,), (22, 30), (46,)]),
+        (334, 108, 184, [(30, 22), (64,), (42,)]),
     ]
     parts = [
         rect(16, 16, 480, 480, 108, FRAME),
         rect(46, 46, 420, 420, 80, CORK),
     ]
-    pins = []
-    for (x, top, w, h, rows), (fill, ink) in zip(cards, CARDS):
+    for (x, w, h, rows), (fill, ink) in zip(cards, CARDS):
         # The one shadow: flat, the cork a shade darker, down and to the right.
         parts.append(rect(x + 10, top + 12, w, h, 16, SHADOW))
         parts.append(rect(x, top, w, h, 16, fill))
         for i, dashes in enumerate(rows):
             left = x + 22
             for length in dashes:
-                parts.append(rect(left, top + 62 + i * 42, length, 18, 9, ink))
+                parts.append(rect(left, top + 32 + i * 42, length, 18, 9, ink))
                 left += length + 12
-        pins.append((x + w / 2, top + 6))
-    (ax, ay), (bx, by), (cx, cy) = pins
-    string = (
-        f'M {ax - 40} {ay - 46} Q {ax - 22} {ay - 10} {ax} {ay} '
-        f'Q {(ax + bx) / 2} {max(ay, by) + 34} {bx} {by} '
-        f'Q {(bx + cx) / 2} {max(by, cy) + 26} {cx} {cy} '
-        f'Q {cx + 26} {cy - 14} {cx + 42} {cy - 52}'
-    )
-    parts.append(f'<path d="{string}" fill="none" stroke="{STRING}" stroke-width="12" stroke-linecap="round"/>')
-    for x, y in pins:
-        parts.append(f'<circle cx="{x}" cy="{y}" r="24" fill="{PIN}"/>')
-        parts.append(f'<circle cx="{x - 8}" cy="{y - 8}" r="7" fill="#fff" opacity="0.55"/>')
     return svg(512, parts)
 
 
 def small():
-    """The same picture on a 16 px grid, for 16 px: no shadow, a line or two per card."""
-    parts = [
-        rect(0, 0, 16, 16, 3.5, FRAME),
-        rect(1, 1, 14, 14, 2.5, CORK),
-        # Outer cards three pixels wide, the middle one four, a pixel apart and from the frame.
-        rect(2, 6, 3, 7, 0.5, CARDS[0][0]),
-        rect(6, 7, 4, 7, 0.5, CARDS[1][0]),
-        rect(11, 5, 3, 6, 0.5, CARDS[2][0]),
-        # Their lines, in each card's ink.
-        rect(3, 8, 1, 1, 0, CARDS[0][1]),
-        rect(3, 10, 1, 1, 0, CARDS[0][1]),
-        rect(7, 9, 2, 1, 0, CARDS[1][1]),
-        rect(7, 11, 1, 1, 0, CARDS[1][1]),
-        rect(12, 7, 1, 1, 0, CARDS[2][1]),
-        # The string, then the pins over it, where the symbolic icon has them.
-        f'<path d="M3.5 3.5L6 5h4l2.5-2.25" fill="none" stroke="{STRING}" stroke-width="1" '
-        'stroke-linecap="round" stroke-linejoin="round"/>',
-        f'<circle cx="3.5" cy="3.5" r="1.5" fill="{PIN}"/>',
-        f'<circle cx="8" cy="4.5" r="1.5" fill="{PIN}"/>',
-        f'<circle cx="12.5" cy="2.75" r="1.25" fill="{PIN}"/>',
-    ]
+    """The same picture on a 16 px grid, for 16 px: no shadow, fewer lines."""
+    parts = [rect(0, 0, 16, 16, 3.5, FRAME), rect(1, 1, 14, 14, 2.5, CORK)]
+    for ((x, y, w, h), lines), (fill, ink) in zip(SMALL, CARDS):
+        parts.append(rect(x, y, w, h, 0.5, fill))
+        parts += [rect(lx, ly, lw, 1, 0, ink) for lx, ly, lw in lines]
     return svg(16, parts)
 
 
@@ -106,26 +86,14 @@ def symbolic():
         return (f'M{x + r} {y}h{w - 2 * r}a{r} {r} 0 0 1 {r} {r}v{h - 2 * r}a{r} {r} 0 0 1 -{r} {r}'
                 f'h-{w - 2 * r}a{r} {r} 0 0 1 -{r} -{r}v-{h - 2 * r}a{r} {r} 0 0 1 {r} -{r}z')
 
-    def dot(cx, cy, r):
-        return f'M{cx - r} {cy}a{r} {r} 0 1 0 {2 * r} 0a{r} {r} 0 1 0 -{2 * r} 0z'
-
     frame = rounded(0, 0, 16, 16, 3.5) + rounded(1, 1, 14, 14, 2.5)
-    # Cards three, four and three pixels wide, a pixel apart and from the frame, their lines holes.
-    cards = (
-        box(2, 6, 3, 7) + box(3, 8, 1, 1) + box(3, 10, 1, 1)
-        + box(6, 7, 4, 7) + box(7, 9, 2, 1) + box(7, 11, 1, 1)
-        + box(11, 5, 3, 6) + box(12, 7, 1, 1)
-    )
-    pins = dot(3.5, 3.5, 1.5) + dot(8, 4.5, 1.5) + dot(12.5, 2.75, 1.25)
-    string = 'M3.5 3.5L6 5h4l2.5-2.25'
+    cards = ''.join(box(*card) + ''.join(box(lx, ly, lw, 1) for lx, ly, lw in lines)
+                    for card, lines in SMALL)
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">\n'
         '  <style id="current-color-scheme">.ColorScheme-Text{color:#232629}</style>\n'
         f'  <path class="ColorScheme-Text" fill="currentColor" fill-rule="evenodd" d="{frame}"/>\n'
         f'  <path class="ColorScheme-Text" fill="currentColor" fill-rule="evenodd" d="{cards}"/>\n'
-        f'  <path class="ColorScheme-Text" fill="none" stroke="currentColor" stroke-width="1" '
-        f'stroke-linecap="round" stroke-linejoin="round" d="{string}"/>\n'
-        f'  <path class="ColorScheme-Text" fill="currentColor" d="{pins}"/>\n'
         '</svg>\n'
     )
 
