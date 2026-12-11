@@ -99,6 +99,7 @@ Sortable, with a column for the labels, archived cards on request. A board with 
 - **Project** (its row): *Open in its own window* (*Back in the window* once it is), *Main board*, *New board…*, *New terminal* (a shell in its code repo), *Sync now*, its settings, its *Archive…*, its board repo folder, a `CLAUDE.md`, *Remove from Corkboard…*.
 - **Side panel** (its header, or the space below the projects): *Add project…*, as the `+` beside the title.
 - **Terminal**: copy the selection, paste, select all. The keys: Ctrl+C copies while text is selected (without a selection it interrupts, as ever, and a copy clears the selection, so a second press interrupts), Ctrl+Shift+C copies, Ctrl+Shift+V pastes, and on Windows Ctrl+V pastes too (elsewhere it goes to the program: Claude Code pastes an image on it). Ctrl+click (Cmd+click on macOS) opens a link in the browser: a URL printed as text, or a link Claude Code writes; a plain click still selects.
+- **Text** (anywhere the menus above don't answer): the system's own menu. In a text box (a card's description, the conversation view's composer, any field) it has the spelling fixes for a misspelled word and *Add to dictionary*, then *Undo*, *Redo*, *Cut*, *Copy*, *Paste*, *Select all*; on selected text elsewhere (a conversation, a description being read) *Copy*; on a link *Copy link* (*Copy email address* for a `mailto:` one). A spot with no text selected and no link shows none.
 
 ## Updates
 

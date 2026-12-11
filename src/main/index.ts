@@ -1,10 +1,11 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, protocol, shell, type WebContents } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { movedPath } from '@shared/boardmove'
+import { editMenuItems } from '@shared/editmenu'
 import { patchSettings } from '@shared/project'
 import { patchOrder } from '@shared/sideorder'
 import type {
@@ -1223,7 +1224,30 @@ function appWindow(size: Pick<Electron.BrowserWindowConstructorOptions, 'width' 
   }
   w.webContents.on('will-navigate', leaveApp)
   w.webContents.on('will-redirect', leaveApp)
+  w.webContents.on('context-menu', (_e, params) => showEditMenu(w, params))
   return w
+}
+
+/**
+ * The native menu of a right-click the page left alone (a text box, selected text, a link).
+ * One the app's own menus answer never gets here: they cancel the page's contextmenu event.
+ */
+function showEditMenu(w: BrowserWindow, params: Electron.ContextMenuParams): void {
+  const items = editMenuItems(params)
+  if (!items.length) return
+  const contents = w.webContents
+  const template = items.map((item): Electron.MenuItemConstructorOptions => {
+    if ('type' in item) return { type: 'separator' }
+    if ('role' in item) return { role: item.role, label: item.label, enabled: item.enabled }
+    if (item.action === 'replaceMisspelling') return { label: item.label, click: () => contents.replaceMisspelling(item.word) }
+    if (item.action === 'learnSpelling') {
+      return { label: item.label, click: () => contents.session.addWordToSpellCheckerDictionary(item.word) }
+    }
+    return { label: item.label, click: () => clipboard.writeText(item.url.replace(/^mailto:/, '')) }
+  })
+  // The e2e test's offscreen window has no screen to show a menu on: it reads the labels instead.
+  if (HIDDEN) (globalThis as { corkboardEditMenu?: string[] }).corkboardEditMenu = items.map(i => ('label' in i ? i.label : '-'))
+  else Menu.buildFromTemplate(template).popup({ window: w })
 }
 
 // ---- the MCP server --------------------------------------------------------------------------

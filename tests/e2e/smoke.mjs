@@ -397,6 +397,15 @@ function appDialogs() {
 }
 
 /** Shows the card modal's Commits tab. */
+/** Right-clicks the element and returns the native edit menu's labels ('-' a separator), or null. */
+async function editMenuOn(locator) {
+  await app.evaluate(() => {
+    globalThis.corkboardEditMenu = null
+  })
+  await locator.click({ button: 'right' })
+  return until(() => app.evaluate(() => globalThis.corkboardEditMenu))
+}
+
 async function showCommits() {
   await page.locator('.card-modal').getByRole('tab', { name: /^Commits/ }).click()
 }
@@ -439,6 +448,11 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   check(!!(await until(async () => ((await prompt.locator('pre').textContent()) ?? '').includes('corkboard tools'))), 'and opens into the whole prompt')
   await prompt.locator('button').click()
   check(!!(await until(async () => (await prompt.locator('pre').count()) === 0)), 'and folds again')
+  // Selected text in the conversation gets the native menu's Copy on a right-click (CORK-233).
+  await prompt.locator('button').evaluate(el => window.getSelection().selectAllChildren(el))
+  const convMenu = await editMenuOn(prompt.locator('button'))
+  check(JSON.stringify(convMenu) === '["Copy"]', `a right-click on text selected in the conversation offers Copy (${JSON.stringify(convMenu)})`)
+  await page.evaluate(() => window.getSelection().removeAllRanges())
   const command = conv.locator('.ev-tool[data-tool="bash"]', { hasText: 'npm test' })
   check(
     (await command.locator('.tt').textContent()) === '$ npm test' && ((await command.locator('.tm').textContent()) ?? '').includes('Tests  3 passed (3)'),
@@ -2586,6 +2600,10 @@ try {
       },
       [from, to],
     )
+  // A right-click in the description gets the native edit menu (CORK-233).
+  await bodySelect(0)
+  const bodyMenu = await editMenuOn(page.locator('.card-modal .body-input .cm-content'))
+  check(['Cut', 'Copy', 'Paste', 'Select all'].every(l => bodyMenu?.includes(l)), `a right-click in the description offers the edit menu (${JSON.stringify(bodyMenu)})`)
   await bodySelect(0)
   await imageEvent('.card-modal .body-input .cm-content', 'paste', false)
   const pastedImage = await until(() => imageLinks()[0])
