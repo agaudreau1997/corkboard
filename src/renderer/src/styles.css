@@ -4063,6 +4063,10 @@ input.switch:checked::after {
   border-left-color: var(--red);
 }
 
+.toast-action {
+  margin-left: 14px;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;

@@ -285,8 +285,7 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
       return
     }
     if (over.id === ZONE_ARCHIVE) {
-      for (const c of cards) void actions.updateCard(home(c), c.id, { archived: true })
-      actions.toast(cards.length > 1 ? `Archived ${cards.length} cards` : `Archived ${id}`)
+      void actions.archiveCards(cards.map(c => ({ path: home(c), id: c.id })))
       return
     }
     const to = containerOf(cols, id)

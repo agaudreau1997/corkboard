@@ -1050,6 +1050,7 @@ try {
     return ''
   })
   check(!!archivedId, `dropping on the tray's Archive zone archived the card (${archivedId})`)
+  check((await page.locator('.toast').getByRole('button', { name: 'Undo' }).count()) === 1, 'with Undo on its toast')
   check((await page.locator('.card', { hasText: 'Archive me by dragging' }).count()) === 0, 'the archived card left the board')
 
   // ---- a selection moves together: grab one of the selected cards, drop them all in Done ----
@@ -1697,14 +1698,44 @@ try {
   await storyCrew.locator(`.card[data-card="${selIds[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
   await selCard(selIds[2]).click({ modifiers: ['ControlOrMeta'] })
   await until(async () => (await bar.locator('.sel-count').textContent().catch(() => '')) === '3 selected')
+  const selFiles = [selFile(selIds[0], STORY), selFile(selIds[1], STORY), selFile(selIds[2])]
+  // Where each card is: its list and its place in it, which Undo brings it back to.
+  const placeOf = f => readFileSync(f, 'utf8').split('\n').filter(l => /^(list|pos): /.test(l)).join()
+  const placesBefore = selFiles.map(placeOf)
+  const updatedOf = f => readFileSync(f, 'utf8').match(/^updated: (.*)$/m)?.[1]
   await bar.getByRole('button', { name: 'Archive', exact: true }).click()
   check(
-    !!(await until(() =>
-      [selFile(selIds[0], STORY), selFile(selIds[1], STORY), selFile(selIds[2])].every(f => /^archived: true$/m.test(readFileSync(f, 'utf8'))),
-    )),
+    !!(await until(() => selFiles.every(f => /^archived: true$/m.test(readFileSync(f, 'utf8'))))),
     'Archive archives every selected card, in the preview and on the board',
   )
   check(!!(await until(async () => (await bar.count()) === 0)), 'and the bar goes with them')
+  // The toast offers Undo: the three cards come back, unarchived, where they were.
+  const archiveToast = page.locator('.toast', { hasText: 'Archived 3 cards' })
+  check(!!(await until(async () => (await archiveToast.getByRole('button', { name: 'Undo' }).count()) === 1)), 'the toast says so, with Undo')
+  const updatedArchived = selFiles.map(updatedOf)
+  await archiveToast.getByRole('button', { name: 'Undo' }).click()
+  check(
+    !!(await until(() => selFiles.every(f => !/^archived:/m.test(readFileSync(f, 'utf8'))))),
+    'Undo unarchives exactly those cards',
+  )
+  check(
+    JSON.stringify(selFiles.map(placeOf)) === JSON.stringify(placesBefore),
+    `in their lists and places (${selFiles.map(placeOf).join(' / ')})`,
+  )
+  check(selFiles.every((f, i) => updatedOf(f) && updatedOf(f) !== updatedArchived[i]), 'stamping updated, as any change does')
+  check(
+    !!(await until(async () => (await selCard(selIds[2]).count()) === 1 && (await storyCrew.locator(`.card[data-card="${selIds[0]}"]`).count()) === 1)),
+    'and they are back on the board and in its preview',
+  )
+  check(!!(await until(async () => (await page.locator('.toast', { hasText: 'Restored 3 cards' }).count()) === 1)), 'with a toast that says so')
+  // Archived again, for the rest of the run.
+  await storyCrew.locator(`.card[data-card="${selIds[0]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  await storyCrew.locator(`.card[data-card="${selIds[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  await selCard(selIds[2]).click({ modifiers: ['ControlOrMeta'] })
+  await until(async () => (await bar.locator('.sel-count').textContent().catch(() => '')) === '3 selected')
+  await bar.getByRole('button', { name: 'Archive', exact: true }).click()
+  await until(() => selFiles.every(f => /^archived: true$/m.test(readFileSync(f, 'utf8'))))
+  await until(async () => (await bar.count()) === 0)
 
   // ---- tackling a selection asks first: the session's order, the waits, the folders to trust ----
   const otherTodo = await page
