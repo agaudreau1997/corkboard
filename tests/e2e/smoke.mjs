@@ -735,6 +735,20 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     check(!!(await until(async () => (await mode.textContent()) === 'accept edits')), `and the new mode shows as the footer changes (${await mode.textContent()})`)
     await mode.click()
     check(!!(await until(() => sent().endsWith('\x1b[Z\x1b[Z\x1b[Z'))), 'a click on the mode switches it too')
+    // The prompt Claude Code suggests after a turn, faint in its empty box (2.1.332): the
+    // composer's placeholder, which Tab takes into the box; typed text in the box is none.
+    const promptBox = row => writeFileSync(ptyScreen, ['─'.repeat(60) + ' CORK-1 ─', row, '─'.repeat(60), '  ⏵⏵ accept edits on (shift+tab to cycle)'].join('\n'))
+    promptBox('❯ \x1b[2mDo step 2\x1b[22m')
+    check(!!(await until(async () => (await box.getAttribute('placeholder')) === 'Do step 2')), `a dim suggestion is the composer's placeholder (${await box.getAttribute('placeholder')})`)
+    const beforeTab = sent()
+    await box.click()
+    await page.keyboard.press('Tab')
+    check((await box.inputValue()) === 'Do step 2' && sent() === beforeTab, `Tab fills the box with it and sends nothing (${await box.inputValue()})`)
+    await box.fill('')
+    promptBox('❯ \x1b[38;2;153;153;153mNow push the branch\x1b[39m')
+    check(!!(await until(async () => (await box.getAttribute('placeholder')) === 'Now push the branch')), 'so is one drawn in a grey of true colours')
+    promptBox('❯ typed by hand')
+    check(!!(await until(async () => (await box.getAttribute('placeholder')) === 'Reply to Claude Code')), 'and text typed in the terminal is no suggestion')
     // The model and its effort, from the replies: none until one names them, then the latest.
     const model = composer.locator('.model')
     check((await model.count()) === 0, 'no model shows before a reply names one')

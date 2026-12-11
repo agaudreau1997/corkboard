@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { answerKey, askEvidence, nextQuestionKey, pasteInput, questionKey, readAskMenu, readQuestionMenu } from '../src/shared/ptyinput'
+import { answerKey, askEvidence, nextQuestionKey, pasteInput, questionKey, readAskMenu, readClaudeSuggestion, readQuestionMenu } from '../src/shared/ptyinput'
 
 const screen = (name: string) => readFileSync(path.join(__dirname, 'fixtures', name), 'utf8').split('\n')
 
@@ -207,5 +207,47 @@ describe('questionKey', () => {
     const colour = readQuestionMenu(screen('claude-question-colour.txt'))!
     expect(nextQuestionKey(colour, colour)).toBeUndefined()
     expect(nextQuestionKey(readQuestionMenu(screen('claude-question-review.txt')), sizes)).toBeUndefined()
+  })
+})
+
+describe('readClaudeSuggestion', () => {
+  // Claude Code's foot after a turn (2.1.332): the box between two rules, the top one with the
+  // session's name, a non-breaking space after its `❯`, and the footer under it.
+  const rule = '─'.repeat(80)
+  const foot = (box: string[]) => [
+    '● step 1 done',
+    '',
+    `${rule} CORK-231 Play along ─`,
+    ...box,
+    rule,
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent',
+    '',
+  ]
+  /** The rows with only the characters of `faint` kept, as the renderer reads them. */
+  const only = (rows: string[], faint: string[]) => rows.map(r => (faint.includes(r) ? r : ' '.repeat(r.length)))
+
+  it('reads the faint prompt in the empty box', () => {
+    const rows = foot(['❯ Do step 2'])
+    expect(readClaudeSuggestion(rows, rows.map(r => (r.startsWith('❯') ? '  Do step 2' : ' '.repeat(r.length))))).toBe('Do step 2')
+  })
+
+  it('joins a suggestion wrapped onto the rows under it', () => {
+    const rows = foot(['❯ Now run the tests and', '  push the branch'])
+    expect(readClaudeSuggestion(rows, only(rows, rows.slice(3, 5)))).toBe('Now run the tests and push the branch')
+  })
+
+  it('takes typed text for none, even partly faint', () => {
+    const rows = foot(['❯ Do step 2'])
+    expect(readClaudeSuggestion(rows, only(rows, []))).toBeUndefined()
+    expect(readClaudeSuggestion(rows, rows.map(r => (r.startsWith('❯') ? '     step 2' : r)))).toBeUndefined()
+  })
+
+  it('finds none in an empty box, a new session placeholder, or a screen with no box', () => {
+    const empty = foot(['❯ '])
+    expect(readClaudeSuggestion(empty, empty)).toBeUndefined()
+    const fresh = foot(['❯ Try "how does <filepath> work?"'])
+    expect(readClaudeSuggestion(fresh, fresh)).toBeUndefined()
+    const menu = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel']
+    expect(readClaudeSuggestion(menu, menu)).toBeUndefined()
   })
 })

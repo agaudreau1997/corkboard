@@ -22,6 +22,9 @@
 // typed while the pointer is on the free answer goes into its text instead, so no key is sent
 // unless the pointer is on one of the options the view offers.
 //
+// After a turn, Claude Code may suggest the person's next prompt, drawn faint in its empty box,
+// which Tab takes there; `readClaudeSuggestion` reads it so the composer can offer it the same way.
+//
 // Pure (no Electron, no DOM), so the tests and the renderer share it.
 
 import type { ToolEvent } from './transcript'
@@ -154,6 +157,45 @@ export function readClaudeMode(rows: string[]): string | undefined {
     if (words) return FOOTER_MODES[words]
   }
   return footer.some(l => SHORTCUTS.test(l)) ? 'default' : undefined
+}
+
+/** A rule that starts a row: the prompt box's edges, the top one with the session's name at its end. */
+const EDGE = /^\s*[─━]{20,}/
+/** The prompt box's first row: its `❯` (a non-breaking space after it in 2.1.332), then the input. */
+const PROMPT = /^(\s{0,2}[❯>][\s ])/
+/** Claude Code's placeholder in an empty box of a new session, faint too, which is no suggestion. */
+const PLACEHOLDER = /^Try "/
+
+/**
+ * The prompt Claude Code suggests in its empty prompt box, or undefined when it shows none. After
+ * a turn it may predict the person's next message and draw it in the box, faint, where Tab takes it
+ * (2.1.332). What is typed is drawn in the usual colour, so the box's text is a suggestion only when
+ * every character of it is faint: `faint` is the screen again with only its faint characters, each
+ * other one a space (src/renderer/src/screens.ts). The box is the rows between the last two rules
+ * near the screen's foot, under which only its footer may be; a long suggestion wraps onto its rows.
+ */
+export function readClaudeSuggestion(rows: string[], faint: string[]): string | undefined {
+  const lines = rows.map(r => r.replace(/\s+$/, ''))
+  let end = lines.length
+  while (end > 0 && !lines[end - 1]) end--
+  let bottom = end - 1
+  while (bottom >= 0 && bottom >= end - 6 && !EDGE.test(lines[bottom])) bottom--
+  if (bottom < 0 || bottom < end - 6) return undefined
+  let top = bottom - 1
+  while (top >= 0 && !EDGE.test(lines[top])) top--
+  if (top < 0 || bottom - top < 2) return undefined
+  const prompt = PROMPT.exec(lines[top + 1])?.[1]
+  if (!prompt) return undefined
+  const box = (from: string[]) =>
+    from
+      .slice(top + 1, bottom)
+      .map(r => (r ?? '').slice(prompt.length))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  const text = box(lines)
+  if (!text || PLACEHOLDER.test(text) || box(faint) !== text) return undefined
+  return text
 }
 
 /**

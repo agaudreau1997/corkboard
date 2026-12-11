@@ -38,6 +38,42 @@ export function screenRows(id: string): string[] | undefined {
 }
 
 /**
+ * The same rows as `screenRows`, with only their faint characters and a space in place of each
+ * other one, so the two line up. Faint is what a TUI draws in a lower tone than what is typed: dim
+ * (SGR 2), or a grey of its own true colours (Claude Code's secondary text, 153 in its dark theme
+ * and 102 in its light one), never black or white. An inverse cell counts as faint too, as a TUI
+ * may draw its cursor so on the suggestion's first character.
+ */
+export function screenFaint(id: string): string[] | undefined {
+  const terminal = terminals.get(id)
+  if (!terminal) return undefined
+  const buffer = terminal.buffer.active
+  const cell = buffer.getNullCell()
+  const rows: string[] = []
+  for (let i = 0; i < terminal.rows; i++) {
+    const line = buffer.getLine(buffer.baseY + i)
+    let row = ''
+    for (let x = 0; line && x < line.length; x++) {
+      line.getCell(x, cell)
+      if (!cell.getWidth()) continue
+      const chars = cell.getChars() || ' '
+      row += cell.isDim() || cell.isInverse() || greyRgb(cell.getFgColor(), cell.isFgRGB()) ? chars : ' '.repeat(chars.length)
+    }
+    rows.push(row)
+  }
+  return rows
+}
+
+/** A true colour of the same red, green and blue, away from black and white. */
+function greyRgb(colour: number, rgb: boolean): boolean {
+  if (!rgb) return false
+  const r = (colour >> 16) & 255
+  const g = (colour >> 8) & 255
+  const b = colour & 255
+  return Math.max(r, g, b) - Math.min(r, g, b) <= 12 && r >= 60 && r <= 200
+}
+
+/**
  * Calls `listener` each time what a session's terminal shows may have changed, its xterm coming or
  * going included, so a view can listen before the xterm is there.
  */

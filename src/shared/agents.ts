@@ -11,7 +11,7 @@
 
 import { claudeTranscriptParser } from './claudetranscript'
 import { codexTranscriptParser } from './codextranscript'
-import { pasteText, readClaudeMode } from './ptyinput'
+import { pasteText, readClaudeMode, readClaudeSuggestion } from './ptyinput'
 import type { TranscriptSource } from './transcript'
 import type { AppConfig, TerminalStatus } from './types'
 
@@ -114,6 +114,11 @@ export type AgentDefinition = {
    */
   modeOnScreen?: (rows: string[]) => string | undefined
   /**
+   * The next prompt its TUI suggests in its empty box, read off the screen's rows and the same rows
+   * with only their faint characters (`readClaudeSuggestion`). None: the rich view suggests nothing.
+   */
+  suggestionOnScreen?: (rows: string[], faint: string[]) => string | undefined
+  /**
    * What its TUI is typed to take a message with images: the text and the images' paths, as the
    * paste or pastes it turns into the message's attachments, with no Enter after them. None: no
    * images from the rich view.
@@ -180,6 +185,7 @@ export const CLAUDE_CODE: AgentDefinition = {
     parser: claudeTranscriptParser,
   },
   modeOnScreen: readClaudeMode,
+  suggestionOnScreen: readClaudeSuggestion,
   // Claude Code (2.1.332) takes each line of a paste that is an image file's path, spaces and all,
   // as an image of the message. A path pasted on its own, then the text, comes out the same, but
   // an Enter in the same write as the paste is lost while it reads the files (`Pasting…`).

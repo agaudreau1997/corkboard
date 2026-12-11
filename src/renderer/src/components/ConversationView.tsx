@@ -23,7 +23,9 @@
 // never sent for a menu the view can't see. A question the agent asks with its options (Claude
 // Code's AskUserQuestion) is a card of its own, read off the screen as well (the transcript has no
 // line of it until it is answered), whose buttons pick, tick or submit as the dialog's keys do;
-// once answered, its line says the question and the answer. Nothing goes to a terminal whose agent isn't running
+// once answered, its line says the question and the answer. The prompt Claude Code suggests after a
+// turn, faint in its empty box, is read off the screen too and is the composer's placeholder, which
+// Tab takes into the box. Nothing goes to a terminal whose agent isn't running
 // (its shell would take it), and a message waits while an ask's menu is on screen.
 
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -68,7 +70,7 @@ import { modeName, modelLine } from '@shared/sessionsettings'
 import { EventLog, type QueuedMessage, type SessionSettings, type Subagent, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { imageFiles, prepareImage } from '../images'
-import { onScreen, screenRows } from '../screens'
+import { onScreen, screenFaint, screenRows } from '../screens'
 import { api, useStore } from '../state'
 import { SubagentsFloater } from './ConversationAgents'
 import { MoveLine, SessionCardsBar } from './ConversationCards'
@@ -449,6 +451,38 @@ function useScreenMode(id: string, read: ((rows: string[]) => string | undefined
   return mode
 }
 
+/**
+ * The prompt the agent's TUI suggests in its empty box (`suggestionOnScreen`), while the agent waits
+ * for the person: read as the screen changes, and gone as soon as the box shows it no more.
+ */
+function useScreenSuggestion(
+  id: string,
+  read: ((rows: string[], faint: string[]) => string | undefined) | undefined,
+  waits: boolean,
+): string | undefined {
+  const [suggestion, setSuggestion] = useState<string>()
+  useEffect(() => {
+    setSuggestion(undefined)
+    if (!read || !waits) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const look = () => {
+      timer = undefined
+      const rows = screenRows(id)
+      const faint = screenFaint(id)
+      setSuggestion(rows && faint ? read(rows, faint) : undefined)
+    }
+    look()
+    const off = onScreen(id, () => {
+      if (!timer) timer = setTimeout(look, 60)
+    })
+    return () => {
+      off()
+      clearTimeout(timer)
+    }
+  }, [id, read, waits])
+  return suggestion
+}
+
 /** A message typed and not sent yet, per session: kept while another view shows. */
 const drafts = new Map<string, string>()
 
@@ -521,6 +555,7 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
   // The screen's mode, which a Shift+Tab reaches at once; else the transcript's, a turn behind.
   const mode = useScreenMode(info.id, agent.modeOnScreen, runs) ?? settings?.mode
   const model = modelLine(settings)
+  const suggestion = useScreenSuggestion(info.id, agent.suggestionOnScreen, runs && status === 'waiting')
   const edit = (value: string) => {
     setText(value)
     setHeld(false)
@@ -529,6 +564,8 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
   }
   const key = (data: string) => runs && api.pty.write(info.id, data)
   const empty = !text.trim() && !attached.length
+  // The TUI's suggestion shows in the empty box as its placeholder, and Tab takes it, as there.
+  const suggested = !text && !attached.length ? suggestion : undefined
   // While a turn runs and there is nothing to queue, the button interrupts it, as Esc does.
   const stops = runs && status === 'working' && empty
   const send = () => {
@@ -554,6 +591,9 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
     } else if (e.key === 'Escape') {
       e.preventDefault()
       key(KEYS.esc)
+    } else if (e.key === 'Tab' && !e.shiftKey && suggested) {
+      e.preventDefault()
+      edit(suggested)
     } else if (e.key === 'Tab' && e.shiftKey) {
       e.preventDefault()
       key(KEYS.shiftTab)
@@ -574,7 +614,7 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
           ? 'Type to queue a message'
           : status === 'error'
             ? 'Type to try again'
-            : `Reply to ${agent.name}`
+            : (suggested ?? `Reply to ${agent.name}`)
   return (
     <div className="composer-wrap">
       <form
@@ -649,7 +689,9 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
               </button>
             </span>
           ) : (
-            <span className="hint">Esc interrupts · / for commands{mode ? '' : ' · Shift+Tab for the mode'}</span>
+            <span className="hint">
+              {suggested ? 'Tab takes the suggestion · ' : ''}Esc interrupts · / for commands{mode ? '' : ' · Shift+Tab for the mode'}
+            </span>
           )}
           {mode && runs && (
             <button
