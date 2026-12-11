@@ -190,7 +190,8 @@ async function readSavedConfig(): Promise<AppConfig> {
     ...(saved.notify ? { notify: saved.notify } : {}),
     ...(saved.discussIn === 'desktop' ? { discussIn: saved.discussIn } : {}),
     ...(saved.order ? { order: saved.order } : {}),
-    ...(saved.oneTabPerProject === false ? { oneTabPerProject: false } : {}),
+    // A key retired since (`oneTabPerProject`: a project has one tab now) is read past, and
+    // dropped at the next write.
     ...(saved.workClaudeDir ? { workClaudeDir: saved.workClaudeDir } : {}),
     ...(typeof saved.defaultAgent === 'string' ? { defaultAgent: saved.defaultAgent } : {}),
     ...(saved.projectAgents && typeof saved.projectAgents === 'object' ? { projectAgents: saved.projectAgents } : {}),
@@ -512,12 +513,6 @@ function registerIpc(): void {
       return Object.keys(next).length ? { ...rest, notify: next } : rest
     })
   })
-  ipcMain.handle('config:setOneTabPerProject', async (_e, on: boolean) => {
-    await writeConfig(c => {
-      const { oneTabPerProject: _, ...rest } = c
-      return on ? rest : { ...rest, oneTabPerProject: false }
-    })
-  })
   ipcMain.handle('config:setDiscussIn', async (_e, where: DiscussIn) => {
     await writeConfig(c => {
       const { discussIn: _, ...rest } = c
@@ -766,6 +761,7 @@ function registerIpc(): void {
     ptys.kill(id)
   })
   ipcMain.handle('pty:popOut', (_e, info: PtyInfo) => popouts.popOut(info))
+  ipcMain.handle('pty:dock', (_e, id: string) => popouts.dock(id))
   // A window starts drawing a terminal: it gets what was printed so far, and the output from now on.
   ipcMain.handle('pty:attach', (e, id: string) => {
     const info = popouts.attach(id, e.sender)

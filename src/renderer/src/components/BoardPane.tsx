@@ -8,6 +8,7 @@ import { TableView } from './TableView'
 import { discussItems, linkItems, tackleAllItems } from '../menus'
 import { openContextMenu } from './ContextMenu'
 import { RepoPanel } from './RepoPanel'
+import { BoardCrumbs } from './BoardCrumbs'
 
 const VIEWS: { id: ViewMode; label: string }[] = [
   { id: 'board', label: 'Board' },
@@ -31,7 +32,7 @@ export function BoardPane({ path }: { path: string }) {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return
       // Shells use Ctrl+F for "cursor forward"; leave it to the terminal.
-      if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.terminal-panel')) return
+      if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
       e.preventDefault()
       filterInput.current?.focus()
       filterInput.current?.select()
@@ -50,7 +51,7 @@ export function BoardPane({ path }: { path: string }) {
       style={repoRows ? ({ '--repo-rows': repoRows } as CSSProperties) : undefined}
     >
       <header className="board-head">
-        <h2>{board.meta.title}</h2>
+        <BoardCrumbs path={path} title={board.meta.title} />
         <span className="board-key">{board.meta.key}</span>
         <div className="segmented" role="tablist" aria-label="View">
           {VIEWS.map(v => (

@@ -1,6 +1,6 @@
 // Paints the window in the colours of the project in front: the theme's tokens go on the root
 // element over the stylesheet's own, and come off again when another project (or none) is in front.
-// The terminals are not painted from here: each wears its own project's colours (TerminalPanel).
+// The terminals are not painted from here: each wears its own project's colours (SessionView).
 //
 // A change crossfades through a view transition: the browser fades a snapshot of the whole window,
 // canvases included, where CSS transitions would miss the terminals and restyle every element on

@@ -1,32 +1,46 @@
+// The tab bar: one tab per project, and nothing else. A tab shows the project's board opened last;
+// when one of the project's sessions is in front (picked in the side panel), the tab is lit and
+// reads *Project › session*, and a click on it goes back to the board. Sessions have no tabs of
+// their own. At its end, *n waiting for you* counts the sessions waiting for the person and goes
+// to the next one.
+
 import { useRef } from 'react'
-import { actions, findNode, oneTabPerProject, useStore, type Tab } from '../state'
+import { sessionProject } from '@shared/sessions'
+import { actions, findNode, projectIdOf, sessionInFront, useStore, waitingSessions, type Tab } from '../state'
 import { ProjectMark } from './ProjectMark'
 import { TabStrip, useTabDrag } from './TabStrip'
 
 export function TabBar() {
   const tabs = useStore(s => s.tabs)
   const activeTab = useStore(s => s.activeTab)
-  // A tab that stands for a project rather than one board names the project even when it is the only one.
-  const named = useStore(s => oneTabPerProject(s) || s.projects.length > 1)
   const bar = useRef<HTMLDivElement>(null)
 
   return (
     <div className="tabbar" role="tablist" ref={bar}>
       <TabStrip ids={tabs.map(t => t.path)} bar={bar} onReorder={actions.reorderTabs}>
         {tabs.map(tab => (
-          <BoardTab key={tab.path} tab={tab} active={tab.path === activeTab} named={named} />
+          <ProjectTab key={tab.path} tab={tab} active={tab.path === activeTab} />
         ))}
       </TabStrip>
+      <WaitingForYou />
     </div>
   )
 }
 
-function BoardTab({ tab, active, named }: { tab: Tab; active: boolean; named: boolean }) {
+function ProjectTab({ tab, active }: { tab: Tab; active: boolean }) {
   const tree = useStore(s => s.tree)
   const project = useStore(s => s.projects.find(p => tab.path.startsWith(`${p.id}:`)))
+  // The session in front lights its project's tab, which is the active one then, and names it. A
+  // session of no project leaves the active tab lit, unnamed: a click on it is the way back.
+  const front = useStore(s => {
+    const id = active ? sessionInFront(s) : null
+    return id ? s.terminals.find(t => t.id === id) : undefined
+  })
+  const session = front && sessionProject(front) === projectIdOf(tab.path) ? front.title : undefined
   const drag = useTabDrag(tab.path)
   const node = findNode(tree, tab.path)
-  const parent = tab.path.includes('/') ? findNode(tree, tab.path.slice(0, tab.path.lastIndexOf('/'))) : undefined
+  // The main board goes by the project's name alone; another board, or a session, follows it.
+  const sub = session ?? (tab.path === project?.mainBoard ? undefined : (node?.title ?? tab.path))
   return (
     <div
       ref={drag.ref}
@@ -34,19 +48,14 @@ function BoardTab({ tab, active, named }: { tab: Tab; active: boolean; named: bo
       {...drag.listeners}
       role="tab"
       aria-selected={active}
-      className={`tab${active ? ' active' : ''}`}
-      onClick={() => useStore.setState({ activeTab: tab.path })}
+      className={`tab${active ? ' active' : ''}${session !== undefined ? ' session' : ''}`}
+      onClick={() => actions.showTab(tab.path)}
       onAuxClick={e => e.button === 1 && actions.closeTab(tab.path)}
       title={tab.path}
     >
-      {named && (
-        <span className="tab-parent">
-          <ProjectMark project={project} />
-          {project?.name} ›
-        </span>
-      )}
-      {parent && <span className="tab-parent">{parent.title} /</span>}
-      <span>{node?.title ?? tab.path}</span>
+      <ProjectMark project={project} />
+      <span className="tab-project">{project?.name ?? node?.title ?? tab.path}</span>
+      {sub !== undefined && <span className="tab-sub">› {sub}</span>}
       <button
         className="tab-close"
         aria-label="Close tab"
@@ -58,5 +67,27 @@ function BoardTab({ tab, active, named }: { tab: Tab; active: boolean; named: bo
         ×
       </button>
     </div>
+  )
+}
+
+/**
+ * *n waiting for you*: the sessions at their prompt, asking for a permission or stopped on an error,
+ * the one in front left out of the count. A click shows the next one down the side panel.
+ */
+function WaitingForYou() {
+  const count = useStore(s => {
+    const front = sessionInFront(s)
+    return waitingSessions(s).filter(id => id !== front).length
+  })
+  if (!count) return null
+  return (
+    <button
+      className="waiting-for-you"
+      onClick={() => actions.showNextWaiting()}
+      title="Shows the next session waiting for you: its turn, a permission, or an error"
+    >
+      <i className="term-status waiting" aria-hidden />
+      {count} waiting for you
+    </button>
   )
 }

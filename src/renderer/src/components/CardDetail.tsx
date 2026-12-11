@@ -1007,7 +1007,7 @@ function SessionRow({
             </button>
           )}
           {running ? (
-            <button className="small" title="Show its terminal tab, where it is still running" onClick={() => showTerminal(running)}>
+            <button className="small" title="Bring it to the front, where it is still running" onClick={() => actions.showSession(running)}>
               Show
             </button>
           ) : resumable ? (
@@ -1036,10 +1036,4 @@ function SessionRow({
       </button>
     </li>
   )
-}
-
-/** Brings up a session's terminal tab: in the panel, or its own window when it was popped out. */
-function showTerminal(id: string) {
-  if (useStore.getState().poppedOut.includes(id)) actions.popOutTerminal(id)
-  else useStore.setState({ activeTerminal: id, terminalOpen: true })
 }

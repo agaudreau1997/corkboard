@@ -1,36 +1,39 @@
+// A session (a terminal: an agent's, a shell, a run) as the main area shows it. Sessions have no
+// tabs: the side panel lists them under their project, and the one picked fills the main area in
+// place of its project's board, under a header naming it. The board and the sessions take turns in
+// the same place rather than sharing the height, so a terminal being worked in gets all of it.
+// Every session's xterm stays mounted while it isn't shown (hidden, not destroyed), so switching
+// keeps its screen, scrollback and selection; only a session in a window of its own leaves, its
+// window drawing it, and it is drawn here again from main's scrollback when it comes back.
+
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useMemo, useRef } from 'react'
+import { agentOf } from '@shared/agents'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
-import type { ProjectNode, ProjectTheme, PtyInfo, TerminalStatus } from '@shared/types'
-import { actions, api, attachTerminalSink, projectIdOf, useStore } from '../state'
+import type { ProjectNode, ProjectTheme, PtyInfo, SessionRef, TerminalStatus } from '@shared/types'
+import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, useStore } from '../state'
 import { repaint, useProjectTheme } from '../theme'
 import { openContextMenu, type MenuItem } from './ContextMenu'
-import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
-import { TabStrip, useTabDrag } from './TabStrip'
 
-export function TerminalPanel() {
+/** The main area's sessions: the one in front under its header, the others hidden behind it. */
+export function SessionStage() {
   const all = useStore(s => s.terminals)
   const poppedOut = useStore(s => s.poppedOut)
-  // A tab in a window of its own leaves the strip; its status still counts here.
+  // A session in a window of its own is drawn there.
   const terminals = useMemo(() => all.filter(t => !poppedOut.includes(t.id)), [all, poppedOut])
-  const active = useStore(s => s.activeTerminal)
-  const open = useStore(s => s.terminalOpen)
-  const height = useStore(s => s.terminalHeight)
-  const activeTab = useStore(s => s.activeTab)
-  const attention = useStore(s => s.attention)
+  const front = useStore(sessionInFront)
+  const shown = terminals.find(t => t.id === front)
   // Around the terminal in view, its own background, so its project's colours reach the edges.
-  const shown = terminals.find(t => t.id === active)
   const shownColors = terminalColors(useTerminalTheme(shown?.boardKey))
   const shownBackground = shown ? shownColors.background : ''
   const shownPreviewing = useTerminalPreviewing(shown?.boardKey)
   // Painted through `repaint` rather than a style prop, so a theme change fades it with the canvas.
-  // Bringing another terminal in view swaps it at once, as it swaps the canvas.
+  // Bringing another session to the front swaps it at once, as it swaps the canvas.
   const body = useRef<HTMLDivElement>(null)
   const bodyTerminal = useRef<string | null | undefined>(null)
-  const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = body.current!
     const sameTerminal = bodyTerminal.current === shown?.id
@@ -39,132 +42,145 @@ export function TerminalPanel() {
   }, [shownBackground, shown?.id])
 
   return (
-    <div className={`terminal-panel${open ? ' open' : ''}`} style={{ height: open ? height : 34 }}>
-      {open && <ResizeHandle />}
-      <div className="terminal-tabs" ref={bar}>
-        <button
-          className={`terminal-toggle${open ? ' open' : ''}`}
-          aria-expanded={open}
-          onClick={() => useStore.setState(s => ({ terminalOpen: !s.terminalOpen }))}
-          title="Toggle terminals (Ctrl+`)"
-        >
-          <Icon name="chevron-up" />
-          Terminals
-        </button>
-        {attention.length > 0 && (
-          <button
-            className="terminal-finished"
-            onClick={() =>
-              poppedOut.includes(attention[0])
-                ? actions.popOutTerminal(attention[0]) // brings its window up
-                : useStore.setState({ activeTerminal: attention[0], terminalOpen: true })
-            }
-            title={
-              attention.length === 1
-                ? 'Claude finished in a tab you have not looked at: show it'
-                : `Claude finished in ${attention.length} tabs you have not looked at: show the first`
-            }
-          >
-            <i className="term-status finished" aria-hidden />
-            {attention.length}
-          </button>
-        )}
-        <div className="terminal-tab-scroll">
-          <TabStrip ids={terminals.map(t => t.id)} bar={bar} onReorder={actions.reorderTerminals}>
-            {terminals.map(t => (
-              <TerminalTab key={t.id} info={t} active={t.id === active} />
-            ))}
-          </TabStrip>
-        </div>
-        <button className="ghost small" onClick={() => void actions.newTerminal(activeTab ?? undefined)} title="New shell">
-          +
-        </button>
-      </div>
-      <div className="terminal-body" ref={body} style={{ display: open ? 'block' : 'none' }}>
+    <section className="session-view" hidden={!shown} aria-label={shown ? `Session: ${shown.title}` : undefined}>
+      {shown && <SessionHead info={shown} />}
+      <div className="terminal-body" ref={body}>
         {terminals.map(t => (
-          <XTerm key={t.id} info={t} visible={open && t.id === active} />
+          <XTerm key={t.id} info={t} visible={t.id === shown?.id} />
         ))}
-        {!terminals.length && (
-          <p className="muted pad">
-            {poppedOut.length
-              ? poppedOut.length === 1
-                ? 'One terminal is in a window of its own: its Dock back, or closing that window, puts it here again.'
-                : `${poppedOut.length} terminals are in windows of their own: Dock back, or closing a window, puts its terminal here again.`
-              : "No terminals. Tackling a card opens one here; + opens a shell in the board's code repo."}
-          </p>
-        )}
       </div>
-    </div>
+    </section>
   )
 }
 
-function TerminalTab({ info, active }: { info: PtyInfo; active: boolean }) {
+/**
+ * Over the session in front: what it is and how it stands, the cards it works on, and its own
+ * window, Claude desktop and its menu. Clicking the project's tab goes back to the board.
+ */
+function SessionHead({ info }: { info: PtyInfo }) {
   const status = useStore(s => s.terminalStatus[info.id])
   const exitCode = useStore(s => s.exited[info.id])
-  const attention = useStore(s => s.attention.includes(info.id))
-  const state = tabState(status, exitCode, attention)
   const project = useTerminalProject(info.boardKey)
-  const kind = tabKind(info)
-  const tab = useRef<HTMLDivElement>(null)
-  const drag = useTabDrag(info.id)
-  // The strip scrolls sideways: bring a tab into view when it becomes the one shown.
-  useEffect(() => {
-    if (active) tab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [active])
+  const desktop = useStore(s => s.desktop)
+  const state = sessionState(status, exitCode, false)
+  const kind = sessionKind(info)
+  const ref = desktopRef(info)
   return (
-    <div
-      ref={el => {
-        tab.current = el
-        drag.ref(el)
-      }}
-      style={drag.style}
-      {...drag.listeners}
-      className={`terminal-tab${active ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}`}
-      onClick={() => useStore.setState({ activeTerminal: info.id, terminalOpen: true })}
-      // A middle click closes the tab, as in a browser. Otherwise the press would start autoscroll,
-      // and the release on Linux would paste the selection into the focused terminal.
-      onMouseDown={e => e.button === 1 && e.preventDefault()}
-      onMouseUp={e => e.button === 1 && e.preventDefault()}
-      onAuxClick={e => {
-        if (e.button !== 1) return
-        e.preventDefault()
-        void actions.requestCloseTerminal(info.id)
-      }}
-      onContextMenu={e =>
-        openContextMenu(e, [
-          { label: 'Pop out', onSelect: () => actions.popOutTerminal(info.id) },
-          'separator',
-          { label: 'Close', danger: true, onSelect: () => void actions.requestCloseTerminal(info.id) },
-        ])
-      }
-      title={[info.title, kind?.label, state.label, project?.name, info.worktree ?? info.cwd].filter(Boolean).join('\n')}
-    >
-      <i className={`term-status ${state.kind}${state.attention ? ' attention' : ''}`} role="img" aria-label={state.label} />
+    <header className="session-head" onContextMenu={e => openContextMenu(e, sessionMenu(info))}>
+      <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
+      <AgentMark info={info} />
       {kind && (
         <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
           {kind.glyph}
         </i>
       )}
-      <ProjectMark project={project} />
-      <span className="term-title">{info.title}</span>
+      <span className="session-title" title={info.worktree ?? info.cwd}>
+        {info.title}
+      </span>
+      <span className="session-state">{state.label}</span>
+      {info.boardKey &&
+        (info.cardIds ?? []).map(id => (
+          <button key={id} className="session-card" title="Open the card" onClick={() => void openSessionCard(info.boardKey!, id)}>
+            <ProjectMark project={project} />
+            {id}
+          </button>
+        ))}
+      <div className="spacer" />
+      {ref && desktop && agentOf(info.agent).desktop && (
+        <button className="ghost small" title="Opens this session in the Claude desktop app" onClick={() => openInDesktop(ref)}>
+          Claude desktop
+        </button>
+      )}
+      <button className="ghost small" title="Moves the session into a window of its own" onClick={() => actions.popOutTerminal(info.id)}>
+        Own window
+      </button>
       <button
-        className="tab-close"
-        aria-label="Close terminal"
-        title="Close (middle-click the tab)"
+        className="icon-button small"
+        aria-label="Session menu"
+        title="Session menu"
         onClick={e => {
-          e.stopPropagation()
-          void actions.requestCloseTerminal(info.id)
+          const r = e.currentTarget.getBoundingClientRect()
+          openContextMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} }, sessionMenu(info))
         }}
       >
-        ×
+        ⋯
       </button>
-    </div>
+    </header>
   )
 }
 
+/** The drag data a session's row carries, which the main area takes as *Open in its own window*. */
+export const SESSION_DRAG = 'application/x-corkboard-session'
+
 /**
- * A tab popped out into its own window: the window shows that terminal alone, under a header with
- * the tab's marks and Dock back. Docking closes the window, which main takes as the tab coming back.
+ * The mark of the agent a session runs, on its own colour: none for a run or a plain shell, which
+ * run no agent.
+ */
+export function AgentMark({ info }: { info: PtyInfo }) {
+  if (info.kind === 'run' || info.kind === 'shell') return null
+  const agent = agentOf(info.agent)
+  return (
+    <i className={`agent-mark agent-${agent.id}`} role="img" aria-label={agent.name} title={agent.name}>
+      {agent.mark}
+    </i>
+  )
+}
+
+/** A session's menu, in the side panel and over the session alike. */
+export function sessionMenu(info: PtyInfo): MenuItem[] {
+  const s = useStore.getState()
+  const away = s.poppedOut.includes(info.id)
+  const ref = desktopRef(info)
+  const cards = info.boardKey ? (info.cardIds ?? []) : []
+  const open = (id: string) => () => void openSessionCard(info.boardKey!, id)
+  const working = s.terminalStatus[info.id] === 'working' || s.terminalStatus[info.id] === 'permission'
+  return [
+    away
+      ? { label: 'Back in the window', onSelect: () => actions.dockTerminal(info.id) }
+      : { label: 'Open in its own window', onSelect: () => actions.popOutTerminal(info.id) },
+    ...(ref && s.desktop && agentOf(info.agent).desktop ? [{ label: 'Open in Claude desktop', onSelect: () => openInDesktop(ref) }] : []),
+    ...(cards.length === 1
+      ? [{ label: 'Open its card', hint: cards[0], onSelect: open(cards[0]) }]
+      : cards.length
+        ? [{ label: 'Open its card', items: cards.map(id => ({ label: id, onSelect: open(id) })) }]
+        : []),
+    ...(info.sessionId ? [{ label: 'Copy session id', onSelect: () => actions.copy(info.sessionId!, 'the session id') }] : []),
+    'separator',
+    {
+      label: 'End the session',
+      hint: working ? 'asks first' : undefined,
+      danger: true,
+      onSelect: () => void actions.requestCloseTerminal(info.id),
+    },
+  ]
+}
+
+/** Shows a card a session works on, on the board it was opened for. */
+async function openSessionCard(boardKey: string, id: string) {
+  await actions.openBoard(boardKey)
+  actions.openCard(boardKey, id)
+}
+
+/**
+ * What the Claude desktop app opens a terminal session by: the session as its card recorded it
+ * (with the desktop app's own id once found), else its id alone. None for a session that has no
+ * id, or isn't a local one (a cloud session, a run, a shell).
+ */
+function desktopRef(info: PtyInfo): SessionRef | undefined {
+  if (!info.sessionId || (info.kind !== 'local' && info.kind !== 'local-worktree')) return undefined
+  const boards = Object.values(useStore.getState().boards)
+  const recorded = boards.flatMap(b => b.cards.flatMap(c => c.sessions)).find(r => r.id === info.sessionId)
+  return recorded ?? { id: info.sessionId, kind: info.kind, started: '' }
+}
+
+function openInDesktop(ref: SessionRef) {
+  api.tackle.openInDesktop(ref).catch(error => actions.toast(errorText(error), 'error'))
+}
+
+/**
+ * A session in a window of its own: the window shows that terminal alone, under a header with its
+ * marks and *Back in the window*, which closes the window: main takes that as the session coming
+ * back to the main window.
  */
 export function TerminalPopout() {
   const info = useStore(s => s.terminals[0])
@@ -174,25 +190,24 @@ export function TerminalPopout() {
   const colors = terminalColors(useTerminalTheme(info?.boardKey))
   useProjectTheme(info?.boardKey ? projectIdOf(info.boardKey) : undefined)
   if (!info) return <div className="splash">Loading…</div>
-  const state = tabState(status, exitCode, false)
-  const kind = tabKind(info)
+  const state = sessionState(status, exitCode, false)
+  const kind = sessionKind(info)
   return (
     <div className="terminal-popout" style={{ background: colors.background }}>
-      <div className="terminal-tabs">
-        <div className={`terminal-tab active${exitCode !== undefined ? ' exited' : ''}`} title={info.worktree ?? info.cwd}>
-          <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
-          {kind && (
-            <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
-              {kind.glyph}
-            </i>
-          )}
-          <ProjectMark project={project} />
-          <span className="term-title">{info.title}</span>
-        </div>
-        <button className="ghost small popout-dock" onClick={() => window.close()} title="Put this terminal back in the panel">
-          Dock back
+      <header className={`session-head${exitCode !== undefined ? ' exited' : ''}`} title={info.worktree ?? info.cwd}>
+        <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
+        {kind && (
+          <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
+            {kind.glyph}
+          </i>
+        )}
+        <ProjectMark project={project} />
+        <span className="session-title">{info.title}</span>
+        <div className="spacer" />
+        <button className="ghost small popout-dock" onClick={() => window.close()} title="Puts this session back in the main window">
+          Back in the window
         </button>
-      </div>
+      </header>
       <div className="terminal-body">
         <XTerm info={info} visible />
       </div>
@@ -201,11 +216,11 @@ export function TerminalPopout() {
 }
 
 /**
- * The kind of session a tab holds, shown before its title and apart from its status: none for a
- * plain shell (its status already says so). `⎇` is the commits badge and `❯` a shell's status, so
- * a worktree gets `⌥`, a fork in the path.
+ * The kind of session, shown before its title and apart from its status: none for a plain shell
+ * (its status already says so). `⎇` is the commits badge and `❯` a shell's status, so a worktree
+ * gets `⌥`, a fork in the path.
  */
-function tabKind(info: PtyInfo): { glyph: string; label: string } | null {
+export function sessionKind(info: PtyInfo): { glyph: string; label: string } | null {
   const kind =
     info.kind === 'local'
       ? { glyph: '▣', label: 'Terminal session, in the code repo' }
@@ -220,11 +235,11 @@ function tabKind(info: PtyInfo): { glyph: string; label: string } | null {
   return { glyph: `${kind.glyph}↻`, label: `${kind.label}, resumed` }
 }
 
-/** `attention`: the turn ended out of sight, so the tab stands out until it is looked at. */
-type TabState = { kind: TerminalStatus | 'finished' | 'exited' | 'failed'; label: string; attention?: boolean }
+/** `attention`: the turn ended out of sight, so the session stands out until it is looked at. */
+type SessionState = { kind: TerminalStatus | 'finished' | 'exited' | 'failed'; label: string; attention?: boolean }
 
-/** What a tab's icon shows: an ended shell first, then Claude's state, a fresh finish standing out. */
-function tabState(status: TerminalStatus | undefined, exitCode: number | undefined, attention: boolean): TabState {
+/** What a session's icon shows: an ended one first, then its agent's state, a fresh finish standing out. */
+export function sessionState(status: TerminalStatus | undefined, exitCode: number | undefined, attention: boolean): SessionState {
   if (exitCode !== undefined)
     return { kind: exitCode === 0 ? 'exited' : 'failed', label: `Ended (exit code ${exitCode})` }
   if (status === 'working') return { kind: 'working', label: 'Claude is working' }
@@ -239,7 +254,7 @@ function tabState(status: TerminalStatus | undefined, exitCode: number | undefin
 }
 
 /** The project a terminal was opened for, while the app still has it. */
-function useTerminalProject(boardKey: string | undefined): ProjectNode | undefined {
+export function useTerminalProject(boardKey: string | undefined): ProjectNode | undefined {
   return useStore(s => (boardKey ? s.projects.find(p => p.id === projectIdOf(boardKey)) : undefined))
 }
 
@@ -421,28 +436,6 @@ function XTerm({ info, visible }: { info: PtyInfo; visible: boolean }) {
       style={{ display: visible ? 'block' : 'none' }}
       data-pty={info.id}
       onContextMenu={e => term.current && openContextMenu(e, terminalMenu(term.current))}
-    />
-  )
-}
-
-function ResizeHandle() {
-  return (
-    <div
-      className="resize-y"
-      onPointerDown={e => {
-        const startY = e.clientY
-        const start = useStore.getState().terminalHeight
-        const move = (ev: PointerEvent) =>
-          useStore.setState({
-            terminalHeight: Math.min(window.innerHeight - 160, Math.max(140, start - (ev.clientY - startY))),
-          })
-        const up = () => {
-          window.removeEventListener('pointermove', move)
-          window.removeEventListener('pointerup', up)
-        }
-        window.addEventListener('pointermove', move)
-        window.addEventListener('pointerup', up)
-      }}
     />
   )
 }

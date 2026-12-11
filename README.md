@@ -14,7 +14,7 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-![Corkboard: a board, a card's drawer with its commits and sessions, and Claude Code sessions in the terminal panel](docs/images/hero.png)
+![Corkboard: a board, a card's drawer with its commits and sessions, and Claude Code sessions in the side panel](docs/images/hero.png)
 
 ## What it's for
 
@@ -38,11 +38,11 @@ Drag cards and lists, select several and move them together, double-click to ren
 
 The drawer shows a card's description in Markdown, its links to cards on any board, the commits in the code repo whose `Card:` trailer names it (click one for the files it touched), and every Claude session started for it, ready to resume in a terminal or open in the desktop app.
 
-### Terminals that show whose turn it is
+### Sessions that show whose turn it is
 
-![Terminal tabs: two sessions waiting for you, a cloud session, one still working](docs/images/terminals.png)
+![Sessions in the side panel: two waiting for you, a cloud session, one still working](docs/images/terminals.png)
 
-Each session runs in a tab of the terminal panel. A spinner means Claude is working, a green dot means it's your turn, and a turn that ends in a tab you aren't looking at says so. When Claude finishes a turn while the window is in the background, a desktop notification says so, and a program of yours can run on every change, for a sound or a lamp.
+Sessions are listed in the side panel under their project, and the one you pick fills the main area. A spinner means Claude is working, a green dot means it's your turn, a turn that ends in a session you aren't looking at says so, and *n waiting for you* in the tab bar goes to the next one. When Claude finishes a turn while the window is in the background, a desktop notification says so, and a program of yours can run on every change, for a sound or a lamp.
 
 ### The session knows its card
 
@@ -74,12 +74,12 @@ The Windows exes are unsigned, so SmartScreen warns on first run (*More info →
 1. **Add a project.** The first launch asks for one. Pick an empty folder: it becomes a board repo, with a README, a `CLAUDE.md` that tells Claude sessions the card format, and the project's main board, whose title and card key the dialog asks for. (Or pick a clone of a board repo you already have.) Give the repo a remote and the app syncs it.
 2. **Fill the board.** A click on the project opens its main board: add lists and cards (*New board…* in the project's menu makes more boards). Double-click a card to rename it, click it to open its drawer.
 3. **Point it at your code.** The board's *Board settings* take the code repo its cards are about.
-4. **Tackle a card.** Open it and press *Terminal* (or *Worktree*, *Claude desktop*, *Cloud*). The card moves to *Doing* and a session starts in the terminal panel with the card as its prompt; its commits show on the card, and the session moves the card to *Done* once the work is verified.
+4. **Tackle a card.** Open it and press *Terminal* (or *Worktree*, *Claude desktop*, *Cloud*). The card moves to *Doing* and a session starts in front of the board with the card as its prompt; its commits show on the card, and the session moves the card to *Done* once the work is verified.
 
 ## Documentation
 
 - [Using Corkboard](docs/using.md): projects, boards, the three views, the menus, updates.
-- [Tackling with Claude](docs/tackling.md): the tackle buttons, the prompts, commits on cards, discussions, the terminal tabs.
+- [Tackling with Claude](docs/tackling.md): the tackle buttons, the prompts, commits on cards, discussions, the sessions.
 - [Work mode](docs/work-mode.md): for code repos shared with teammates or clients, where Jira keys stand in for card ids.
 - [The board repo](docs/board-repo.md): the files, the auto-commit and the sync.
 - [Building, releases and tests](docs/development.md): running from source, packaging, releasing, testing.

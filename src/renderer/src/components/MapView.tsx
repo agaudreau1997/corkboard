@@ -189,7 +189,7 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
       const redo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)
       if (!redo && !(key === 'z' && !e.shiftKey)) return
       const target = e.target as HTMLElement | null
-      if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .terminal-panel')) return
+      if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
       if (useStore.getState().modal) return
       e.preventDefault()
       if (redo) redoMap(board.path)

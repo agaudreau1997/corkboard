@@ -212,6 +212,12 @@ const tackleIn = async place => {
   await page.locator('.ctx-menu [role="menuitem"]', { has: page.locator('.ctx-label', { hasText: new RegExp(`^${place}$`) }) }).last().click()
 }
 
+/** Back to the board from the session a tackle brought to the front: its project's lit tab. */
+const backToBoard = async () => {
+  if (await page.locator('.session-view').isVisible()) await page.locator('.tab.active').click()
+  await page.locator('.board-pane').waitFor()
+}
+
 let failed = false
 try {
   await page.getByRole('treeitem').first().waitFor()
@@ -223,7 +229,8 @@ try {
   await shot('board')
 
   // The map of the ideas board, laid out list by list.
-  await page.locator('.tree-row', { hasText: IDEAS.title }).click()
+  await page.locator('.board-head .boards-button').click()
+  await page.locator('.ctx-menu [role="menuitem"]', { has: page.locator('.ctx-label', { hasText: new RegExp(`^[\\s\u2003]*${IDEAS.title}$`) }) }).click()
   await page.getByRole('tab', { name: 'Map' }).click()
   await page.locator('.map-node').first().waitFor()
   await sleep(600)
@@ -238,34 +245,40 @@ try {
   await page.locator('.card-modal .commits li').nth(1).waitFor()
   await shot('drawer')
 
-  // Sessions in the terminal panel: a worktree tackle and a resumed session that wait for you, a
-  // cloud one, and a tackle still working, in front.
+  // Sessions in the side panel: a worktree tackle and a resumed session that wait for you, a cloud
+  // one, and a tackle still working. Each comes to the front as it starts; the board is taken back.
   await openCard(SHOWN.footsteps)
   await tackleIn('In a terminal, in a worktree')
-  await page.locator('.terminal-tab').first().waitFor()
+  await page.locator('.session-row').first().waitFor()
+  await backToBoard()
   await openCard(SHOWN.headlights)
   await page.locator('.card-modal .sessions li', { hasText: 'Worktree' }).getByRole('button', { name: 'Resume' }).click()
+  await page.locator('.session-row').nth(1).waitFor()
+  await backToBoard()
   await openCard(SHOWN.pause)
   await tackleIn('In Claude Cloud')
   await page.getByRole('dialog').getByRole('button', { name: 'Start cloud session' }).click()
+  await page.locator('.session-row').nth(2).waitFor()
+  await backToBoard()
   await openCard(SHOWN.oxygen)
   await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
-  await page.locator('.terminal-tab').nth(3).waitFor()
+  await page.locator('.session-row').nth(3).waitFor()
+  await backToBoard()
   await page.mouse.move(700, 450)
   await page.locator('.kanban').evaluate(el => (el.scrollLeft = 0))
-  // The waiting ones finish their turn while another tab is in front, so they stand out.
+  // The waiting ones finish their turn out of sight, so their rows stand out.
   await sleep(2500)
 
-  // The front page's picture: the board, a card open, its sessions running below.
+  // The front page's picture: the board, a card open, its sessions in the side panel.
   await openCard(SHOWN.headlights)
   await page.locator('.kanban').evaluate(el => (el.scrollLeft = 0))
   await shot('hero')
 
-  // The terminal panel alone.
+  // The project and its sessions in the side panel, alone.
   await page.locator('.card-modal').getByRole('button', { name: 'Close' }).click()
   await page.mouse.move(700, 300)
-  const panel = await page.locator('.terminal-panel').boundingBox()
-  await shot('terminals', { x: panel.x, y: panel.y, width: panel.width, height: Math.min(panel.height, 200) })
+  const panel = await page.locator('.project[data-project]').first().boundingBox()
+  await shot('terminals', { x: panel.x, y: panel.y, width: panel.width, height: panel.height })
 
   // The same window in a project's own colours, picked in its settings.
   await page.locator('.project-row').first().click({ button: 'right' })

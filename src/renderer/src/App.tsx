@@ -1,17 +1,19 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { BoardPane } from './components/BoardPane'
 import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
 import { Modals } from './components/Modals'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
-import { TerminalPanel } from './components/TerminalPanel'
-import { actions, useStore } from './state'
+import { SESSION_DRAG, SessionStage } from './components/SessionView'
+import { actions, sessionInFront, useStore } from './state'
 import { useProjectTheme } from './theme'
 
 export function App() {
   const config = useStore(s => s.config)
   const activeTab = useStore(s => s.activeTab)
+  const session = useStore(sessionInFront)
+  const [dropping, setDropping] = useState(false)
   const toast = useStore(s => s.toast)
   const sidebarWidth = useStore(s => (s.sidebarCollapsed ? RAIL_WIDTH : s.sidebarWidth))
   useProjectTheme()
@@ -20,7 +22,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key === '`') {
         e.preventDefault()
-        useStore.setState(s => ({ terminalOpen: !s.terminalOpen }))
+        actions.toggleSession()
       } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
         // A field of the open card is left first, which saves it; the next Escape closes the card.
         const field = modalField()
@@ -31,7 +33,7 @@ export function App() {
         actions.closeCard()
         // A text field (a rename, the terminal) keeps Escape for itself.
         const target = e.target as HTMLElement | null
-        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .terminal-panel')) return
+        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
         const { activeTab } = useStore.getState()
         if (activeTab) actions.clearSelection(activeTab)
       }
@@ -59,11 +61,29 @@ export function App() {
       <Sidebar />
       <main className="main">
         <TabBar />
-        <div className="workspace">
-          {activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />}
-          <CardDetail />
+        {/* The board and the sessions take turns here: a session in front fills it all. */}
+        <div
+          className={`workspace${dropping ? ' drop-session' : ''}`}
+          // A session's row dropped here moves the session into a window of its own.
+          onDragOver={e => {
+            if (!e.dataTransfer.types.includes(SESSION_DRAG)) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'move'
+            setDropping(true)
+          }}
+          onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+          onDrop={e => {
+            const id = e.dataTransfer.getData(SESSION_DRAG)
+            setDropping(false)
+            if (!id) return
+            e.preventDefault()
+            actions.popOutTerminal(id)
+          }}
+        >
+          {!session && (activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />)}
+          {!session && <CardDetail />}
+          <SessionStage />
         </div>
-        <TerminalPanel />
       </main>
       <Modals />
       <ContextMenuHost />

@@ -84,6 +84,11 @@ export class Popouts {
     return win && !win.isDestroyed() ? win : undefined
   }
 
+  /** *Back in the window*: closes the pop-out as its own close button would, so the session docks. */
+  dock(id: string): void {
+    this.windowOf(id)?.close()
+  }
+
   /** The tab closed: its window goes, with nothing to dock. */
   close(id: string): void {
     const win = this.windowOf(id)

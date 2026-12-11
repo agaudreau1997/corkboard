@@ -45,8 +45,6 @@ export type CorkboardApi = {
     setDiscussIn(where: DiscussIn): Promise<void>
     /** Runs a program as the notifications would, with a `test` event; answers the error, or null. */
     tryNotify(command: string): Promise<string | null>
-    /** One board tab per project, or a tab per board (this machine's). */
-    setOneTabPerProject(on: boolean): Promise<void>
     /** The work Claude account's config folder (this machine's); null or empty: none. */
     setWorkClaudeDir(dir: string | null): Promise<void>
     /** Replaces the parts of the side panel's order given (this machine's); an empty list clears one. */
@@ -184,6 +182,8 @@ export type CorkboardApi = {
     running(id: string): Promise<string | null>
     /** Moves a tab into a window of its own, or brings that window up when it has one already. */
     popOut(info: PtyInfo): Promise<void>
+    /** Closes a terminal's own window, which brings it back to the main window. */
+    dock(id: string): Promise<void>
     /**
      * This window starts drawing a terminal (a pop-out, or the panel taking a tab back): what it
      * printed so far, its status, and its tab when this is its pop-out. Its output follows.

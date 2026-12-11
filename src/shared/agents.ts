@@ -60,6 +60,11 @@ export type AgentDefinition = {
   id: AgentId
   /** As the menus and the tabs name it. */
   name: string
+  /**
+   * One character standing for it on a session's row, on its own colour (`--agent-<id>` in the
+   * stylesheet), so sessions of different agents tell apart at a glance.
+   */
+  mark: string
   /** The program's name on the PATH. */
   bin: string
   /** The environment variable that stands another program in for it (the tests' seam). */
@@ -108,6 +113,7 @@ export type AgentDefinition = {
 export const CLAUDE_CODE: AgentDefinition = {
   id: 'claude',
   name: 'Claude Code',
+  mark: '✳',
   bin: 'claude',
   binVar: 'CORKBOARD_CLAUDE_BIN',
   start: o => {
@@ -177,6 +183,7 @@ export function agyDirs(cwd: string | undefined, dirs: string[]): string[] {
 export const ANTIGRAVITY: AgentDefinition = {
   id: 'agy',
   name: 'Antigravity',
+  mark: 'A',
   bin: 'agy',
   binVar: 'CORKBOARD_AGY_BIN',
   start: o => [o.bin, ...eachDir(agyDirs(o.cwd, [o.boardDir, ...(o.dirs ?? [])])), '-i', o.prompt],
@@ -225,6 +232,7 @@ function codexMcp(mcp?: SessionMcp): string[] {
 export const CODEX: AgentDefinition = {
   id: 'codex',
   name: 'Codex',
+  mark: 'C',
   bin: 'codex',
   binVar: 'CORKBOARD_CODEX_BIN',
   start: o => [o.bin, ...codexDirs([o.boardDir, ...(o.dirs ?? [])]), ...codexMcp(o.mcp), o.prompt],
