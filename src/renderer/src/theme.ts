@@ -1,5 +1,8 @@
 // Paints the window in the colours of the project in front: the theme's tokens go on the root
 // element over the stylesheet's own, and come off again when another project (or none) is in front.
+// In the Agents mode the project in front is that of the session filling the main area, so its
+// conversation and its changes wear the colours its terminal does, not those of the board last seen;
+// a session of no project (a shell opened with no board) shows the app's own.
 // The terminals are not painted from here: each wears its own project's colours (SessionView).
 //
 // A change crossfades through a view transition: the browser fades a snapshot of the whole window,
@@ -12,7 +15,7 @@
 import { useEffect, useRef } from 'react'
 import { themeTokens } from '@shared/theme'
 import type { ProjectTheme } from '@shared/types'
-import { projectIdOf, useStore } from './state'
+import { projectIdOf, sessionInFront, type State, useStore } from './state'
 
 let applied: string[] = []
 // The repaints waiting for the fade under way to capture the old window, by what they paint.
@@ -51,14 +54,14 @@ function paint(theme: ProjectTheme | null | undefined): void {
 }
 
 /**
- * The theme on screen: the one being edited in the settings, else that of the board in front, or
- * of `projectId` when given (a pop-out terminal's project).
+ * The theme on screen: the one being edited in the settings, else that of the session in front
+ * (the Agents mode) or the board in front, or of `projectId` when given (a pop-out terminal's).
  */
 export function useProjectTheme(projectId?: string): void {
   const previewing = useStore(s => !!s.themePreview)
   const theme = useStore(s => {
     if (s.themePreview) return s.themePreview.theme
-    const id = projectId ?? (s.activeTab ? projectIdOf(s.activeTab) : undefined)
+    const id = projectId ?? projectInFront(s)
     return s.projects.find(p => p.id === id)?.theme
   })
   const painted = useRef(false)
@@ -66,4 +69,14 @@ export function useProjectTheme(projectId?: string): void {
     repaint('window', () => paint(theme), painted.current && !previewing)
     painted.current = true
   }, [theme, previewing])
+}
+
+/** The project of what fills the main area: the session in front's, else the board tab's. */
+function projectInFront(s: State): string | undefined {
+  const session = sessionInFront(s)
+  if (session) {
+    const board = s.terminals.find(t => t.id === session)?.boardKey
+    return board ? projectIdOf(board) : undefined
+  }
+  return s.activeTab ? projectIdOf(s.activeTab) : undefined
 }

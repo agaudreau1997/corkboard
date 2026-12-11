@@ -4148,6 +4148,25 @@ try {
   check(existsSync(path.join(second, 'CLAUDE.md')) && existsSync(path.join(second, 'README.md')), 'with a README and a CLAUDE.md')
   check((await page.locator('.guide-offer').count()) === 0, 'so neither project offers a CLAUDE.md')
   check((await page.locator('.project-row').count()) === 2, 'the side panel shows both projects')
+  // In the Agents mode the window wears the colours of the session in front, not of the board tab:
+  // a shell of the Cork-coloured project, with the unthemed Side project's board last in front.
+  {
+    check(!!(await until(async () => (await rootToken('--bg')) === '')), "the Side project's board shows the app's own colours")
+    const sessionRow = id => page.locator(`.session-row[data-session="${id}"]`)
+    const before = await page.locator('.session-row').evaluateAll(els => els.map(el => el.dataset.session))
+    await newShell()
+    const shell = await until(async () => (await page.locator('.session-row').evaluateAll(els => els.map(el => el.dataset.session))).find(id => !before.includes(id)), 10000)
+    check(
+      !!shell && !!(await until(async () => (await modeIs(page, 'Agents')) && (await rootToken('--bg')) === '#1f1610')),
+      "a session of the themed project in front puts the window in that project's colours",
+    )
+    await toBoards()
+    check(!!(await until(async () => (await rootToken('--bg')) === '')), 'and back on the Boards, the board tab\'s again')
+    await sleep(1500)
+    await sessionRow(shell).click({ button: 'middle' })
+    await until(async () => (await sessionRow(shell).count()) === 0, 5000)
+    await toBoards()
+  }
   // ---- the project tabs reorder by dragging them; leaving the bar cancels (but onto the main area) ----
   // Drags a tab sideways to the left edge of another and drops it there; with `leave`, it goes on
   // out of its bar to that point of the window before the drop.

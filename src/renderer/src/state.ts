@@ -163,7 +163,7 @@ type Modal =
   | { kind: 'confirm'; title: string; body: string; confirm: string; onConfirm: () => void; alt?: string; onAlt?: () => void }
   | ({ kind: 'tackle'; onStart: () => void; onTrust: () => void } & TackleAsk)
 
-type State = UiPrefs & {
+export type State = UiPrefs & {
   config: AppConfig | undefined
   /** One per board repo, with its boards. */
   projects: ProjectNode[]
