@@ -1,7 +1,7 @@
-// A session (a terminal: an agent's, a shell, a run) as the main area shows it. Sessions have no
-// tabs: the side panel lists them under their project, and the one picked fills the main area in
-// place of its project's board, under a header naming it. The board and the sessions take turns in
-// the same place rather than sharing the height, so a terminal being worked in gets all of it.
+// A session (a terminal: an agent's, a shell, a run) as the main area shows it, in the tab bar's
+// Agents mode: the session whose tab is in front fills the main area, under a header naming it.
+// The boards (the Boards mode) and the sessions take turns in the same place rather than sharing
+// the height, so a terminal being worked in gets all of it.
 // Every session's xterm stays mounted while it isn't shown (hidden, not destroyed), so switching
 // keeps its screen, scrollback and selection; only a session in a window of its own leaves, its
 // window drawing it, and it is drawn here again from main's scrollback when it comes back.

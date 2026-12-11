@@ -12,11 +12,11 @@ import { arrayMove, horizontalListSortingStrategy, SortableContext, useSortable 
 import { CSS } from '@dnd-kit/utilities'
 import { useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
-// The project tabs of the tab bar, reordered by dragging them sideways. The drag
+// The tabs of the tab bar (a project's, or a session's), reordered by dragging them sideways. The drag
 // starts only past a few pixels, so a click, a middle click and a right click stay what they were;
 // and only the primary button drags. While the pointer is out of the bar nothing is under it: the
 // other tabs go back to their places, and a drop there puts the tab back where it was, unless it
-// lands on the main area, which gives the project a window of its own.
+// lands on the main area, which gives the project (or the session) a window of its own.
 
 /**
  * The tabs of a bar, in the order given; `onReorder` gets their ids in the order dropped. A tab

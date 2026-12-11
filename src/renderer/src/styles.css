@@ -806,17 +806,39 @@ code,
 
 .tabbar {
   display: flex;
-  gap: 2px;
+  gap: 8px;
   padding: 6px 8px 0;
   background: var(--bg-2);
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: hidden;
   flex: none;
   min-height: 37px;
 }
 
-.tab {
+/* *Boards | Agents*, at the bar's left end, centred on the tabs' height. */
+.mode-switch {
+  flex: none;
+  align-self: center;
+  margin-bottom: 6px;
+}
+
+.mode-switch button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+/* The tabs of the mode in front: they scroll sideways, the switch and the count stay put. */
+.tab-strip {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* A project's tab and a session's look alike: the mode is the only thing that changes. */
+.tab,
+.agent-tab {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -829,20 +851,56 @@ code,
   border-bottom: none;
 }
 
-.tab:hover {
+.tab:hover,
+.agent-tab:hover {
   background: var(--bg-3);
 }
 
-.tab.active {
+.tab.active,
+.agent-tab.active {
   background: var(--bg);
   color: var(--text);
   border-color: var(--line);
   margin-bottom: -1px;
 }
 
-/* A session in front lights its project's tab with a line of the project's accent. */
-.tab.active.session {
-  box-shadow: inset 0 2px 0 var(--accent);
+.agent-tab .tab-title {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A turn that ended out of sight, as in the side panel. */
+.agent-tab.attention .tab-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.agent-tab.exited .tab-title {
+  color: var(--muted);
+}
+
+/* The Agents bar's **+**: a new blank terminal. */
+.agent-new {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  margin: 0 0 4px 4px;
+  padding: 3px;
+  background: none;
+  border: none;
+  color: var(--muted);
+}
+
+.agent-new:hover {
+  color: var(--text);
+  background: var(--bg-3);
+}
+
+.agent-new svg {
+  width: 14px;
+  height: 14px;
 }
 
 .tab-project {
@@ -3455,6 +3513,11 @@ select.quiet {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A session whose tab was closed while it ran: it runs on, a little quieter, until clicked. */
+.session-row.tabless .term-title {
+  font-style: italic;
 }
 
 /* The agent a session runs: its mark, on its own colour. */

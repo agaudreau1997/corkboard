@@ -16,7 +16,7 @@ import { inOrder } from '@shared/sideorder'
 import { sessionProject } from '@shared/sessions'
 import { projectTab } from '@shared/tabs'
 import type { BoardNode, ProjectNode } from '@shared/types'
-import { actions, agentInstalled, api, findNode, flatten, projectIdOf, sessionInFront, sessionsInOrder, useStore, type ViewMode } from '../state'
+import { actions, agentInstalled, api, findNode, flatten, projectIdOf, sessionsInOrder, useStore, type ViewMode } from '../state'
 import { Icon } from './Icon'
 import { sessionState } from './SessionView'
 import { APP_NAV, BOARD_NAV, PROJECT_NAV } from './SettingsWindow'
@@ -146,7 +146,7 @@ function useSearchItems(index: CardIndexEntry[]): Result[] {
   const attention = useStore(s => s.attention)
   const activeTab = useStore(s => s.activeTab)
   const tabs = useStore(s => s.tabs)
-  const sessionFront = useStore(s => !!sessionInFront(s))
+  const boardsFront = useStore(s => s.mode === 'boards')
   const collapsed = useStore(s => s.sidebarCollapsed)
   // Which agents this machine has: their *Update* actions.
   const agents = useStore(s => s.agents)
@@ -204,9 +204,9 @@ function useSearchItems(index: CardIndexEntry[]): Result[] {
       })
     }
 
-    items.push(...actionItems(ordered, activeTab, tabs, tree, sessionFront, collapsed))
+    items.push(...actionItems(ordered, activeTab, tabs, tree, boardsFront, collapsed))
     return items
-  }, [index, projects, order, tree, recent, terminals, config, statuses, exited, attention, activeTab, tabs, sessionFront, collapsed, agents])
+  }, [index, projects, order, tree, recent, terminals, config, statuses, exited, attention, activeTab, tabs, boardsFront, collapsed, agents])
 }
 
 /** A board's project, and the boards that hold it. */
@@ -246,7 +246,7 @@ function actionItems(
   activeTab: string | null,
   tabs: { path: string; view: ViewMode }[],
   tree: BoardNode[],
-  sessionFront: boolean,
+  boardsFront: boolean,
   collapsed: boolean,
 ): Result[] {
   const project = (activeTab && projects.find(p => p.id === projectIdOf(activeTab))) || projects[0]
@@ -270,7 +270,7 @@ function actionItems(
   if (board) {
     const views: ViewMode[] = board.archived ? ['table'] : ['board', 'map', 'table']
     for (const v of views) {
-      if (v === view && !sessionFront) continue
+      if (v === view && boardsFront) continue
       out.push(action(`view-${v}`, `Show the ${v}`, <Icon name="board" />, () => void actions.openBoard(board.path, v), { where: board.title, words: ['view'] }))
     }
   }
