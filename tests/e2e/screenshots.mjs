@@ -257,9 +257,10 @@ const tackleIn = async place => {
   await page.locator('.ctx-menu [role="menuitem"]', { has: page.locator('.ctx-label', { hasText: new RegExp(`^${place}$`) }) }).last().click()
 }
 
-/** Back to the board from the session a tackle brought to the front: its project's lit tab. */
+/** Back to the board from the session a tackle brought to the front: the Boards mode, on its tab. */
 const backToBoard = async () => {
-  if (await page.locator('.session-view').isVisible()) await page.locator('.tab.active').click()
+  const boards = page.locator('.mode-switch').getByRole('radio', { name: 'Boards' })
+  if ((await boards.getAttribute('aria-checked')) !== 'true') await boards.click()
   await page.locator('.board-pane').waitFor()
 }
 
