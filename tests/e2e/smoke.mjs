@@ -232,6 +232,38 @@ writeFileSync(
 const psQuote = s => `'${s.replaceAll("'", "''")}'`
 const shQuote = s => `'${s.replaceAll("'", `'\\''`)}'`
 const fakeClaude = path.join(scratch, process.platform === 'win32' ? 'fake-claude.ps1' : 'fake-claude')
+// The stand-in agent's screen and keyboard, for the Conversation view's composer and ask buttons:
+// started in a session's terminal, it takes its input raw and writes each chunk that reaches the
+// pty to a log, a JSON string a line, and draws whatever the test puts in its screen file, as a TUI
+// draws its dialogs. Ctrl+C ends it.
+const ptyRecorder = path.join(scratch, 'pty-recorder.mjs')
+const ptyLog = path.join(scratch, 'pty-input.txt')
+const ptyScreen = path.join(scratch, 'pty-screen.txt')
+writeFileSync(
+  ptyRecorder,
+  [
+    "import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'",
+    'const [log, screen] = process.argv.slice(2)',
+    "writeFileSync(log, '')",
+    'process.stdin.setRawMode(true)',
+    'process.stdin.resume()',
+    "process.stdin.on('data', chunk => {",
+    "  const text = chunk.toString('utf8')",
+    "  appendFileSync(log, JSON.stringify(text) + '\\n')",
+    "  if (text === '\\x03') process.exit(0)",
+    '})',
+    "let drawn = ''",
+    'setInterval(() => {',
+    "  const now = existsSync(screen) ? readFileSync(screen, 'utf8') : ''",
+    '  if (now === drawn) return',
+    '  drawn = now',
+    "  process.stdout.write('\\x1b[2J\\x1b[H' + now.replace(/\\n/g, '\\r\\n'))",
+    '}, 50)',
+    '',
+  ].join('\n'),
+)
+/** Everything that reached the recorder's pty, in one string. */
+const ptyInput = () => (existsSync(ptyLog) ? readFileSync(ptyLog, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).join('') : '')
 writeFileSync(
   fakeClaude,
   process.platform === 'win32'
@@ -458,8 +490,56 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     !!(await until(async () => ((await push.getAttribute('class')) ?? '').includes('asking') && ((await push.locator('.ev-asking').textContent()) ?? '').includes('Waiting for your answer'))),
     'a call waiting for a permission says so',
   )
-  check((await conv.locator('.conv-compose').textContent())?.includes('the Terminal') ?? false, 'the foot says where to answer until there is a composer')
-  await push.getByRole('button', { name: 'Answer in the terminal' }).click()
+  check((await push.locator('.ev-asking .opts button').count()) === 0, 'with no answer buttons while the terminal shows no menu to match')
+  // The stand-in agent's screen from here (not on Windows, where ConPTY stands between the keys and
+  // the program): its menus, and what reaches its pty.
+  const recording = process.platform !== 'win32'
+  const ptyId = await page.evaluate(async id => (await window.corkboard.pty.list()).find(t => t.sessionId === id)?.id, sessionId)
+  let asked = push
+  if (recording) {
+    writeFileSync(ptyScreen, '')
+    await page.evaluate(([id, line]) => window.corkboard.pty.write(id, line), [ptyId, `${shQuote(process.execPath)} ${shQuote(ptyRecorder)} ${shQuote(ptyLog)} ${shQuote(ptyScreen)}\r`])
+    check(!!(await until(() => existsSync(ptyLog))), 'the stand-in agent takes the terminal')
+    // Claude Code's permission menu for the call (as 2.1.332 draws it): the buttons are its options.
+    writeFileSync(
+      ptyScreen,
+      [
+        '─'.repeat(60),
+        ' Bash command',
+        '',
+        '   git push',
+        '   Push the branch',
+        '',
+        ' Do you want to proceed?',
+        ' ❯ 1. Yes',
+        '   2. Yes, and don’t ask again for: git push *',
+        '   3. No',
+        '',
+        ' Esc to cancel · Tab to amend',
+      ].join('\n'),
+    )
+    const options = push.locator('.ev-asking .opts button')
+    check(
+      !!(await until(async () => (await options.allTextContents()).join('|') === 'Yes|Yes, and don’t ask again for: git push *|No')),
+      `the menu on the terminal's screen gives the ask its buttons (${(await options.allTextContents()).join('|')})`,
+    )
+    await push.locator('.ev-asking .opts').getByRole('button', { name: 'Yes', exact: true }).click()
+    check(!!(await until(() => ptyInput() === '1')), `Yes sends the menu's key for it, and nothing else (${JSON.stringify(ptyInput())})`)
+    check(!!(await until(async () => (await options.count()) === 0)), 'and the buttons go once it is answered')
+    // Another call asks, under a menu that can't be read for sure (the folder trust question has no
+    // digits): no button, only the way to the terminal.
+    writeFileSync(ptyScreen, [' Is this a project you trust?', '', ' ❯ No, exit', '   Yes, I trust this folder', '', ' Enter to confirm · Esc to cancel'].join('\n'))
+    appendFileSync(file, call(20, 'toolu_tags', 'Bash', { command: 'git push --tags' }))
+    asked = conv.locator('.ev-tool', { hasText: 'git push --tags' })
+    check(!!(await until(async () => ((await asked.getAttribute('class')) ?? '').includes('asking'))), 'the next call asks')
+    await new Promise(r => setTimeout(r, 800))
+    check(
+      (await asked.locator('.ev-asking .opts button').count()) === 0 && (await asked.getByRole('button', { name: 'Answer in the terminal' }).count()) === 1,
+      'under a menu it cannot match, only Answer in the terminal shows',
+    )
+    check(ptyInput() === '1', 'and no key was sent')
+  }
+  await asked.getByRole('button', { name: 'Answer in the terminal' }).click()
   check(
     !!(await until(async () => (await conv.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)) &&
       (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',
@@ -476,6 +556,44 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   check(!!(await until(async () => (await conv.locator('.ev-prompt').count()) === 1 && (await page.locator('.session-view .changes').count()) === 0)), 'and gives it back')
   appendFileSync(file, line(19, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Back again.' }] } }))
   check(!!(await until(async () => (await conv.locator('.ev-text', { hasText: 'Back again.' }).count()) === 1)), 'which follows the transcript again')
+
+  // The composer at the foot: off while the terminal is at its shell, as far as the status says.
+  const composer = conv.locator('.composer')
+  const box = composer.getByRole('textbox')
+  check(
+    !!(await until(async () => (await box.isDisabled()) && ((await composer.locator('.why').textContent()) ?? '').includes('shell'))),
+    `the composer is off, saying why, while the agent isn't running (${await composer.locator('.row').textContent()})`,
+  )
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'waiting' })
+  check(
+    !!(await until(async () => (await box.isEnabled()) && ((await composer.locator('.who').textContent()) ?? '') === 'Claude Code · waiting for you')),
+    `and on with the agent and its status once it runs (${await composer.locator('.who').textContent()})`,
+  )
+  if (recording) {
+    const before = ptyInput()
+    const sent = () => ptyInput().slice(before.length)
+    await box.click()
+    await page.keyboard.type('fix the tests')
+    await page.keyboard.press('Shift+Enter')
+    await page.keyboard.type('then push')
+    check((await box.inputValue()) === 'fix the tests\nthen push' && sent() === '', 'Shift+Enter makes a new line, and nothing is sent yet')
+    await page.keyboard.press('Enter')
+    check(
+      !!(await until(() => sent() === '\x1b[200~fix the tests\nthen push\x1b[201~\r')) && (await box.inputValue()) === '',
+      `Enter sends it as a bracketed paste, then Enter (${JSON.stringify(sent())})`,
+    )
+    await page.keyboard.press('Escape')
+    check(!!(await until(() => sent().endsWith('\r\x1b'))), 'Esc reaches the agent as ESC')
+    await page.keyboard.press('Shift+Tab')
+    check(!!(await until(() => sent().endsWith('\x1b\x1b[Z'))), 'Shift+Tab as its key')
+    await page.keyboard.press('/')
+    check(
+      !!(await until(async () => sent().endsWith('\x1b[Z/') && (await conv.count()) === 0)) && (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',
+      'a leading / goes to the agent, and the Terminal comes to finish the command',
+    )
+    await page.evaluate(id => window.corkboard.pty.write(id, '\x03'), ptyId)
+    await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'ended' })
+  }
   await views.getByRole('tab', { name: 'Terminal' }).click()
   check(!!(await until(async () => (await conv.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)), 'Terminal brings the terminal back')
   await page.locator('.tab.active').click()

@@ -18,8 +18,9 @@ import { agentOf } from '@shared/agents'
 import { changeCount } from '@shared/changes'
 import { hasConversation } from '@shared/conversation'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
-import type { ProjectNode, ProjectTheme, PtyInfo, SessionRef, TerminalStatus } from '@shared/types'
+import { type ProjectNode, type ProjectTheme, type PtyInfo, type SessionRef, TERMINAL_SIZE, type TerminalStatus } from '@shared/types'
 import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, useStore } from '../state'
+import { addScreen } from '../screens'
 import { repaint, useProjectTheme } from '../theme'
 import { ChangesView } from './ChangesView'
 import { openContextMenu, type MenuItem } from './ContextMenu'
@@ -448,6 +449,9 @@ function XTerm({ info, visible }: { info: PtyInfo; visible: boolean }) {
       cursorBlink: true,
       allowProposedApi: true,
       scrollback: 10000,
+      // The pty's own size until the window lays it out: a session opened on its Conversation
+      // draws here unseen, and its screen is read for its asks.
+      ...TERMINAL_SIZE,
       theme: colorsNow.current,
       // OSC 8 links, which Claude Code writes. xterm's own handler opens about:blank and then
       // navigates it, and the window's open handler denies the blank window, so nothing opened.
@@ -473,6 +477,7 @@ function XTerm({ info, visible }: { info: PtyInfo; visible: boolean }) {
     })
     const input = terminal.onData(data => api.pty.write(info.id, data))
     const detach = attachTerminalSink(info.id, data => terminal.write(data))
+    const unlisted = addScreen(info.id, terminal)
     const observer = new ResizeObserver(() => {
       if (!host.current?.offsetParent) return
       try {
@@ -487,6 +492,7 @@ function XTerm({ info, visible }: { info: PtyInfo; visible: boolean }) {
       observer.disconnect()
       input.dispose()
       detach()
+      unlisted()
       terminal.dispose()
     }
   }, [info.id])

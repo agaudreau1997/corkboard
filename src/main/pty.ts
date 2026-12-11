@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import * as pty from 'node-pty'
-import type { PtyInfo, TerminalStatus } from '@shared/types'
+import { type PtyInfo, TERMINAL_SIZE, type TerminalStatus } from '@shared/types'
 import { shellLaunch, shellLine } from './shell'
 import { agentOf } from '@shared/agents'
 import { afterReport, afterTitle, foregroundGroup, type ReportedStatus, scanTitles, type TabStatus } from './termstatus'
@@ -54,7 +54,7 @@ export class PtyManager {
   create(opts: Omit<PtyInfo, 'id'> & { command?: string[]; line?: string; env?: Record<string, string> }): PtyInfo {
     const { command, line, env: extra, ...rest } = opts
     const { file, args, env } = line !== undefined ? shellLine(line, extra) : shellLaunch(command, extra)
-    const proc = pty.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 30, cwd: opts.cwd, env })
+    const proc = pty.spawn(file, args, { name: 'xterm-256color', ...TERMINAL_SIZE, cwd: opts.cwd, env })
     const info: PtyInfo = { id: randomUUID(), ...rest }
     const entry: Entry = {
       proc,
