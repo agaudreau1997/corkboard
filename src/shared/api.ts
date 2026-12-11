@@ -28,6 +28,7 @@ import type {
   ThemeSuggestion,
   UpdateStatus,
 } from './types'
+import type { ProjectArchive } from './archive'
 
 export type CorkboardApi = {
   config: {
@@ -86,6 +87,8 @@ export type CorkboardApi = {
     suggestTheme(id: string): Promise<ThemeSuggestion>
     /** Writes the board repo's CLAUDE.md (the card format) when it has none. */
     addGuide(id: string): Promise<void>
+    /** What the project has archived (boards, lists, cards, from every board), for its Archive page. */
+    archive(id: string): Promise<ProjectArchive>
     /** Takes the cards a sync renumbered off its sync status (the notice was read). */
     dismissRenumbered(id: string): Promise<void>
     /** Takes it out of the app; its folder stays. */
