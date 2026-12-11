@@ -1018,8 +1018,8 @@ code,
   flex: 0 1 auto;
 }
 
-/* The selection's bar floats at the foot of the board, over whichever view it shows, above the
-   code repo panel's row and under the tray a drag raises in the same place. */
+/* The selection's bar floats at the foot of the board, over whichever view it shows (the status
+   bar is below the board, out of its way), and under the tray a drag raises in the same place. */
 .selection-bar {
   position: absolute;
   left: 50%;
