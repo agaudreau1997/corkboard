@@ -6,7 +6,7 @@ import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelectio
 import { inOrder, reordered } from '@shared/sideorder'
 import { foldTabs, hasPlace, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
-import { type AgentDefinition, chosenAgent } from '@shared/agents'
+import { type AgentDefinition, AGENTS, chosenAgent } from '@shared/agents'
 import type {
   AgentInfo,
   AppConfig,
@@ -31,6 +31,24 @@ import type {
 import type { MenuItem } from './components/ContextMenu'
 
 export const api: CorkboardApi = (window as unknown as { corkboard: CorkboardApi }).corkboard
+
+/**
+ * The settings window's sections, in its three scopes: Corkboard's own on this machine, the
+ * project's, and the board's.
+ */
+export type SettingsSection =
+  | 'general'
+  | 'agents'
+  | 'notifications'
+  | 'project'
+  | 'colours'
+  | 'agent'
+  | 'work'
+  | 'board'
+  | 'repos'
+  | 'run'
+  | 'lists'
+  | 'flow'
 
 export type ViewMode = 'board' | 'map' | 'table'
 export type Tab = { path: string; view: ViewMode }
@@ -90,10 +108,9 @@ function loadPrefs(): UiPrefs {
 type Modal =
   /** `parent` is a board key, or `<project id>:` for a project's top level. */
   | { kind: 'newBoard'; parent: string }
-  | { kind: 'settings'; path: string }
+  /** The settings window, on one section, for a project and a board (those in front, unless named). */
+  | { kind: 'settings'; section: SettingsSection; project?: string; board?: string }
   | { kind: 'addProject' }
-  | { kind: 'appSettings' }
-  | { kind: 'projectSettings'; id: string }
   | { kind: 'deleteBoard'; path: string }
   | { kind: 'confirm'; title: string; body: string; confirm: string; onConfirm: () => void; alt?: string; onAlt?: () => void }
 
@@ -386,8 +403,12 @@ export const actions = {
       const ended = get().terminals.find(t => t.id === id)
       const replaced = (t: PtyInfo) => !!ended?.boardKey && sameRun(t, ended.boardKey, ended.repo) && t.id !== id
       if (ended?.closeOnExit || (ended?.kind === 'run' && get().terminals.some(replaced))) actions.closeTerminal(id)
-      // `claude update` finished: show the version it left.
-      if (get().terminals.find(t => t.id === id)?.title === 'claude update') void actions.refreshClaude()
+      // An agent's update (`claude update`) finished: show the version it left.
+      const title = get().terminals.find(t => t.id === id)?.title
+      if (AGENTS.some(a => a.update && title === [a.bin, ...a.update].join(' '))) {
+        void actions.refreshClaude()
+        void actions.refreshAgents(true)
+      }
     })
     api.on.syncStatus((projectId, sync) =>
       set(s => ({ projects: s.projects.map(p => (p.id === projectId ? { ...p, sync } : p)) })),
@@ -692,6 +713,34 @@ export const actions = {
 
   async updateClaude() {
     await api.claude.update(get().activeTab ?? undefined)
+  },
+
+  /** Runs an agent's own update in a terminal tab (the settings' Agents page). */
+  async updateAgent(id: string) {
+    try {
+      await api.agents.update(id, get().activeTab ?? undefined)
+      actions.toast(`Updating ${AGENTS.find(a => a.id === id)?.name ?? id} in a terminal tab`)
+    } catch (error) {
+      actions.toast((error as Error).message, 'error')
+    }
+  },
+
+  /**
+   * Opens the settings window on a section. Its project and board scopes are the ones named, else
+   * those of the board in front (a project named alone: its board in front, else its main board).
+   * The board is loaded first, its settings being its board.json.
+   */
+  async openSettings(section: SettingsSection, where: { project?: string; board?: string } = {}) {
+    const front = get().activeTab ?? undefined
+    const board =
+      where.board ??
+      (!where.project || (front && projectIdOf(front) === where.project)
+        ? front
+        : get().projects.find(p => p.id === where.project)?.mainBoard)
+    const project = where.project ?? (board ? projectIdOf(board) : undefined)
+    if (board && !get().boards[board]) await actions.loadBoard(board).catch(() => undefined)
+    // A config changed meanwhile (by another window) shows as it is.
+    set({ config: await api.config.get(), modal: { kind: 'settings', section, project, board } })
   },
 
   /**

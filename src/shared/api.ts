@@ -59,6 +59,8 @@ export type CorkboardApi = {
   /** The agent CLIs and whether this machine has each; `fresh` asks the programs again. */
   agents: {
     list(fresh?: boolean): Promise<AgentInfo[]>
+    /** Runs an agent's own update (its definition's `update`) in a terminal tab. */
+    update(id: string, boardPath?: string): Promise<PtyInfo>
   }
   /** One project per board repo; its boards are named `<project id>:<path>`. */
   projects: {

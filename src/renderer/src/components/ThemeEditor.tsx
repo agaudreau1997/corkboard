@@ -1,3 +1,7 @@
+// A project's colours as the settings window's Colours section edits them: a tile per theme, each
+// a small window in that theme's colours, and a field per base colour. Both hand the edited theme
+// back; the window keeps it, shows it on the whole window, and writes it on Save.
+
 import { useEffect, useState } from 'react'
 import {
   isEmptyTheme,
@@ -6,6 +10,7 @@ import {
   swatchColors,
   THEME_COLORS,
   THEME_PRESETS,
+  themePreview,
 } from '@shared/theme'
 import type { ProjectTheme, ThemeColor } from '@shared/types'
 
@@ -23,14 +28,48 @@ export function ThemeSwatch({ theme, title }: { theme: ProjectTheme | null | und
 const sameColors = (a: ProjectTheme, b: ProjectTheme) =>
   THEME_COLORS.every(({ key }) => normalizeHex(a.colors[key]) === normalizeHex(b.colors[key]))
 
-/** Picks a preset, or sets each base colour; `null` is the app's own colours. */
-export function ThemeEditor({
-  theme,
-  onChange,
-}: {
-  theme: ProjectTheme | null
-  onChange: (theme: ProjectTheme | null) => void
-}) {
+/**
+ * One theme's tile: a window in small (its side panel, a column, a card, the accent), drawn in the
+ * theme's own colours, which are the theme's data rather than the window's.
+ */
+function ThemeTile({ theme, name, on, onPick }: { theme: ProjectTheme | null; name: string; on: boolean; onPick: () => void }) {
+  const v = themePreview(theme)
+  return (
+    <button type="button" className={`theme-tile${on ? ' on' : ''}`} aria-pressed={on} onClick={onPick}>
+      <span className="theme-preview" style={{ background: v.bg }} aria-hidden="true">
+        <i style={{ background: v.panel }} />
+        <span>
+          <i style={{ background: v.column }} />
+          <i style={{ background: v.card }} />
+          <i style={{ background: v.accent }} />
+        </span>
+      </span>
+      {name}
+    </button>
+  )
+}
+
+/** Picks a preset, or the app's own colours (`null`). */
+export function ThemeTiles({ theme, onChange }: { theme: ProjectTheme | null; onChange: (theme: ProjectTheme | null) => void }) {
+  const pinned = Object.keys(theme?.tokens ?? {}).length
+  return (
+    <div className="theme-tiles" role="group" aria-label="Themes">
+      <ThemeTile theme={null} name="Default" on={isEmptyTheme(theme)} onPick={() => onChange(null)} />
+      {THEME_PRESETS.map(preset => (
+        <ThemeTile
+          key={preset.name}
+          theme={preset}
+          name={preset.name!}
+          on={!!theme && !pinned && sameColors(theme, preset)}
+          onPick={() => onChange(preset)}
+        />
+      ))}
+    </div>
+  )
+}
+
+/** Sets each base colour; one left unset is mixed from the others. */
+export function ThemeColors({ theme, onChange }: { theme: ProjectTheme | null; onChange: (theme: ProjectTheme | null) => void }) {
   const presetNames = new Set(THEME_PRESETS.map(p => p.name))
   const setColor = (key: ThemeColor, value: string | undefined) => {
     const colors = { ...theme?.colors }
@@ -41,31 +80,8 @@ export function ThemeEditor({
     onChange({ ...theme, name, colors })
   }
   const pinned = Object.keys(theme?.tokens ?? {}).length
-
   return (
-    <div className="field theme-editor">
-      <span>Colours</span>
-      <div className="theme-presets" role="group" aria-label="Themes">
-        <button
-          type="button"
-          className={`theme-preset${isEmptyTheme(theme) ? ' on' : ''}`}
-          onClick={() => onChange(null)}
-        >
-          <ThemeSwatch theme={null} />
-          Default
-        </button>
-        {THEME_PRESETS.map(preset => (
-          <button
-            type="button"
-            key={preset.name}
-            className={`theme-preset${theme && !pinned && sameColors(theme, preset) ? ' on' : ''}`}
-            onClick={() => onChange(preset)}
-          >
-            <ThemeSwatch theme={preset} />
-            {preset.name}
-          </button>
-        ))}
-      </div>
+    <div className="theme-editor">
       <div className="theme-colors">
         {THEME_COLORS.map(({ key, label, hint }) => (
           <ColorField
@@ -87,10 +103,6 @@ export function ThemeEditor({
           </button>
         </small>
       )}
-      <small className="muted">
-        Kept in <code>theme.json</code> at the board repo's root, so every machine shows the project in these colours.
-        The window takes them whenever one of its boards is in front.
-      </small>
     </div>
   )
 }

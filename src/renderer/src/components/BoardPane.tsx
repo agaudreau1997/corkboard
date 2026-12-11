@@ -129,7 +129,7 @@ export function BoardPane({ path }: { path: string }) {
             <button
               className="ghost"
               title={`${project.name}: its name, code folder, main board, work mode, icon and colours`}
-              onClick={() => actions.setModal({ kind: 'projectSettings', id: project.id })}
+              onClick={() => void actions.openSettings('project', { project: project.id, board: path })}
             >
               <ProjectMark project={project} always />
               Project <span className="head-word">settings</span>
@@ -138,7 +138,7 @@ export function BoardPane({ path }: { path: string }) {
           <button
             className="ghost"
             title={`${board.meta.title}: its lists, code repo and prompt notes`}
-            onClick={() => actions.setModal({ kind: 'settings', path })}
+            onClick={() => void actions.openSettings('board', { board: path })}
           >
             Board <span className="head-word">settings</span>
           </button>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentBin, agyDirs, agentOf, AGENTS, ANTIGRAVITY, chosenAgent, CLAUDE_CODE, CODEX } from '../src/shared/agents'
+import { agentBin, agentCapabilities, agyDirs, agentOf, AGENTS, ANTIGRAVITY, chosenAgent, CLAUDE_CODE, CODEX, instructionsFiles } from '../src/shared/agents'
 import { statusFromTitle } from '../src/main/termstatus'
 
 describe('agent definitions', () => {
@@ -80,5 +80,31 @@ describe("the folders an agent is handed", () => {
     const resumed = CODEX.resume!({ bin: 'codex', sessionId: 'id', dirs: ['/p/boards/game'] })
     expect(resumed).toEqual(['codex', 'resume', '--sandbox', 'workspace-write', '--add-dir', '/p/boards/game', 'id'])
     expect(CODEX.resume!({ bin: 'codex', sessionId: 'id' })).toEqual(['codex', 'resume', 'id'])
+  })
+})
+
+describe('agent capabilities', () => {
+  const on = (agent: typeof CLAUDE_CODE) => agentCapabilities(agent).filter(c => c.on).map(c => c.key)
+
+  it('reads every feature Claude Code fills in as on', () => {
+    expect(agentCapabilities(CLAUDE_CODE).every(c => c.on)).toBe(true)
+    expect(agentCapabilities(CLAUDE_CODE).find(c => c.key === 'status')?.label).toBe('Status from the companion mod')
+  })
+
+  it("turns off what an agent's definition leaves out", () => {
+    expect(on(ANTIGRAVITY)).toEqual(['resume', 'headless'])
+    expect(on(CODEX)).toEqual(['resume', 'status', 'mcp', 'headless'])
+    expect(agentCapabilities(CODEX).find(c => c.key === 'status')?.label).toBe('Status from its terminal title')
+    expect(agentCapabilities(ANTIGRAVITY).find(c => c.key === 'cloud')).toEqual({ key: 'cloud', label: 'No cloud sessions', on: false })
+  })
+
+  it('names each instructions file once, in the order of the agents', () => {
+    expect(instructionsFiles(AGENTS)).toEqual(['CLAUDE.md', 'AGENTS.md'])
+    expect(instructionsFiles([CODEX])).toEqual(['AGENTS.md'])
+  })
+
+  it('offers an update only for an agent that says how', () => {
+    expect(CLAUDE_CODE.update).toEqual(['update'])
+    expect(ANTIGRAVITY.update).toBeUndefined()
   })
 })

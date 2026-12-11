@@ -291,6 +291,20 @@ export function swatchColors(theme: ProjectTheme | null | undefined): string[] {
   return (['background', 'surface', 'accent'] as const).map(key => shownColor(theme, key))
 }
 
+/** The parts of the window a theme's tile in the settings draws, in that theme's colours. */
+export type ThemePreview = { bg: string; panel: string; column: string; card: string; accent: string }
+
+/**
+ * A theme as its tile in the settings previews it: the window's background, its side panel, a
+ * column, a card and the accent. What the theme leaves unset is the app's own, mixed from the
+ * app's base colours the way the stylesheet's shades are.
+ */
+export function themePreview(theme: ProjectTheme | null | undefined): ThemePreview {
+  const app = themeTokens({ colors: { background: DEFAULT_COLORS.background, text: DEFAULT_COLORS.text, accent: DEFAULT_COLORS.accent } })
+  const t = { ...app, ...themeTokens(theme) }
+  return { bg: t['--bg'], panel: t['--panel'], column: t['--column'], card: t['--card'], accent: t['--accent'] }
+}
+
 /** The colour a base shows as under a theme: its own, else the app's. */
 export function themeColor(theme: ProjectTheme | null | undefined, key: ThemeColor): string {
   return normalizeHex(theme?.colors[key]) ?? DEFAULT_COLORS[key]
