@@ -578,3 +578,6 @@ export type UpdateStatus = {
  * `ViewMode` of the renderer). Where its tab comes back to in the main window.
  */
 export type ProjectPlace = { project: string; board: string; view: string }
+
+/** What a window is asked to show of a board: a view, a card on it, or its project's Archive page. */
+export type BoardShow = { view?: string; card?: string; archive?: boolean }

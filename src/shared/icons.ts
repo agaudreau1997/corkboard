@@ -60,6 +60,8 @@ export const ICONS = {
   board: { filled: true, shapes: [{ rect: [1.5, 2, 3.6, 12, 1] }, { rect: [6.2, 2, 3.6, 8, 1] }, { rect: [10.9, 2, 3.6, 10, 1] }] },
   /** A window of its own: an arrow out of a box, on a project's tab. */
   window: { shapes: [{ d: 'M9 2.5h4.5V7M13.5 2.5 8 8M11.5 10v3.5h-9v-9H6' }] },
+  /** A box with its lid on: a project's Archive, in the side panel. */
+  archive: { shapes: [{ rect: [2, 3, 12, 3.5, 1] }, { d: 'M3 6.5V13h10V6.5M6.5 9h3' }] },
   /** A menu of more actions. */
   more: { filled: true, shapes: [{ circle: [3.5, 8, 1.3] }, { circle: [8, 8, 1.3] }, { circle: [12.5, 8, 1.3] }] },
 } as const satisfies Record<string, IconDef>

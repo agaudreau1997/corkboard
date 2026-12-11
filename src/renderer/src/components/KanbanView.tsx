@@ -760,7 +760,7 @@ function DragTray({ active }: { active: boolean }) {
   return (
     <div className={`drag-tray${active ? ' up' : ''}`} aria-hidden={!active}>
       <TrayZone id={ZONE_UNLIST} label="Map only (idea)" hint="Takes it off the board, keeps it on the map" icon="◇" />
-      <TrayZone id={ZONE_ARCHIVE} label="Archive" hint="Hides it; the table view still lists it" icon="▣" danger />
+      <TrayZone id={ZONE_ARCHIVE} label="Archive" hint="Hides it; the project's Archive page restores it" icon="▣" danger />
     </div>
   )
 }

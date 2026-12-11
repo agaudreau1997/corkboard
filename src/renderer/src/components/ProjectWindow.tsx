@@ -1,14 +1,15 @@
 // A project in a window of its own: its tab's content (the board, map or table in front, the card
-// it has open, the code repo panel) under a slim header with the project's name and *Back in the
-// window*. It is a renderer of its own, with a store of its own (`bootProject` in state.ts), and no
+// it has open, the code repo panel, its Archive page) under a slim header with the project's name
+// and *Back in the window*. It is a renderer of its own, with a store of its own (`bootProject` in state.ts), and no
 // side panel, tab bar or sessions: those stay in the main window. Its boards change as the main
 // window's do, from the same events, and a board of another project opened from here is shown in
 // the main window. Closing it, or *Back in the window*, gives the main window its tab back.
 
 import { useEffect } from 'react'
 import { useBoardKeys } from '../App'
-import { PROJECT, useStore } from '../state'
+import { archiveInFront, PROJECT, useStore } from '../state'
 import { useProjectTheme } from '../theme'
+import { ArchivePage } from './ArchivePage'
 import { BoardPane } from './BoardPane'
 import { CardDetail } from './CardDetail'
 import { ContextMenuHost } from './ContextMenu'
@@ -18,6 +19,7 @@ import { ProjectMark } from './ProjectMark'
 export function ProjectWindow() {
   const config = useStore(s => s.config)
   const activeTab = useStore(s => s.activeTab)
+  const archive = useStore(archiveInFront)
   const project = useStore(s => s.projects.find(p => p.id === PROJECT))
   const toast = useStore(s => s.toast)
   useProjectTheme(PROJECT ?? undefined)
@@ -39,7 +41,9 @@ export function ProjectWindow() {
         </button>
       </header>
       <div className="workspace">
-        {activeTab ? (
+        {archive ? (
+          <ArchivePage project={archive} />
+        ) : activeTab ? (
           <BoardPane key={activeTab} path={activeTab} />
         ) : (
           <div className="empty-state">

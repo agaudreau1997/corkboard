@@ -5,8 +5,9 @@ import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import { sessionProject } from '@shared/sessions'
 import { inOrder } from '@shared/sideorder'
 import { projectTab } from '@shared/tabs'
-import type { BoardNode, ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
-import { actions, api, flatten, projectIdOf, sessionInFront, useStore } from '../state'
+import { archiveCount } from '@shared/archive'
+import type { ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
+import { actions, api, archiveInFront, projectIdOf, sessionInFront, useStore } from '../state'
 import { untangleCards } from '../tackle'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
@@ -140,20 +141,19 @@ function syncText(sync: SyncStatus): string {
 /**
  * A project: one board repo, its sync state, and the sessions opened for it below it. Its boards
  * aren't listed: the row is the way in to its main board, whose flow holds the child boards (and
- * the board header's *Boards* menu every one of them). The arrow folds the sessions, and only it.
+ * the board header's *Boards* menu every one of them). The arrow folds the sessions and
+ * the *Archive* entry, and only them.
  */
 function ProjectRow({ project }: { project: ProjectNode }) {
   const folded = useStore(s => s.foldedProjects.includes(project.id))
   const lastCommit = useStore(s => (s.lastCommit?.projectId === project.id ? s.lastCommit : null))
   const declined = useStore(s => s.noGuide.includes(project.id))
-  // In front: the project's tab is, and no session is.
-  const active = useStore(s => !!s.activeTab && projectIdOf(s.activeTab) === project.id && !sessionInFront(s))
+  // In front: the project's tab is, and no session is, nor its Archive page.
+  const active = useStore(s => !!s.activeTab && projectIdOf(s.activeTab) === project.id && !sessionInFront(s) && !archiveInFront(s))
   const open = useStore(s => s.tabs.some(t => projectIdOf(t.path) === project.id))
   const away = useStore(s => !!s.projectsOut[project.id])
-  const sessions = useStore(s => s.terminals.some(t => sessionProject(t) === project.id))
   const drag = useReorderable(project.id)
   const main = project.boards.find(b => b.path === project.mainBoard)
-  const archived = flatten(project.boards).filter(b => b.archivedSelf)
   const offer = !project.guide && !declined
   const tip = [
     main ? `Opens ${main.title} (${main.key}), the main board` : undefined,
@@ -187,7 +187,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
         onContextMenu={e => openContextMenu(e, projectMenu(project))}
       >
         {drag.handle}
-        <Twisty open={!folded} hidden={!sessions && !archived.length && !offer && !!main} onToggle={toggle} />
+        <Twisty open={!folded} onToggle={toggle} />
         <ProjectMark project={project} title={project.icon ? undefined : `Colours: ${project.theme?.name ?? 'custom'}`} />
         <span className="project-name">{project.name}</span>
         {away && (
@@ -211,7 +211,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
       {!folded && (
         <div role="group">
           <SessionList project={project.id} />
-          {archived.length > 0 && <ArchivedBoards project={project} boards={archived} />}
+          <ArchiveEntry project={project.id} />
           {/* A project added now always has its main board: only a repo emptied by hand, or made
               by an older build, has none and needs this way in. */}
           {!project.boards.length && (
@@ -339,62 +339,24 @@ function SessionRow({ info }: { info: PtyInfo }) {
 
 
 /**
- * A project's archived boards, folded under one row at the end of its boards: each opens in the
- * table view (the only view an archived board has) and its menu restores it. A child board
- * archived along with its parent isn't listed: it comes back with the parent. Kept minimal on
- * purpose; the side panel's redesign is to replace it.
+ * A project's *Archive*, after its sessions: what it has archived, counted, and a click away on
+ * its Archive page, in the project's tab.
  */
-function ArchivedBoards({ project, boards }: { project: ProjectNode; boards: BoardNode[] }) {
-  const key = `${project.id}:#archived`
-  const expanded = useStore(s => s.expanded.includes(key))
-  const activeTab = useStore(s => s.activeTab)
-  const label = (node: BoardNode) => {
-    // Its path under the project, by the boards' titles: where it would come back.
-    const parts = node.path.slice(node.path.indexOf(':') + 1).split('/')
-    const at = (i: number) => flatten(project.boards).find(b => b.path === `${project.id}:${parts.slice(0, i + 1).join('/')}`)
-    return parts.map((p, i) => at(i)?.title ?? p).join(' / ')
-  }
+function ArchiveEntry({ project }: { project: string }) {
+  const count = useStore(s => archiveCount(s.archives[project]))
+  const active = useStore(s => archiveInFront(s) === project)
   return (
-    <div role="treeitem" aria-expanded={expanded} className="archived-boards">
-      <div
-        className="tree-row archived-row"
-        style={{ paddingLeft: 8 + 14 }}
-        onClick={() => actions.toggleExpanded(key)}
-        title="Archived boards keep their folder, key and cards; open one to see it in the table view"
-      >
-        <Twisty open={expanded} onToggle={() => actions.toggleExpanded(key)} />
-        <span className="tree-title">Archived boards ({boards.length})</span>
-      </div>
-      {expanded && (
-        <div role="group">
-          {boards.map(node => (
-            <div
-              key={node.path}
-              role="treeitem"
-              className={`tree-row archived-board${activeTab === node.path ? ' active' : ''}`}
-              style={{ paddingLeft: 8 + 2 * 14 }}
-              onClick={() => void actions.openBoard(node.path, 'table')}
-              onContextMenu={e => openContextMenu(e, archivedBoardMenu(node))}
-              title={`${node.path.slice(node.path.indexOf(':') + 1)} (${node.key})`}
-            >
-              <span className="tree-icon">▦</span>
-              <span className="tree-title">{label(node)}</span>
-              <span className="tree-count">{node.cardCount}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <button
+      className={`archive-entry${active ? ' active' : ''}`}
+      data-archive={project}
+      title="The project's archived boards, lists and cards, each with Restore"
+      onClick={() => void actions.showArchive(project)}
+    >
+      <Icon name="archive" />
+      <span className="archive-label">Archive</span>
+      <span className="tree-count">{count}</span>
+    </button>
   )
-}
-
-function archivedBoardMenu(node: BoardNode): MenuItem[] {
-  return [
-    { label: 'Open table', onSelect: () => void actions.openBoard(node.path, 'table') },
-    { label: 'Copy key', hint: node.key, onSelect: () => actions.copy(node.key) },
-    'separator',
-    { label: 'Restore', onSelect: () => void actions.archiveBoard(node.path, false) },
-  ]
 }
 
 const renumberText = (r: Renumber) => `${r.from}, made here, is now ${r.to}: another machine had made a card under ${r.from} too.`

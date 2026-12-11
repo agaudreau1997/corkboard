@@ -35,6 +35,7 @@ const api: CorkboardApi = {
     setSettings: (id, patch) => invoke('projects:setSettings', id, patch),
     suggestTheme: id => invoke('projects:suggestTheme', id),
     addGuide: id => invoke('projects:addGuide', id),
+    archive: id => invoke('projects:archive', id),
     dismissRenumbered: id => invoke('projects:dismissRenumbered', id),
     remove: id => invoke('projects:remove', id),
     pickFolder: title => invoke('projects:pickFolder', title),

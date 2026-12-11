@@ -17,6 +17,7 @@ import type {
   NotifyConfig,
   ProjectNode,
   ProjectPlace,
+  BoardShow,
   ProjectSettingsPatch,
   ProjectTheme,
   PtyInfo,
@@ -29,6 +30,7 @@ import type {
   ThemeSuggestion,
   UpdateStatus,
 } from './types'
+import type { ProjectArchive } from './archive'
 
 export type CorkboardApi = {
   config: {
@@ -87,6 +89,8 @@ export type CorkboardApi = {
     suggestTheme(id: string): Promise<ThemeSuggestion>
     /** Writes the board repo's CLAUDE.md (the card format) when it has none. */
     addGuide(id: string): Promise<void>
+    /** What the project has archived (boards, lists, cards, from every board), for its Archive page. */
+    archive(id: string): Promise<ProjectArchive>
     /** Takes the cards a sync renumbered off its sync status (the notice was read). */
     dismissRenumbered(id: string): Promise<void>
     /** Takes it out of the app; its folder stays. */
@@ -204,8 +208,11 @@ export type CorkboardApi = {
     projects(): Promise<ProjectPlace[]>
     /** A project window went to another board or view (its tab comes back there). */
     moved(place: ProjectPlace): void
-    /** Shows a board (and a card on it) in the window its project is in, brought to the front. */
-    show(boardPath: string, opts?: { view?: string; card?: string }): Promise<void>
+    /**
+     * Shows a board (a card on it, or its project's Archive page) in the window its project is in,
+     * brought to the front.
+     */
+    show(boardPath: string, opts?: BoardShow): Promise<void>
   }
   run: {
     /**
@@ -263,7 +270,7 @@ export type CorkboardApi = {
      * A board to show in this window, and a card on it: a session asked for one (the `show_card`
      * tool), or another window opened one of this window's project.
      */
-    showCard(cb: (boardPath: string, id?: string, view?: string) => void): () => void
+    showCard(cb: (boardPath: string, opts: BoardShow) => void): () => void
     /** A project's own window closed: its tab comes back to the main window, at this place. */
     projectDocked(cb: (place: ProjectPlace) => void): () => void
     updateStatus(cb: (status: UpdateStatus) => void): () => void

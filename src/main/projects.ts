@@ -5,6 +5,7 @@ import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { AGENTS_GUIDE_FILE, agentsPointer, BOARD_GUIDE_FILE, boardGuide } from '@shared/boardguide'
 import { slugify } from '@shared/cardfile'
+import { projectArchive, type ProjectArchive } from '@shared/archive'
 import { mainBoardOf, patchSettings } from '@shared/project'
 import type {
   BoardDelta,
@@ -147,6 +148,11 @@ export class Project {
 
   board(rel: string): LoadedBoard {
     return { ...this.store.board(rel), path: this.key(rel) }
+  }
+
+  /** What the project has archived, by board key, for its Archive page. */
+  archive(): ProjectArchive {
+    return projectArchive(this.store.allBoards().map(b => ({ ...b, path: this.key(b.path) })))
   }
 
   keyedDelta(delta: BoardDelta): BoardDelta {

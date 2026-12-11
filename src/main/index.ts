@@ -17,6 +17,7 @@ import type {
   DiscussIn,
   NewProject,
   NotifyConfig,
+  BoardShow,
   ProjectConfig,
   ProjectSettingsPatch,
   ProjectPlace,
@@ -519,6 +520,11 @@ function registerIpc(): void {
     await project.addGuide()
     broadcast('boards:treeChanged')
   })
+  ipcMain.handle('projects:archive', (_e, id: string) => {
+    const project = projects.get(id)
+    if (!project) throw new Error(`No project ${id}`)
+    return project.archive()
+  })
   ipcMain.handle('projects:dismissRenumbered', async (_e, id: string) => {
     projects.get(id)?.sync.dismissRenumbered()
   })
@@ -826,7 +832,7 @@ function registerIpc(): void {
   ipcMain.handle('windows:raiseProject', (_e, id: string) => projectWindows.raise(id))
   ipcMain.handle('windows:projects', () => projectWindows.list())
   ipcMain.on('windows:moved', (e, place: ProjectPlace) => projectWindows.moved(e.sender, place))
-  ipcMain.handle('windows:show', (_e, key: string, opts?: { view?: string; card?: string }) => showBoard(key, opts))
+  ipcMain.handle('windows:show', (_e, key: string, opts?: BoardShow) => showBoard(key, opts))
   ipcMain.handle('pty:running', (_e, id: string) => ptys.running(id))
 
   const open = (url: string) => shell.openExternal(url)
@@ -1015,16 +1021,16 @@ function openProjectWindow(place: ProjectPlace): BrowserWindow {
 }
 
 /**
- * Shows a board, and a card on it, in the window its project is in (its own, else the main
- * window), and brings that window to the front.
+ * Shows a board (a card on it, or its project's Archive page) in the window its project is in (its
+ * own, else the main window), and brings that window to the front.
  */
-function showBoard(key: string, opts: { view?: string; card?: string } = {}): void {
+function showBoard(key: string, opts: BoardShow = {}): void {
   const target = windowFor(key.slice(0, key.indexOf(':')))
   if (!target) return
   if (target.isMinimized()) target.restore()
   target.show()
   target.focus()
-  target.webContents.send('card:show', key, opts.card, opts.view)
+  target.webContents.send('card:show', key, opts)
 }
 
 /**
