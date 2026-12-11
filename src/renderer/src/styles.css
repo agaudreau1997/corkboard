@@ -3793,6 +3793,16 @@ select.quiet {
   color: var(--text-2);
 }
 
+/* The session's permission mode, in the footer's words: a click switches it, as Shift+Tab does. */
+.composer .mode {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: transparent;
+}
+
 /* A 28px square with a 14px arrow, the height of the row's text and hints: an icon with no size of
    its own would fill the button, and the button the row. */
 .composer .send {

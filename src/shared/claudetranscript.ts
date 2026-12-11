@@ -19,9 +19,13 @@
 // - `system` lines end a turn (`turn_duration`), mark a compaction (`compact_boundary`), or carry an
 //   error; the rest are notices.
 // - `isSidechain` lines are a subagent's own, folded into its tool call.
+// - The permission mode is in `permission-mode` lines (`{"type":"permission-mode","permissionMode":
+//   "auto"}`, written as the session starts and again with each turn's bookkeeping) and on the
+//   person's lines (`permissionMode`). A switch with Shift+Tab writes nothing until the next turn
+//   (tried with 2.1.332): the view reads the TUI's footer for it (`readClaudeMode`).
 
 import type { ToolEvent, ToolKind, ToolPermission, TranscriptEvent, TranscriptParser } from './transcript'
-import { capLines, firstLine, LineSplitter } from './transcript'
+import { capLines, firstLine, LineSplitter, SettingsTracker } from './transcript'
 
 /** Calls whose result is still to come that the parser remembers (an interrupted turn leaves some). */
 const MAX_OPEN = 200
@@ -45,6 +49,7 @@ type Line = {
   message?: { content?: unknown }
   toolUseResult?: unknown
   permissionDecision?: { decision?: unknown; source?: unknown }
+  permissionMode?: unknown
 }
 
 // What Claude Code wraps the text it puts in the person's turn in: never the person's own words.
@@ -52,7 +57,7 @@ const INJECTED =
   /^\s*<(system-reminder|local-command-[\w-]+|bash-stdout|bash-stderr|task-notification|ci-monitor-event|ide_[\w-]+|scheduled-task|artifact-content[\w-]*|command-message|command-args)\b/
 // A line whose type is a bookkeeping one, told from its start without parsing it: most of a long
 // transcript's bytes are these (`api-request-blob` lines reach a megabyte).
-const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system")/
+const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system"|permission-mode")/
 const INTERRUPTED = /^\[Request interrupted by user( for tool use)?\]/
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -144,6 +149,7 @@ export function claudeTranscriptParser(): TranscriptParser {
   let cwd = ''
   let prompted = false
   let count = 0
+  const settings = new SettingsTracker()
 
   /** An id for an event that has none of its own: the line's, with the block's place in it. */
   const idOf = (line: Line, i: number) => (str(line.uuid) ? `${str(line.uuid)}:${i}` : `n${count++}`)
@@ -300,6 +306,10 @@ export function claudeTranscriptParser(): TranscriptParser {
         if (!obj(line) || line.isSidechain === true) continue
         if (str(line.cwd)) cwd = str(line.cwd)
         try {
+          if (line.type === 'permission-mode' || line.type === 'user') {
+            const changed = settings.set({ mode: str(line.permissionMode) })
+            if (changed) out.push(changed)
+          }
           if (line.type === 'user') user(line, out)
           else if (line.type === 'assistant') assistant(line, out)
           else if (line.type === 'system') system(line, out)

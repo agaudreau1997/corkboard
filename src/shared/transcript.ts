@@ -64,6 +64,7 @@ export type TranscriptEvent =
   | (Base & { t: 'note'; kind: 'compact' | 'interrupt'; text: string })
   /** The agent finished its turn and waits for the person, after `ms` of work when it said. */
   | (Base & { t: 'turn'; ms?: number })
+  | SettingsEvent
 
 /** Turns a transcript's text into events, kept between calls: feed it the file as it is read. */
 export type TranscriptParser = {
@@ -99,6 +100,8 @@ export type TranscriptSnapshot = {
   events: TranscriptEvent[]
   /** Events left out before the first one, for a long session (an *earlier events* note). */
   earlier: number
+  /** How the session runs, as the transcript last said: kept aside from `events` (`EventLog`). */
+  settings?: SettingsEvent
 }
 
 /**
@@ -127,8 +130,15 @@ export class EventLog {
 
   constructor(private cap = Infinity) {}
 
+  /** The latest settings: kept aside, so the cap never lets them go and they are no line of the conversation. */
+  settings?: SettingsEvent
+
   apply(events: TranscriptEvent[]): void {
     for (const event of events) {
+      if (event.t === 'settings') {
+        this.settings = event
+        continue
+      }
       if (this.gone.delete(event.id)) continue
       this.kept.set(event.id, event)
       while (this.kept.size > this.cap) {
@@ -145,10 +155,17 @@ export class EventLog {
     this.kept.clear()
     this.gone.clear()
     this.earlier = 0
+    this.settings = undefined
   }
 
   snapshot(): TranscriptSnapshot {
-    return { events: [...this.kept.values()], earlier: this.earlier }
+    return { events: [...this.kept.values()], earlier: this.earlier, ...(this.settings ? { settings: this.settings } : {}) }
+  }
+
+  /** Everything kept, the settings included, as upserts that rebuild it (for a file read again). */
+  all(): TranscriptEvent[] {
+    const events = [...this.kept.values()]
+    return this.settings ? [...events, this.settings] : events
   }
 }
 
@@ -185,5 +202,43 @@ export class LineSplitter {
     }
     this.carry = all.slice(end + 1)
     return all.slice(0, end).split('\n')
+  }
+}
+
+// How a session runs: its permission mode, its model and how hard it thinks. They aren't lines of
+// the conversation but what the composer's status row says, so a parser sends them as one
+// `settings` event, upserted whenever one changes, which every `EventLog` keeps aside from the
+// others: the latest is there however long the session grows.
+
+/**
+ * How a session runs, as its transcript last said. A field is left out until the transcript holds
+ * it; once it does, every later settings event carries it too.
+ */
+export type SessionSettings = {
+  /**
+   * The permission mode, by the agent's own name for it: Claude Code's `manual`, `acceptEdits`,
+   * `plan`, `auto`, ...; Codex's collaboration mode, `default` or `plan`.
+   */
+  mode?: string
+}
+
+/** The session's settings: one event, its id always `settings`, the latest replacing the one before. */
+export type SettingsEvent = Base & { t: 'settings' } & SessionSettings
+
+/**
+ * A parser's settings so far: `set` merges what a line said, and answers the event to send when
+ * that changed something (none when it didn't).
+ */
+export class SettingsTracker {
+  private now: SessionSettings = {}
+
+  set(change: SessionSettings): SettingsEvent | undefined {
+    let changed = false
+    for (const [key, value] of Object.entries(change) as [keyof SessionSettings, string | undefined][]) {
+      if (!value || this.now[key] === value) continue
+      this.now = { ...this.now, [key]: value }
+      changed = true
+    }
+    return changed ? { id: 'settings', t: 'settings', ...this.now } : undefined
   }
 }

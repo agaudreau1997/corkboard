@@ -21,9 +21,12 @@
 // - `turn_aborted` (a turn interrupted) is in Codex's protocol but wasn't seen in a capture: it is
 //   read as an interrupt note, carefully, and nothing else is assumed of it.
 // - The session's folder, for paths shown from it, is the first line's `cwd`.
+// - `thread_settings_applied` (as the session starts, and when a turn's settings change) holds the
+//   collaboration mode (`default` or `plan`, which Shift+Tab switches) as the session's mode. A
+//   switch is written with the next turn, not as it is made.
 
 import type { ToolEvent, TranscriptEvent, TranscriptParser } from './transcript'
-import { capLines, firstLine, LineSplitter } from './transcript'
+import { capLines, firstLine, LineSplitter, SettingsTracker } from './transcript'
 
 type Item = { type?: unknown; id?: unknown; [k: string]: unknown }
 type Payload = { type?: unknown; item?: unknown; [k: string]: unknown }
@@ -72,6 +75,7 @@ export function codexTranscriptParser(): TranscriptParser {
   let cwd = ''
   let prompted = false
   let count = 0
+  const settings = new SettingsTracker()
 
   const rel = (p: string) => {
     for (const sep of ['/', '\\']) if (cwd && p.startsWith(cwd + sep)) return p.slice(cwd.length + 1)
@@ -181,8 +185,11 @@ export function codexTranscriptParser(): TranscriptParser {
         return
       }
       case 'thread_settings_applied': {
-        const dir = str(obj(p.thread_settings)?.cwd)
+        const thread = obj(p.thread_settings)
+        const dir = str(thread?.cwd)
         if (dir) cwd = dir
+        const changed = settings.set({ mode: str(obj(thread?.collaboration_mode)?.mode) })
+        if (changed) out.push(changed)
         return
       }
       case 'task_complete': {

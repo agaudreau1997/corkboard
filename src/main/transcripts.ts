@@ -177,7 +177,7 @@ export class TranscriptTail {
         if (!reset && events.length) this.opts.onEvents(events, false)
         if (this.offset === size) size = (await handle.stat()).size
       }
-      if (reset) this.opts.onEvents(this.log.snapshot().events, true)
+      if (reset) this.opts.onEvents(this.log.all(), true)
     } finally {
       await handle.close()
     }

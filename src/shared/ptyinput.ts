@@ -105,6 +105,40 @@ export function askEvidence(tool: Pick<ToolEvent, 'kind' | 'name' | 'title'>): s
   return undefined
 }
 
+/** The modes Claude Code's footer names, by its words for them, and the mode's own name. */
+const FOOTER_MODES: Record<string, string> = {
+  'manual mode': 'manual',
+  'accept edits': 'acceptEdits',
+  'plan mode': 'plan',
+  'auto mode': 'auto',
+  'bypass permissions': 'bypassPermissions',
+}
+const FOOTER_MODE = /^\s{0,4}(?:⏸|⏵⏵|⏵)\s+(.+?) on(?:\s|$)/
+const SHORTCUTS = /^\s{0,4}\? for shortcuts\b/
+
+/**
+ * The permission mode Claude Code's footer shows, by the mode's own name (`acceptEdits`), or
+ * undefined when the screen doesn't end with that footer as it is known. Shift+Tab switches the
+ * mode without a line in the transcript, so the footer is where a switch shows at once. It is the
+ * row under the prompt box's bottom edge: `⏵⏵ accept edits on (shift+tab to cycle)`, `⏸ manual
+ * mode on · ? for shortcuts` (2.1.332); a build whose default mode has no words shows only `? for
+ * shortcuts` there. Words not in the list (a row half drawn, a mode not known here) are no match.
+ */
+export function readClaudeMode(rows: string[]): string | undefined {
+  const lines = rows.map(r => r.replace(/\s+$/, ''))
+  let end = lines.length
+  while (end > 0 && !lines[end - 1]) end--
+  let rule = end - 1
+  while (rule >= 0 && rule >= end - 4 && !RULE.test(lines[rule])) rule--
+  if (rule < 0 || rule < end - 4) return undefined
+  const footer = lines.slice(rule + 1, end)
+  for (const line of footer) {
+    const words = FOOTER_MODE.exec(line)?.[1]
+    if (words) return FOOTER_MODES[words]
+  }
+  return footer.some(l => SHORTCUTS.test(l)) ? 'default' : undefined
+}
+
 /**
  * The key that answers `option`, if the menu on screen now still has it, under the same digit and
  * label: read again right before a key is sent, so what was clicked is what gets answered.

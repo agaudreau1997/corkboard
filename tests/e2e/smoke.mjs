@@ -586,6 +586,22 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     check(!!(await until(() => sent().endsWith('\r\x1b'))), 'Esc reaches the agent as ESC')
     await page.keyboard.press('Shift+Tab')
     check(!!(await until(() => sent().endsWith('\x1b\x1b[Z'))), 'Shift+Tab as its key')
+    // The mode: the transcript's until the screen shows one, then the footer's, which a switch
+    // reaches at once (Claude Code 2.1.332's footer under its prompt box).
+    const mode = composer.locator('.mode')
+    appendFileSync(file, JSON.stringify({ type: 'permission-mode', permissionMode: 'plan', sessionId }) + '\n')
+    check(!!(await until(async () => (await mode.textContent()) === 'plan mode')), `the composer shows the transcript's mode (${await mode.textContent()})`)
+    const footer = words => writeFileSync(ptyScreen, ['─'.repeat(60), '❯ ', '─'.repeat(60), `  ${words} · ← 1 agent`].join('\n'))
+    footer('⏸ manual mode on · ? for shortcuts')
+    check(!!(await until(async () => (await mode.textContent()) === 'manual mode')), `then the one the terminal's footer shows (${await mode.textContent()})`)
+    await box.click()
+    await page.keyboard.press('Shift+Tab')
+    check(!!(await until(() => sent().endsWith('\x1b[Z\x1b[Z'))), 'Shift+Tab switches it')
+    footer('⏵⏵ accept edits on (shift+tab to cycle)')
+    check(!!(await until(async () => (await mode.textContent()) === 'accept edits')), `and the new mode shows as the footer changes (${await mode.textContent()})`)
+    await mode.click()
+    check(!!(await until(() => sent().endsWith('\x1b[Z\x1b[Z\x1b[Z'))), 'a click on the mode switches it too')
+    await box.click()
     await page.keyboard.press('/')
     check(
       !!(await until(async () => sent().endsWith('\x1b[Z/') && (await conv.count()) === 0)) && (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',

@@ -41,7 +41,8 @@ import {
 import { agentOf } from '@shared/agents'
 import type { IconName } from '@shared/icons'
 import { answerKey, askEvidence, type AskMenu, type AskOption, KEYS, pasteInput, readAskMenu } from '@shared/ptyinput'
-import { EventLog, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
+import { modeName } from '@shared/sessionsettings'
+import { EventLog, type SessionSettings, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { onScreen, screenRows } from '../screens'
 import { api, useStore } from '../state'
@@ -57,6 +58,8 @@ type Transcript = {
   loaded: boolean
   /** The session's tab ended: nothing more comes. */
   ended: boolean
+  /** How the session runs, as the transcript last said. */
+  settings?: SessionSettings
 }
 
 /** Follows a session's transcript while the view is mounted. */
@@ -74,8 +77,8 @@ function useTranscript(info: PtyInfo, exited: boolean): Transcript {
     // Updates heard before the first events came: applied on top of them (upserts, so twice is once).
     let early: TranscriptUpdate[] | null = []
     const show = (loaded: boolean) => {
-      const { events, earlier } = log.snapshot()
-      setState({ events, earlier: before + earlier, loaded, ended })
+      const { events, earlier, settings } = log.snapshot()
+      setState({ events, earlier: before + earlier, loaded, ended, settings })
     }
     const off = api.on.transcript(update => {
       if (!live || update.sessionId !== sessionId) return
@@ -97,6 +100,7 @@ function useTranscript(info: PtyInfo, exited: boolean): Transcript {
         if (!live) return
         if (snapshot) {
           log.apply(snapshot.events)
+          if (snapshot.settings) log.apply([snapshot.settings])
           before = snapshot.earlier
         }
         for (const update of early ?? []) {
@@ -230,7 +234,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
           {transcript.ended && <div className="ev-note conv-ended">The session ended: this is the whole conversation</div>}
         </div>
       </div>
-      <Composer info={info} status={status} ended={exited || transcript.ended} onTerminal={onTerminal} />
+      <Composer info={info} status={status} ended={exited || transcript.ended} settings={transcript.settings} onTerminal={onTerminal} />
     </div>
   )
 }
@@ -290,6 +294,35 @@ const STATUS_TEXT: Record<TerminalStatus, string> = {
   shell: 'not running',
 }
 
+/**
+ * The permission mode the session's terminal shows, for an agent whose TUI shows it
+ * (`modeOnScreen`): read as the screen changes, and kept while it can't be read (a dialog over the
+ * footer, a row half drawn), until the agent stops running.
+ */
+function useScreenMode(id: string, read: ((rows: string[]) => string | undefined) | undefined, runs: boolean): string | undefined {
+  const [mode, setMode] = useState<string>()
+  useEffect(() => {
+    setMode(undefined)
+    if (!read || !runs) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const look = () => {
+      timer = undefined
+      const rows = screenRows(id)
+      const now = rows && read(rows)
+      if (now) setMode(now)
+    }
+    look()
+    const off = onScreen(id, () => {
+      if (!timer) timer = setTimeout(look, 60)
+    })
+    return () => {
+      off()
+      clearTimeout(timer)
+    }
+  }, [id, read, runs])
+  return mode
+}
+
 /** A message typed and not sent yet, per session: kept while another view shows. */
 const drafts = new Map<string, string>()
 
@@ -297,12 +330,22 @@ const drafts = new Map<string, string>()
  * The foot of the column: a message box that types into the session's terminal, with the agent and
  * how it stands. Off, saying why, once the session ended or while its terminal is at its shell.
  */
-function Composer({ info, status, ended, onTerminal }: { info: PtyInfo; status: TerminalStatus | undefined; ended: boolean; onTerminal: () => void }) {
+type ComposerProps = {
+  info: PtyInfo
+  status: TerminalStatus | undefined
+  ended: boolean
+  settings: SessionSettings | undefined
+  onTerminal: () => void
+}
+
+function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) {
   const agent = agentOf(info.agent)
   const [text, setText] = useState(() => drafts.get(info.id) ?? '')
   const [held, setHeld] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const runs = !ended && agentRuns(status)
+  // The screen's mode, which a Shift+Tab reaches at once; else the transcript's, a turn behind.
+  const mode = useScreenMode(info.id, agent.modeOnScreen, runs) ?? settings?.mode
   const edit = (value: string) => {
     setText(value)
     setHeld(false)
@@ -389,7 +432,21 @@ function Composer({ info, status, ended, onTerminal }: { info: PtyInfo; status: 
               </button>
             </span>
           ) : (
-            <span className="hint">Esc interrupts · / for commands · Shift+Tab for the mode</span>
+            <span className="hint">Esc interrupts · / for commands{mode ? '' : ' · Shift+Tab for the mode'}</span>
+          )}
+          {mode && runs && (
+            <button
+              type="button"
+              className="mode"
+              data-mode={mode}
+              title="The permission mode: Shift+Tab, or a click, switches to the next"
+              onClick={() => {
+                key(KEYS.shiftTab)
+                box.current?.focus()
+              }}
+            >
+              {modeName(mode)}
+            </button>
           )}
           <button type="submit" className="send" aria-label="Send" title="Send (Enter); Shift+Enter for a new line" disabled={!runs || !text.trim()}>
             <Icon name="arrow-up" />

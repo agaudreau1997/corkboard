@@ -11,6 +11,7 @@
 
 import { claudeTranscriptParser } from './claudetranscript'
 import { codexTranscriptParser } from './codextranscript'
+import { readClaudeMode } from './ptyinput'
 import type { TranscriptSource } from './transcript'
 import type { AppConfig, TerminalStatus } from './types'
 
@@ -107,6 +108,11 @@ export type AgentDefinition = {
   update?: string[]
   /** Where it writes a session's transcript, and how to read it. None: no rich view, the terminal only. */
   transcript?: TranscriptSource
+  /**
+   * The permission mode its TUI shows on screen (`rows`, top to bottom), by the mode's own name,
+   * or undefined when it can't be read. None: the rich view shows the transcript's mode alone.
+   */
+  modeOnScreen?: (rows: string[]) => string | undefined
 }
 
 /**
@@ -167,6 +173,7 @@ export const CLAUDE_CODE: AgentDefinition = {
     isFile: (name, sessionId) => name === `${sessionId}.jsonl`,
     parser: claudeTranscriptParser,
   },
+  modeOnScreen: readClaudeMode,
 }
 
 /** Each folder as its own `--add-dir`, for a CLI whose flag takes one folder and repeats. */
