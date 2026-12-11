@@ -225,6 +225,12 @@ export function diverged(status: Pick<RepoStatus, 'branch' | 'upstream' | 'ahead
  * replaces it. A fetch now and then (when the tab opens and on focus, never more than every few
  * minutes) keeps *behind* meaningful; one that fails (offline, a credential the helper lacks) is
  * not tried again in the background, where it could only fail quietly or prompt.
+ *
+ * A session's Changes view follows its folders with one of its own (`workTree`): that one also
+ * watches the folders its tracked files are in, since an edit touches no git file, and tells of
+ * every change (`onChange`), not only one to the statuses: a file edited twice changes no count.
+ * Those folders are watched one by one rather than the whole tree recursively, which would also
+ * watch every folder of an ignored `node_modules`; a new folder shows once something else wakes it.
  */
 export class CodeRepoWatch {
   private watchers: FSWatcher[] = []
@@ -240,6 +246,7 @@ export class CodeRepoWatch {
     private onStatus: (key: string, statuses: RepoStatus[]) => void,
     private fetchEveryMs = 5 * 60_000,
     private debounceMs = 250,
+    private options: { workTree?: boolean; onChange?: (key: string) => void } = {},
   ) {}
 
   /** Watches a board's code repos (none: stops watching); answers where those that are git repos stand. */
@@ -253,10 +260,12 @@ export class CodeRepoWatch {
       this.stop()
       this.repos = repos
       const dirs = (await Promise.all(repos.map(r => gitDirs(r.path)))).flat()
+      if (this.options.workTree) dirs.push(...(await Promise.all(repos.map(r => workTreeDirs(r.path)))).flat())
       if (generation !== this.generation) return []
       for (const [dir, recursive] of dirs) {
         try {
-          const watcher = watch(dir, { recursive }, () => this.changed())
+          // A worktree's root holds `.git`, which git's own writes would wake for nothing.
+          const watcher = watch(dir, { recursive }, (_event, file) => file !== '.git' && this.changed())
           watcher.on('error', () => {})
           this.watchers.push(watcher)
         } catch {
@@ -295,6 +304,7 @@ export class CodeRepoWatch {
   private async send(): Promise<void> {
     const { key, repos } = this
     if (!key || !repos.length) return
+    this.options.onChange?.(key)
     const statuses = await statusesOf(repos)
     if (key !== this.key || repos !== this.repos) return
     const text = JSON.stringify(statuses)
@@ -325,6 +335,24 @@ export type WatchedRepo = { name: string; path: string }
 async function statusesOf(repos: WatchedRepo[]): Promise<RepoStatus[]> {
   const statuses = await Promise.all(repos.map(r => repoStatus(r.path, r.name).catch(() => null)))
   return statuses.filter((s): s is RepoStatus => !!s)
+}
+
+/** The most working-tree folders a watch follows in one repo. */
+const MAX_WORKTREE_DIRS = 2000
+
+/** The folders of a repo's working tree that hold tracked files, the root first, none recursive. */
+async function workTreeDirs(repo: string): Promise<[string, boolean][]> {
+  try {
+    const files = (await git(repo, ['--no-optional-locks', 'ls-files', '-z'])).split('\0').filter(Boolean)
+    const dirs = new Set<string>([''])
+    for (const file of files) {
+      for (let dir = path.posix.dirname(file); dir !== '.' && !dirs.has(dir); dir = path.posix.dirname(dir)) dirs.add(dir)
+      if (dirs.size >= MAX_WORKTREE_DIRS) break
+    }
+    return [...dirs].map(dir => [path.join(repo, dir), false])
+  } catch {
+    return []
+  }
 }
 
 /**

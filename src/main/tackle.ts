@@ -27,6 +27,7 @@ import {
   openUrl,
 } from './desktop'
 import { accountEnv, resumeEnv } from './accounts'
+import { headOf } from './changes'
 import { addWorktree } from './git'
 import { claim, type SessionFinder, sessionFinder } from './sessionfind'
 import type { PtyManager } from './pty'
@@ -118,6 +119,9 @@ export async function tackle(
           ),
         )
       : others.map(r => r.path)
+    // Where its Changes view starts: HEAD in each folder now. A worktree the agent makes itself
+    // doesn't exist yet, and starts at the repo's HEAD.
+    const bases = here ? await basesOf([[worktreeDir ?? cwd, worktreeDir && existsSync(worktreeDir) ? worktreeDir : cwd], ...dirs.map(d => [d, d] as [string, string])]) : undefined
     const promptRepos = severalRepos(store, req.boardPath)
       ? repos.map((r, i) => ({ name: r.name, about: r.about, path: i === 0 ? (worktreeDir ?? r.path) : dirs[i - 1] }))
       : undefined
@@ -160,7 +164,7 @@ export async function tackle(
         pluginDir: mod,
         prompt,
       })
-      ref = { ...(sessionId ? { id: sessionId } : {}), kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
+      ref = { ...(sessionId ? { id: sessionId } : {}), kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded, ...(bases ? { bases } : {}) }
     }
 
     const env = {
@@ -189,6 +193,13 @@ export async function tackle(
     }
   }
   return opened
+}
+
+/** HEAD's sha in each folder (`[recorded as, read in]`), by folder; none when no folder has one. */
+async function basesOf(folders: [string, string][]): Promise<Record<string, string> | undefined> {
+  const shas = await Promise.all(folders.map(([, dir]) => headOf(dir)))
+  const bases = Object.fromEntries(folders.flatMap(([as], i) => (shas[i] ? [[as, shas[i]!]] : [])))
+  return Object.keys(bases).length ? bases : undefined
 }
 
 /**
