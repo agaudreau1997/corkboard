@@ -1189,7 +1189,10 @@ export function CardFace({
         else actions.openCard(board.path, card.id)
       }}
       onDoubleClick={e => {
-        if (setRenaming && !(e.ctrlKey || e.metaKey || e.shiftKey)) setRenaming(true)
+        if (!setRenaming || e.ctrlKey || e.metaKey || e.shiftKey) return
+        // Its first click opened the card modal, which lets this one through to rename it here.
+        actions.closeCard()
+        setRenaming(true)
       }}
       onContextMenu={menu}
     >

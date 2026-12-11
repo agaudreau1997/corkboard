@@ -29,6 +29,9 @@
   --purple: #c49cf0;
   --cyan: #7cc4f5;
   --idea: #c9b458;
+  /* What dims the board behind the card modal, and the modal's shadow. */
+  --scrim: rgb(5 6 9 / 55%);
+  --modal-shadow: rgb(0 0 0 / 60%);
   /* The type and corners, shared with the companion (src/shared/fonts.ts): keep the two equal. */
   --font: Inter, 'Segoe UI', 'Noto Sans', system-ui, sans-serif;
   --radius: 8px;
@@ -679,9 +682,8 @@ code,
 }
 
 /* The code repo panel floats over the board's bottom right corner: inside the board pane, so it
-   stays clear of the card drawer beside it and of the terminal panel below at any height, and just
-   above the board's sideways scrollbar. One line per code repo, so it hides as little of the board
-   as it can. */
+   stays clear of the terminal panel below at any height, and just above the board's sideways
+   scrollbar. One line per code repo, so it hides as little of the board as it can. */
 .repo-panel {
   position: absolute;
   right: 14px;
@@ -815,8 +817,7 @@ code,
   container-type: inline-size;
   min-width: 0;
   /* Past all of that — a selection bar on a pane squeezed to its narrowest — what is left over is
-     cut, never drawn outside the pane: the pane is positioned and the card drawer beside it is
-     not, so anything spilling from here would paint over the open card. */
+     cut, never drawn outside the pane. */
   overflow: hidden;
 }
 
@@ -1449,7 +1450,7 @@ code,
   color: var(--text-2);
 }
 
-/* The drawer's id is a button that reads as the id: no frame until hovered. */
+/* The card modal's id is a button that reads as the id: no frame until hovered. */
 button.copy-id {
   background: none;
   border: 0;
@@ -1817,71 +1818,438 @@ button.copy-id:hover {
   white-space: nowrap;
 }
 
-/* ---- card drawer ------------------------------------------------------------------------- */
+/* ---- card modal -------------------------------------------------------------------------- */
 
-.drawer {
-  width: 440px;
-  min-width: 320px;
-  /* A window made narrower after a wide drag still leaves the board a column. */
-  max-width: calc(100% - 280px);
-  flex: none;
-  border-left: 1px solid var(--line);
-  background: var(--bg-2);
+/* Over the board it belongs to, not the window: the side panel and the terminals stay in reach.
+   Below the app's own dialogs (z-index 40), which a card's buttons can open. */
+.card-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 28px 16px 16px;
+  overflow: auto;
+  background: var(--scrim);
+  container-type: inline-size;
 }
 
-/* The card's id and title stay in view; only what's below them scrolls. */
-.drawer-top {
+.card-scrim.arming,
+.card-scrim.arming * {
+  pointer-events: none;
+}
+
+.card-modal {
+  width: min(1000px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 200px), var(--panel);
+  box-shadow: 0 30px 80px var(--modal-shadow);
+}
+
+.cm-cover {
   flex: none;
+  height: 110px;
+  overflow: hidden;
+  background: var(--bg-3);
+}
+
+.cm-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cm-head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 12px 0 22px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cm-head .card-id {
+  font-size: 12px;
+  cursor: copy;
+}
+
+.cm-head .copy-id:hover {
+  color: var(--text);
+}
+
+.cm-jira {
+  font: 11px var(--mono);
+  color: var(--blue);
+}
+
+.cm-waits {
+  color: var(--accent);
+}
+
+.cm-acts {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* A button and the menu beside it, as one. */
+.split {
+  display: inline-flex;
+}
+
+.split button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.split button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split button:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left-color: var(--line);
+  padding-inline: 6px;
+}
+
+.split button.accent:last-child {
+  border-left-color: color-mix(in srgb, var(--accent-ink) 25%, var(--accent));
+}
+
+.split svg,
+.cm-head .icon-button svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
+}
+
+.cm-head .icon-button {
+  display: inline-grid;
+  place-items: center;
+}
+
+.cm-vsep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--line-2);
+}
+
+.cm-title.title-input {
+  flex: none;
+  margin: 4px 16px 10px;
+  padding: 4px 6px;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+  max-height: 25vh;
+}
+
+.cm-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  border-top: 1px solid var(--line);
+}
+
+.cm-main {
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.cm-side {
+  min-width: 0;
+  overflow: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-left: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.cm-sec {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 16px 10px;
-  border-bottom: 1px solid var(--line);
 }
 
-.drawer-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px 16px 20px;
-  display: flex;
-  flex-direction: column;
+.cm-sec h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.cm-sec .section-head {
   gap: 12px;
 }
 
-/* A flex column would squeeze its rows to fit before scrolling, crushing the description box
-   whenever a card has a long body; let it scroll instead. */
-.drawer-body > * {
-  flex: none;
+.cm-sec .section-head button.link {
+  font-size: 12px;
 }
 
-/* Straddles the drawer's left border without taking room from either side. */
-.drawer-resize {
-  position: relative;
-  z-index: 5;
-  flex: none;
-  width: 6px;
-  margin: 0 -3px;
-  cursor: col-resize;
+.cm-sec .section-head button[aria-pressed='true'] {
+  text-decoration: underline;
 }
 
-.drawer-resize:hover,
-.resizing-x .drawer-resize {
-  background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px);
+/* Waits-on and links, one list: what it is, the card, where it stands, and × to take it off. */
+.rels {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
-.resizing-x,
-.resizing-x * {
-  cursor: col-resize !important;
-  user-select: none;
-}
-
-.drawer-head {
+.rel {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 4px 2px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+.rel:hover {
+  background: var(--hover);
+}
+
+.rel-kind {
+  flex: none;
+  width: 56px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rel .link {
+  flex: none;
+}
+
+.rel-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.rel-meta {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rel-meta.ok {
+  color: var(--green);
+}
+
+.rel .icon-button {
+  opacity: 0;
+}
+
+.rel:hover .icon-button,
+.rel .icon-button:focus-visible {
+  opacity: 1;
+}
+
+/* Sessions and commits, as tabs. */
+.cm-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cm-tabs button[role='tab'] {
+  padding: 6px 10px;
+  margin-bottom: -1px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.cm-tabs button[role='tab'].on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.cm-tabs .n {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.activity .sessions .session,
+.activity .commits > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.activity .sessions .session:last-child,
+.activity .commits > li:last-child {
+  border-bottom: 0;
+}
+
+.activity .session {
+  padding: 6px 4px;
+}
+
+/* The properties: a name, then a value that reads as text until it is hovered or focused. */
+.props {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.props .field-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 12.5px;
+}
+
+.props .field-row > label:first-child {
+  color: var(--muted);
+}
+
+.props .labels-row,
+.props .cover-row {
+  align-items: start;
+}
+
+.props .labels-row > label:first-child,
+.props .cover-row > label:first-child {
+  padding-top: 7px;
+}
+
+.props .label-editor {
+  padding: 5px 0;
+}
+
+.quiet {
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 6px;
+  margin-left: -6px;
+  min-width: 0;
+}
+
+.quiet:hover,
+.quiet:focus {
+  background: var(--hover);
+}
+
+.quiet:focus {
+  border-color: var(--blue);
+}
+
+select.quiet {
+  cursor: pointer;
+}
+
+/* The list's colour beside its name, as on the board. */
+.list-select {
+  border-left: 3px solid;
+  max-width: 100%;
+}
+
+.due-input.unset:not(:hover):not(:focus) {
+  color: var(--muted);
+}
+
+.jira-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.props .covers {
+  gap: 5px;
+}
+
+.props .cover-choice {
+  width: 52px;
+  height: 36px;
+  font-size: 11px;
+  border-width: 1px;
+}
+
+.props .cover-choice.picked {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.cm-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.cm-foot button.link {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.cm-foot button.link:hover {
+  color: var(--text);
+}
+
+.cm-foot button.link.danger {
+  color: var(--red);
+}
+
+/* A narrow window: one column, the properties under the description and the rest. */
+@container (max-width: 760px) {
+  .card-modal {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .cm-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cm-main,
+  .cm-side {
+    overflow: visible;
+  }
+
+  .cm-side {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
 }
 
 .title-input {
@@ -1936,20 +2304,6 @@ button.copy-id:hover {
   font-family: var(--mono);
   text-transform: uppercase;
   width: 160px;
-}
-
-.tackle-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.drawer section h3 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  margin: 4px 0 6px;
 }
 
 .section-head {
@@ -2025,7 +2379,7 @@ button.copy-id:hover {
   border-radius: 4px;
 }
 
-/* The drawer's cover picker: the description's images as thumbnails, the picked one outlined. */
+/* The card modal's cover picker: the description's images as thumbnails, the picked one outlined. */
 .covers {
   display: flex;
   flex-wrap: wrap;
@@ -2078,7 +2432,7 @@ button.copy-id:hover {
 }
 
 /* A table wider than the description scrolls sideways inside it rather than widening the
-   drawer; display: block is what lets the table itself be the scroll box. */
+   card; display: block is what lets the table itself be the scroll box. */
 .markdown table {
   display: block;
   max-width: 100%;
@@ -2282,21 +2636,9 @@ button.copy-id:hover {
   color: var(--purple);
 }
 
-/* The agent a session ran, when it isn't Claude Code. */
+/* The agent a session ran. */
 .k-agent {
   color: var(--text-2);
-}
-
-/* The project's agent, beside the tackle buttons once this machine has several. */
-.tackle-agent {
-  align-self: center;
-}
-
-.drawer-foot {
-  display: flex;
-  gap: 6px;
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
 }
 
 /* ---- terminals --------------------------------------------------------------------------- */

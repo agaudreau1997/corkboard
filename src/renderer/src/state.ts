@@ -64,8 +64,6 @@ type UiPrefs = {
   /** The side panel folded to its rail of project marks. */
   sidebarCollapsed: boolean
   terminalHeight: number
-  /** The card drawer's width. */
-  drawerWidth: number
   expanded: string[]
   /** Projects folded shut in the side panel. */
   foldedProjects: string[]
@@ -91,7 +89,6 @@ function loadPrefs(): UiPrefs {
     sidebarWidth: 260,
     sidebarCollapsed: false,
     terminalHeight: 300,
-    drawerWidth: 440,
     expanded: [],
     foldedProjects: [],
     noGuide: [],
@@ -149,7 +146,7 @@ type State = UiPrefs & {
   /** The agent CLIs and which of them this machine has (none until asked). */
   agents: AgentInfo[]
   contextMenu: { x: number; y: number; items: MenuItem[] } | null
-  /** Set to open the card drawer with its link picker focused. */
+  /** Bumped to open the card modal's link picker. */
   focusLinks: number
   /** A project's theme as its settings edit it, shown on the whole window until they close. */
   themePreview: { projectId: string; theme: ProjectTheme | null } | null
@@ -211,7 +208,6 @@ useStore.subscribe(state => {
     sidebarWidth: state.sidebarWidth,
     sidebarCollapsed: state.sidebarCollapsed,
     terminalHeight: state.terminalHeight,
-    drawerWidth: state.drawerWidth,
     expanded: state.expanded,
     foldedProjects: state.foldedProjects,
     noGuide: state.noGuide,
@@ -470,7 +466,7 @@ export const actions = {
     set({ config: await api.config.get() })
   },
 
-  /** Where the card drawer's Discuss opens (app settings). */
+  /** Where the card's Discuss opens (app settings). */
   /** Asks again which agent CLIs this machine has (`fresh`: the programs themselves, not the last answer). */
   async refreshAgents(fresh = false) {
     set({ agents: await api.agents.list(fresh) })
@@ -623,7 +619,7 @@ export const actions = {
 
   /**
    * Adds a card to the board's selection or takes it out. A selection started while one of the
-   * board's cards is open in the drawer starts from that card, so Ctrl+click on a second picks both.
+   * board's cards is open starts from that card, so Ctrl+click on a second picks both.
    */
   toggleSelected(boardPath: string, id: string) {
     set(s => {
@@ -637,8 +633,8 @@ export const actions = {
 
   /**
    * A Shift-click on a card: adds every card from the anchor to it, in the view's `order`, to the
-   * board's selection. A selection started this way while a card is open in the drawer runs from
-   * that card, as a Ctrl+click's starts with it.
+   * board's selection. A selection started this way while a card is open runs from that card, as
+   * a Ctrl+click's starts with it.
    */
   selectRange(boardPath: string, order: string[], id: string) {
     set(s => {
@@ -1150,7 +1146,7 @@ function withBoards(s: State, boards: Record<string, LoadedBoard>, paths: Iterab
   return { boards, selected }
 }
 
-/** The card open in the drawer, when it is one of this board's. */
+/** The card open in the card modal, when it is one of this board's. */
 function openOn(s: State, boardPath: string): string | null {
   const open = s.openCard?.boardPath === boardPath ? s.openCard.id : null
   return open && s.boards[boardPath]?.cards.some(c => c.id === open) ? open : null

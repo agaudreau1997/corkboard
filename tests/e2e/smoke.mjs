@@ -330,6 +330,31 @@ const cardTexts = dir =>
       return []
     }
   })
+/** The app's own dialogs, which hold the window: not the card modal, a dialog over its board only. */
+function appDialogs() {
+  return page.locator('[role="dialog"][aria-modal="true"]')
+}
+
+/** Shows the card modal's Commits tab. */
+async function showCommits() {
+  await page.locator('.card-modal').getByRole('tab', { name: /^Commits/ }).click()
+}
+
+/** Closes the card modal by its button, and waits for it to go. */
+async function closeCard() {
+  if (!(await page.locator('.card-modal').count())) return
+  await page.locator('.card-modal').getByRole('button', { name: 'Close', exact: true }).click()
+  await until(async () => (await page.locator('.card-modal').count()) === 0)
+}
+
+/** Starts a session from the card modal's Tackle menu: the default agent's place, or another agent's. */
+async function tackleIn(place, agent) {
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle in…' }).click()
+  const item = label => page.locator('.ctx-menu [role="menuitem"]', { has: page.locator('.ctx-label', { hasText: new RegExp(`^${label}$`) }) })
+  if (agent) await item(`With ${agent}`).hover()
+  await item(place).last().click()
+}
+
 async function until(fn, ms = 6000) {
   const end = Date.now() + ms
   for (;;) {
@@ -1268,17 +1293,21 @@ try {
   // ---- card detail, commits and tackling ----
   await page.locator(`.tab[title$=":${MAIN.path}"]`).click()
   await page.locator('.column[data-list="tofix"] .card').first().click()
-  await page.locator('.drawer').waitFor()
-  const openId = (await page.locator('.drawer .card-id').textContent()).trim()
-  check(openId.startsWith(`${MAIN.key}-`), `drawer opened for ${openId}`)
+  await page.locator('.card-modal').waitFor()
+  const openId = (await page.locator('.card-modal .card-id').textContent()).trim()
+  check(openId.startsWith(`${MAIN.key}-`), `the card modal opened for ${openId}`)
   await shot('04-drawer')
+  const cardModal = page.locator('.card-modal')
+  const sideBySide = () =>
+    cardModal.evaluate(el => el.querySelector('.cm-side').getBoundingClientRect().left >= el.querySelector('.cm-main').getBoundingClientRect().right - 0.5)
+  check(await sideBySide(), 'its properties sit beside the description')
 
-  // At the narrowest the app opens to (its window's minWidth), the drawer squeezes the board pane
-  // to its own floor; the header gives its parts up one by one rather than hanging out of the
-  // pane, which is positioned where the drawer is not, so a spill would draw over the open card
-  // (CORK-138).
+  // At the narrowest the app opens to (its window's minWidth), the board header gives its parts
+  // up one by one rather than hanging out of the pane (CORK-138), and the card modal is one
+  // column, its properties under the description.
   await page.setViewportSize({ width: 900, height: 940 }).catch(() => {})
   await sleep(100)
+  check(!(await sideBySide()), 'a narrow window stacks the card modal in one column')
   const narrowHead = await page.evaluate(() => {
     const edge = document.querySelector('.board-pane').getBoundingClientRect().right
     return {
@@ -1297,13 +1326,13 @@ try {
 
   // Its id copies itself on a click.
   await app.evaluate(({ clipboard }) => clipboard.writeText(''))
-  await page.locator('.drawer').getByRole('button', { name: openId, exact: true }).click()
-  check((await app.evaluate(({ clipboard }) => clipboard.readText())) === openId, `clicking the drawer's id put ${openId} on the clipboard`)
+  await page.locator('.card-modal').getByRole('button', { name: openId, exact: true }).click()
+  check((await app.evaluate(({ clipboard }) => clipboard.readText())) === openId, `clicking the card's id put ${openId} on the clipboard`)
   check(!!(await until(async () => (await page.locator('.toast').textContent().catch(() => '')) === `Copied ${openId}`, 5000)), 'and says so')
 
   // A table in the description wraps its headers and stays inside the box: the Table view's rules
   // (nowrap, sticky, a pointer on every row) are scoped to that view.
-  const mdTable = await page.locator('.drawer .markdown table').evaluate(table => {
+  const mdTable = await page.locator('.card-modal .markdown table').evaluate(table => {
     const box = table.closest('.markdown').getBoundingClientRect()
     const th = getComputedStyle(table.querySelector('th'))
     return { inside: table.getBoundingClientRect().right <= box.right + 0.5, wrap: th.whiteSpace, position: th.position, cursor: getComputedStyle(table.querySelector('tbody tr')).cursor }
@@ -1314,12 +1343,12 @@ try {
   const descLinkCardFile = path.join(root, MAIN.path, 'cards', `${openId}.md`)
   const descLinkBody = readFileSync(descLinkCardFile, 'utf8')
   writeFileSync(descLinkCardFile, `${descLinkBody.replace(/\s+$/, '')}\n\nSee [the docs](https://example.com/desc-link) and [the plan](notes/plan.md).\n`)
-  const descLinkWeb = page.locator('.drawer .markdown a', { hasText: 'the docs' })
+  const descLinkWeb = page.locator('.card-modal .markdown a', { hasText: 'the docs' })
   await descLinkWeb.waitFor()
   const descLinkPage = page.url()
   await descLinkWeb.click()
   check(!!(await until(() => openedUrls().includes('https://example.com/desc-link'))), "a click on a description's web link opens it in the browser")
-  await page.locator('.drawer .markdown a', { hasText: 'the plan' }).click()
+  await page.locator('.card-modal .markdown a', { hasText: 'the plan' }).click()
   await page.waitForTimeout(300)
   check(page.url() === descLinkPage && openedUrls().every(u => !u.includes('plan.md')), `and the window stays on the app (${page.url()}); a relative link does nothing`)
   // Any navigation away from the app is turned back by the main process, a web page sent to the
@@ -1333,17 +1362,17 @@ try {
   check((await descNav('https://example.com/desc-nav')) && !!(await until(() => openedUrls().includes('https://example.com/desc-nav'))), 'a navigation of the window to a web page is turned back and goes to the browser')
   check((await descNav('file:///etc/hostname')) && !openedUrls().includes('file:///etc/hostname'), 'one to a file is turned back and opens nothing')
   check(!(await descNav(descLinkPage)), "the app's own page may load again (a reload)")
-  check(page.url() === descLinkPage && (await page.locator('.drawer').count()) === 1, 'and the window keeps the app')
+  check(page.url() === descLinkPage && (await page.locator('.card-modal').count()) === 1, 'and the window keeps the app')
   writeFileSync(descLinkCardFile, descLinkBody)
-  await until(async () => (await page.locator('.drawer .markdown a', { hasText: 'the docs' }).count()) === 0)
+  await until(async () => (await page.locator('.card-modal .markdown a', { hasText: 'the docs' }).count()) === 0)
 
-  // The drawer's due date sets and clears `due:`; the face's ⏰ turns red once it is past (CORK-83).
-  const dueInput = page.locator('.drawer .due-input')
+  // The card's due date sets and clears `due:`; the face's ⏰ turns red once it is past (CORK-83).
+  const dueInput = page.locator('.card-modal .due-input')
   const dueBadge = page.locator(`.card[data-card="${openId}"] .badge`, { hasText: '⏰' })
   const dueUpdated = () => /^updated: (.*)$/m.exec(readFileSync(descLinkCardFile, 'utf8'))?.[1]
   const dueUpdatedBefore = dueUpdated()
   await dueInput.fill('2026-11-02')
-  check(await until(() => /^due: 2026-11-02$/m.test(readFileSync(descLinkCardFile, 'utf8'))), 'a date in the drawer writes due: 2026-11-02 into the card file')
+  check(await until(() => /^due: 2026-11-02$/m.test(readFileSync(descLinkCardFile, 'utf8'))), 'a date in the card modal writes due: 2026-11-02 into the card file')
   check(dueUpdated() !== dueUpdatedBefore, 'and stamps updated')
   check(await until(async () => (await dueBadge.textContent().catch(() => '')) === '⏰ 2026-11-02'), 'the card shows it on its face')
   await dueInput.fill('2020-01-01')
@@ -1357,18 +1386,25 @@ try {
     probe.remove()
     return color
   }, dueRed)))), `the theme's --red (${dueRed})`)
-  await page.locator('.drawer').getByRole('button', { name: 'Clear the due date' }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Clear the due date' }).click()
   check(await until(() => !/^due:/m.test(readFileSync(descLinkCardFile, 'utf8'))), 'clearing it takes due: out of the card file')
   check(await until(async () => (await dueBadge.count()) === 0 && (await dueInput.inputValue()) === ''), 'and the ⏰ off the face')
 
-  // A selection started with a card open starts from that card; the bar's actions need two.
+  // The card modal is over the board: a click on its backdrop closes it, and the board is in reach.
+  const backdropBox = await page.locator('.card-scrim').boundingBox()
+  const modalBox = await cardModal.boundingBox()
+  await page.mouse.click(backdropBox.x + 8, modalBox.y + 40)
+  check(!!(await until(async () => (await cardModal.count()) === 0)), 'a click on the backdrop closes the card modal')
+
+  // Ctrl+click selects; the bar's actions need two.
   const other = page.locator(`.kanban .card[data-card]:visible:not([data-card="${openId}"])`).first()
   const otherId = await other.getAttribute('data-card')
+  await page.locator(`.kanban .card[data-card="${openId}"]`).click({ modifiers: ['ControlOrMeta'] })
   await other.click({ modifiers: ['ControlOrMeta'] })
   const bar = page.locator('.selection-bar')
   check(
     (await bar.locator('span').textContent()) === '2 selected' && (await page.locator(`.card.selected[data-card="${openId}"]`).count()) === 1,
-    `Ctrl+click on ${otherId} with ${openId} open selects both`,
+    `Ctrl+click on ${openId} and ${otherId} selects both`,
   )
   check((await bar.getByRole('button', { name: 'Tackle ▾' }).count()) === 1, 'two selected cards offer Tackle')
   await other.click({ modifiers: ['ControlOrMeta'] })
@@ -1380,18 +1416,19 @@ try {
   check((await bar.count()) === 0, 'Clear empties the selection')
 
   // Shift-click selects a range in the board's order as shown (lists left to right, collapsed
-  // ones and dividers left out), here from the card open in the drawer, into the next list.
+  // ones and dividers left out), here from the card Ctrl+clicked, into the next list.
   const rangeCards = await page
     .locator('.kanban .column .card[data-card]')
     .evaluateAll(els => els.map(e => ({ id: e.dataset.card, list: e.closest('.column').dataset.list })))
   const rangeFrom = rangeCards.findIndex(c => c.id === openId)
   const rangeTo = rangeCards.findIndex((c, i) => i > rangeFrom && c.list !== rangeCards[rangeFrom].list) + 1
   const rangeWant = rangeCards.slice(rangeFrom, rangeTo + 1).map(c => c.id)
+  await page.locator(`.kanban .card[data-card="${openId}"]`).click({ modifiers: ['ControlOrMeta'] })
   await page.locator(`.kanban .card[data-card="${rangeCards[rangeTo].id}"]`).click({ modifiers: ['Shift'] })
   const rangeGot = await page.locator('.kanban .card.selected').evaluateAll(els => els.map(e => e.dataset.card))
   check(
     rangeWant.length > 2 && rangeGot.length === rangeWant.length && rangeWant.every(id => rangeGot.includes(id)),
-    `Shift-click from the open ${openId} selects the cards up to ${rangeCards[rangeTo].id} as shown (${rangeGot.join(',')})`,
+    `Shift-click from ${openId} selects the cards up to ${rangeCards[rangeTo].id} as shown (${rangeGot.join(',')})`,
   )
   check(await page.evaluate(() => getSelection().toString() === ''), 'and selects no text across them')
   await page.locator(`.kanban .card[data-card="${rangeWant[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
@@ -1448,17 +1485,9 @@ try {
   check(!!unlinkedAll, `a selected card's Unlink the ${rangeN} selected takes them away`)
   await bar.getByRole('button', { name: 'Clear' }).click()
 
-  // Its left edge resizes it; the width is remembered, and a double-click puts it back.
-  const drawerWidth = () => page.locator('.drawer').evaluate(el => el.getBoundingClientRect().width)
-  const edge = await page.locator('.drawer-resize').boundingBox()
-  await page.mouse.move(edge.x + edge.width / 2, edge.y + 200)
-  await page.mouse.down()
-  await page.mouse.move(edge.x + edge.width / 2 - 120, edge.y + 200, { steps: 8 })
-  await page.mouse.up()
-  check((await drawerWidth()) === 560, `dragging the drawer's edge widens it (${await drawerWidth()})`)
-  check(await page.evaluate(() => JSON.parse(localStorage.getItem('corkboard.ui')).drawerWidth === 560), 'and the width is remembered')
-  await page.mouse.dblclick(edge.x + edge.width / 2 - 120, edge.y + 200)
-  check((await drawerWidth()) === 440, 'double-clicking the edge puts it back')
+  // The card opens again for what follows.
+  await page.locator(`.kanban .card[data-card="${openId}"]`).click()
+  await cardModal.waitFor()
 
   // ---- images: pastedImage or droppedImage into the description, saved beside the card ----
   // A paste and a drop as the page gets them, with a PNG the page draws: small (kept as it is) or
@@ -1490,24 +1519,24 @@ try {
   const imageCardFile = path.join(root, MAIN.path, 'cards', `${openId}.md`)
   const imagesDir = path.join(root, MAIN.path, 'cards', openId)
   const imageLinks = () => [...readFileSync(imageCardFile, 'utf8').matchAll(/!\[\]\(([^)]+)\)/g)].map(m => m[1])
-  await page.locator('.drawer .section-head').getByRole('button', { name: 'Edit', exact: true }).click()
-  const bodyInput = page.locator('.drawer .body-input')
+  await page.locator('.card-modal .section-head').getByRole('button', { name: 'Edit', exact: true }).click()
+  const bodyInput = page.locator('.card-modal .body-input')
   await bodyInput.evaluate(el => {
     el.focus()
     el.setSelectionRange(0, 0)
   })
-  await imageEvent('.drawer .body-input', 'paste', false)
+  await imageEvent('.card-modal .body-input', 'paste', false)
   const pastedImage = await until(() => imageLinks()[0])
   check(new RegExp(`^${openId}/[0-9a-f]{16}\\.png$`).test(pastedImage ?? ''), `a pasted image is written into the description at the cursor: ${pastedImage}`)
   check(!!pastedImage && (await bodyInput.inputValue()).startsWith(`![](${pastedImage})\n`), 'at the top, where the cursor was, on a line of its own')
   check(!!pastedImage && existsSync(path.join(root, MAIN.path, 'cards', pastedImage)), `and saved beside the card, in cards/${openId}/`)
-  await page.locator('.drawer .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
-  const bigSize = await imageEvent('.drawer .markdown', 'drop', true)
+  await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
+  const bigSize = await imageEvent('.card-modal .markdown', 'drop', true)
   const droppedImage = await until(() => imageLinks()[1], 20000)
   check(bigSize > 1024 * 1024 && /\.webp$/.test(droppedImage ?? ''), `a ${(bigSize / 1048576).toFixed(1)} MB image dropped on the description goes at its end, scaled down to WebP: ${droppedImage}`)
   check(!!droppedImage && statSync(path.join(root, MAIN.path, 'cards', droppedImage)).size <= 1024 * 1024, 'under 1 MB')
   check(!!(await until(async () => (await page.locator('.toast').textContent().catch(() => '')).includes('Scaled the image down'))), 'and the app says it scaled it')
-  const shown = () => page.locator('.drawer .markdown img').evaluateAll(imgs => imgs.map(i => ({ src: i.src, w: i.naturalWidth })))
+  const shown = () => page.locator('.card-modal .markdown img').evaluateAll(imgs => imgs.map(i => ({ src: i.src, w: i.naturalWidth })))
   const loaded = await until(async () => {
     const imgs = await shown()
     return imgs.length === 2 && imgs.every(i => i.w > 0) ? imgs : null
@@ -1515,7 +1544,7 @@ try {
   check(!!loaded && loaded.every(i => i.src.startsWith('card-image://')), `the description shows both through the app's protocol (${JSON.stringify(loaded ?? (await shown()))})`)
   // One the description names that this machine lacks (not pulled yet) is a placeholder.
   writeFileSync(imageCardFile, readFileSync(imageCardFile, 'utf8').replace(`![](${pastedImage})`, `![](${pastedImage}) ![](${openId}/not-pulled-yet.png)`))
-  check(!!(await until(async () => (await page.locator('.drawer .image-missing').count()) === 1)), 'an image not on this machine yet shows a placeholder with its path')
+  check(!!(await until(async () => (await page.locator('.card-modal .image-missing').count()) === 1)), 'an image not on this machine yet shows a placeholder with its path')
   // The protocol serves nothing outside a board repo, nor a file of the repo that is no image.
   writeFileSync(path.join(scratch, 'outside.png'), readFileSync(path.join(root, MAIN.path, 'cards', pastedImage)))
   const projectOfTab = (await page.locator(`.tab[title$=":${MAIN.path}"]`).first().getAttribute('title')).split(':')[0]
@@ -1528,7 +1557,7 @@ try {
   check(readdirSync(imagesDir).every(n => !n.endsWith('.tmp')), 'and leaves no temporary file beside them')
 
   // ---- the description's formatting help: lists that carry on, Slack's shortcuts, the toolbar ----
-  await page.locator('.drawer .section-head').getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.locator('.card-modal .section-head').getByRole('button', { name: 'Edit', exact: true }).click()
   const bodyBefore = await bodyInput.inputValue()
   await bodyInput.evaluate(el => {
     el.focus()
@@ -1551,17 +1580,17 @@ try {
   check((await bodyInput.inputValue()).endsWith('2. **two**'), 'Ctrl+B makes the selection bold')
   await page.keyboard.press('ControlOrMeta+z')
   check((await bodyInput.inputValue()).endsWith('2. two'), 'and Ctrl+Z takes it back in one step')
-  const quoteButton = page.locator('.drawer .format-bar').getByRole('button', { name: 'Quote' })
+  const quoteButton = page.locator('.card-modal .format-bar').getByRole('button', { name: 'Quote' })
   check((await quoteButton.getAttribute('title')) === `Quote (${process.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+Shift+9)`, 'the toolbar names each format and its shortcut')
   await quoteButton.click()
   check((await bodyInput.inputValue()).endsWith('\n> 2. two'), 'and its button formats the line the cursor is on')
   await bodyInput.fill(bodyBefore)
-  await page.locator('.drawer .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
 
-  // ---- a cover: one of the description's images, picked in the drawer, on the card's face ----
-  const coverChoices = page.locator('.drawer .covers .cover-choice')
-  check((await coverChoices.count()) === 5, `the drawer offers the description's images as covers, None, and Add an image (${await coverChoices.count()})`)
-  await page.locator('.drawer').getByRole('button', { name: `Cover ${droppedImage}` }).click()
+  // ---- a cover: one of the description's images, picked in the card modal, on the card's face ----
+  const coverChoices = page.locator('.card-modal .covers .cover-choice')
+  check((await coverChoices.count()) === 5, `the card modal offers the description's images as covers, None, and Add an image (${await coverChoices.count()})`)
+  await page.locator('.card-modal').getByRole('button', { name: `Cover ${droppedImage}` }).click()
   check(!!(await until(() => readFileSync(imageCardFile, 'utf8').includes(`\ncover: ${droppedImage}\n`))), `picking one writes cover: ${droppedImage} into the card file`)
   const faceCover = page.locator(`.card[data-card="${openId}"] .card-cover`)
   const coverBox = await until(async () => {
@@ -1569,38 +1598,42 @@ try {
     return box && box.w > 0 ? box : null
   })
   check(!!coverBox && coverBox.h <= 140 && Math.abs(coverBox.width - coverBox.card) <= 2, `the card's face shows it across its top, at most 140 px tall (${JSON.stringify(coverBox)})`)
+  check(!!(await until(async () => (await page.locator('.card-modal .cm-cover img').count()) === 1)), 'and the card modal, as a banner')
   await shot('04b-card-cover')
-  await page.locator('.drawer .covers').getByRole('button', { name: 'None' }).click()
+  await page.locator('.card-modal .covers').getByRole('button', { name: 'None' }).click()
   check(!!(await until(() => !readFileSync(imageCardFile, 'utf8').includes('cover:'))) && (await until(async () => (await faceCover.count()) === 0)), 'None takes the cover off the card and its face')
   // A card with no image in its description still has Cover: Add an image picks a file, saved
   // beside the card and made its cover, the description left as it was.
   const plainCoverId = await page.locator('.card', { hasText: 'Fix the airlock' }).first().getAttribute('data-card')
   const plainCoverFile = path.join(root, MAIN.path, 'cards', `${plainCoverId}.md`)
   const plainCoverBody = readFileSync(plainCoverFile, 'utf8').split(/^---$/m).slice(2).join('---')
+  await closeCard()
   await page.locator(`.card[data-card="${plainCoverId}"]`).click()
-  await page.locator('.drawer .card-id', { hasText: plainCoverId }).waitFor()
-  check(!plainCoverBody.includes('![') && (await page.locator('.drawer .covers .cover-choice').count()) === 2, `${plainCoverId}, with no image in its description, offers None and Add an image under Cover`)
-  await page.locator('.drawer input[aria-label="Cover image file"]').setInputFiles(path.join(root, MAIN.path, 'cards', pastedImage))
+  await page.locator('.card-modal .card-id', { hasText: plainCoverId }).waitFor()
+  check(!plainCoverBody.includes('![') && (await page.locator('.card-modal .covers .cover-choice').count()) === 2, `${plainCoverId}, with no image in its description, offers None and Add an image under Cover`)
+  await page.locator('.card-modal input[aria-label="Cover image file"]').setInputFiles(path.join(root, MAIN.path, 'cards', pastedImage))
   const plainCover = await until(() => readFileSync(plainCoverFile, 'utf8').match(new RegExp(`\\ncover: (${plainCoverId}/[0-9a-f]+\\.\\w+)\\n`))?.[1])
   check(!!plainCover && existsSync(path.join(root, MAIN.path, 'cards', plainCover ?? '-')), `Add an image saves the file beside ${plainCoverId} and makes it the cover (${plainCover})`)
   check(!readFileSync(plainCoverFile, 'utf8').includes('!['), 'and leaves the description without it')
   check(!!(await until(async () => (await page.locator(`.card[data-card="${plainCoverId}"] .card-cover`).count()) === 1)), "the card's face shows it")
-  await page.locator('.drawer .covers').getByRole('button', { name: 'None' }).click()
+  await page.locator('.card-modal .covers').getByRole('button', { name: 'None' }).click()
   check(!!(await until(() => !readFileSync(plainCoverFile, 'utf8').includes('cover:'))), 'None takes it off again')
+  await closeCard()
   await page.locator(`.card[data-card="${openId}"]`).click()
-  await page.locator('.drawer .card-id', { hasText: openId }).waitFor()
+  await page.locator('.card-modal .card-id', { hasText: openId }).waitFor()
 
   await page.keyboard.press('Control+f')
   check(await page.locator('.filter').evaluate(el => el === document.activeElement), 'Ctrl+F focuses the filter')
 
-  // Labels: pills on the faces, a click filters by exactly one, the drawer adds and removes them.
+  // Labels: pills on the faces, a click filters by exactly one, the card modal adds and removes them.
+  await closeCard()
   const facePills = async id => page.locator(`.card[data-card="${id}"] .card-labels .label-name`).allTextContents()
   check((await facePills(TO_FIX)).join() === LABELS[TO_FIX].join(), `${TO_FIX}'s face shows its labels as pills (${await facePills(TO_FIX)})`)
   const pillColours = await page.locator(`.card[data-card="${TO_FIX}"] .label-pill`).evaluateAll(els => els.map(el => getComputedStyle(el).backgroundColor))
   check(pillColours.length === 2 && pillColours[0] !== pillColours[1], `each label has a colour of its own (${pillColours})`)
   await page.locator(`.card[data-card="${TO_FIX}"] .label-name`, { hasText: 'bug' }).click()
   check((await page.locator('.filter').inputValue()) === 'label:bug', 'a click on a pill filters by that label')
-  check((await page.locator('.drawer .card-id').textContent()).trim() === openId, 'and opens nothing')
+  check((await page.locator('.card-modal').count()) === 0, 'and opens nothing')
   const shownCards = async () => (await page.locator('.kanban .card[data-card]').evaluateAll(els => els.map(el => el.dataset.card))).sort().join()
   check(!!(await until(async () => (await shownCards()) === [TO_FIX, COMMITTED].sort().join())), `only the cards labelled bug show (${await shownCards()})`)
   await page.locator(`.card[data-card="${TO_FIX}"] .label-name`, { hasText: 'bug' }).click()
@@ -1611,13 +1644,13 @@ try {
   await page.locator('.segmented').getByRole('tab', { name: 'Board' }).click()
   await page.locator('.filter').fill(COMMITTED)
   await page.locator(`.card[data-card="${COMMITTED}"]`).first().click()
-  await page.locator('.drawer .card-id', { hasText: COMMITTED }).waitFor()
-  await page.locator('.drawer .label-add').click()
-  const offers = await page.locator('.drawer .label-offer').allTextContents()
+  await page.locator('.card-modal .card-id', { hasText: COMMITTED }).waitFor()
+  await page.locator('.card-modal .label-add').click()
+  const offers = await page.locator('.card-modal .label-offer').allTextContents()
   check(offers.join() === 'rover', `+ Label offers the board's labels the card hasn't (${offers})`)
-  await page.locator('.drawer .label-picker input').fill('ROVER')
-  await page.locator('.drawer .label-picker input').press('Enter')
-  await page.locator('.drawer .labels-row').getByRole('button', { name: 'Remove the label audio' }).click()
+  await page.locator('.card-modal .label-picker input').fill('ROVER')
+  await page.locator('.card-modal .label-picker input').press('Enter')
+  await page.locator('.card-modal .labels-row').getByRole('button', { name: 'Remove the label audio' }).click()
   const committedFile = path.join(root, MAIN.path, 'cards', `${COMMITTED}.md`)
   check(
     !!(await until(() => readFileSync(committedFile, 'utf8').includes('labels:\n  - bug\n  - rover\n'))),
@@ -1626,24 +1659,26 @@ try {
   await page.locator('.filter').fill('')
 
   // COMMITTED has a commit in the scratch code repo.
+  await closeCard()
   await page.locator('.filter').fill(COMMITTED)
   await page.locator('.card', { hasText: COMMITTED }).first().click()
-  check((await until(async () => (await page.locator('.drawer .commits li').count()) === 1)) === true, `${COMMITTED} lists its Card: commit`)
+  await showCommits()
+  check((await until(async () => (await page.locator('.card-modal .commits li').count()) === 1)) === true, `${COMMITTED} lists its Card: commit`)
   check((await page.locator(`.card[data-card="${COMMITTED}"] .badge.commit`).count()) === 1, 'the card face shows the commit badge')
-  await page.locator('.drawer .commits li').first().hover()
-  await page.locator('.drawer .commits .copy-sha').click()
+  await page.locator('.card-modal .commits li').first().hover()
+  await page.locator('.card-modal .commits .copy-sha').click()
   const sha = await app.evaluate(({ clipboard }) => clipboard.readText())
   check(/^[0-9a-f]{40}$/.test(sha), `the commit's Copy put its full SHA on the clipboard: ${sha}`)
   await app.evaluate(({ clipboard }) => clipboard.writeText(''))
-  await page.locator('.drawer .commits .commit-line').click({ button: 'right' })
+  await page.locator('.card-modal .commits .commit-line').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Copy short SHA' }).click()
   const short = await app.evaluate(({ clipboard }) => clipboard.readText())
   check(!!short && sha.startsWith(short) && short.length < 40, `its menu's Copy short SHA put ${short} on the clipboard`)
   await page.locator('.filter').fill('')
 
-  const tackleId = (await page.locator('.drawer .card-id').textContent()).trim()
+  const tackleId = (await page.locator('.card-modal .card-id').textContent()).trim()
   // ---- the --add-dir folders' trust: asked once, in a claude started where the answer is kept ----
-  await page.locator('.drawer').getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
   const trustDialog = page.getByRole('dialog').filter({ hasText: 'Trust this folder for Claude once?' })
   check(!!(await until(async () => (await trustDialog.count()) === 1)), 'a tackle handed a folder the account does not trust offers to trust it first')
   check((await trustDialog.textContent())?.includes(root) ?? false, 'naming the board repo')
@@ -1661,7 +1696,7 @@ try {
   await until(async () => (await trustTab.count()) === 0)
   // Claude Code saved the answer: the next tackle goes straight ahead.
   writeFileSync(claudeJson, JSON.stringify({ projects: { [root.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } } }))
-  await page.locator('.drawer').getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
   await page.locator('.terminal-tab').first().waitFor()
   check((await trustDialog.count()) === 0, 'once the folder is trusted, nothing is asked')
   const termText = await until(async () => {
@@ -1760,15 +1795,15 @@ try {
   const unknown = await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: 'no-such-session', id: joined })
   check(unknown.error?.includes('knows no session') ?? false, `adopt_card refuses a session it does not know (${unknown.error})`)
 
-  // Forget it again from the drawer.
-  await page.locator('.drawer .sessions li').first().waitFor()
-  await page.locator('.drawer').getByRole('button', { name: 'Forget this session' }).first().click()
+  // Forget it again from the card modal.
+  await page.locator('.card-modal .sessions li').first().waitFor()
+  await page.locator('.card-modal').getByRole('button', { name: 'Forget this session' }).first().click()
   const forgotten = await until(() => !readFileSync(path.join(root, MAIN.path, 'cards', `${tackleId}.md`), 'utf8').includes('sessions:'))
   check(forgotten, 'forgetting the session takes it off the card')
-  check((await page.locator('.drawer .sessions li').count()) === 0, 'and off the drawer')
+  check((await page.locator('.card-modal .sessions li').count()) === 0, 'and off the card modal')
 
   // ---- Claude desktop: a claude://code/new link, then the session found in its index ----
-  await page.locator('.drawer').getByRole('button', { name: 'Claude desktop' }).click()
+  await tackleIn('In Claude desktop')
   const newLink = await until(() => openedUrls().find(u => u.startsWith('claude://code/new?')))
   check(!!newLink, 'Claude desktop opened a claude://code/new link')
   const linkParams = new URL(newLink).searchParams
@@ -1776,7 +1811,7 @@ try {
   check(linkParams.getAll('folder').join() === codeRepo, 'in the code repo, its only folder')
   check(linkParams.get('q')?.includes(`if your working directory is not ${codeRepo}, move the session there first`) ?? false, 'the prompt asks the session to check its folder and move there')
   check(await until(() => readFileSync(cardFileOf(tackleId), 'utf8').includes('kind: desktop')), 'the desktop session is recorded')
-  check(await until(async () => (await page.locator('.drawer .sessions li', { hasText: 'waiting' }).count()) === 1), 'waiting until its prompt is sent')
+  check(await until(async () => (await page.locator('.card-modal .sessions li', { hasText: 'waiting' }).count()) === 1), 'waiting until its prompt is sent')
   // The desktop app indexes the session and writes its transcript once the prompt is sent. The link
   // can't pick a branch, and a draft sent with its branch blank starts in a scratch workspace.
   const desktopIndex = path.join(scratch, 'desktop-sessions', 'account', 'org')
@@ -1793,15 +1828,15 @@ try {
     JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: linkParams.get('q') }] } }) + '\n',
   )
   check(await until(() => readFileSync(cardFileOf(tackleId), 'utf8').includes('desktopId: local_e2e-1')), 'the card links the session the desktop app opened, outside the code repo too')
-  await page.locator('.drawer .sessions').getByRole('button', { name: 'Open', exact: true }).click()
+  await page.locator('.card-modal .sessions').getByRole('button', { name: 'Open', exact: true }).click()
   check(!!(await until(() => openedUrls().includes('claude://code/continue?session=local_e2e-1'))), 'Open reopens it in the desktop app')
 
   // A terminal session opens in the desktop app too (it imports the CLI session).
   const callsBeforeTerminal = sessionCalls().length
-  await page.locator('.drawer').getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
   await until(() => readFileSync(cardFileOf(tackleId), 'utf8').includes('kind: local'))
   await until(() => sessionCalls().length > callsBeforeTerminal, 15000)
-  await page.locator('.drawer .sessions li', { hasText: 'Terminal' }).getByRole('button', { name: 'Desktop' }).click()
+  await page.locator('.card-modal .sessions li', { hasText: 'Terminal' }).getByRole('button', { name: 'Desktop' }).click()
   const imported = await until(() => openedUrls().find(u => u.startsWith('claude://resume?session=')))
   check(!!imported && /session=[0-9a-f-]{36}$/.test(imported), `a terminal session opens in the desktop app (${imported})`)
 
@@ -1809,8 +1844,9 @@ try {
   const todoCard = page.locator('.column[data-list="todo"] .card').first()
   const talkId = await todoCard.getAttribute('data-card')
   const callsBeforeTalk = sessionCalls().length
-  const drawerTalkTip = await page.locator('.drawer').getByRole('button', { name: 'Discuss', exact: true }).getAttribute('title')
-  check(!!drawerTalkTip?.includes('in a terminal'), "the drawer's Discuss opens in a terminal by default, desktop app or not")
+  const drawerTalkTip = await page.locator('.card-modal').getByRole('button', { name: 'Discuss', exact: true }).getAttribute('title')
+  check(!!drawerTalkTip?.includes('in a terminal'), "the card's Discuss opens in a terminal by default, desktop app or not")
+  await closeCard()
   await todoCard.click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
   const talkPlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
@@ -1914,25 +1950,29 @@ try {
   const agyId = await until(() => sessionIdOf(talkId, 'agy'), 8000)
   check(!!agyId && existsSync(path.join(agyHome, 'conversations', `${agyId}.db`)), `and gets the id of the conversation agy wrote as it started (${agyId})`)
   await page.locator(`.card[data-card="${talkId}"]`).click()
-  const agyRow = page.locator('.drawer .session', { has: page.locator('.k-agent', { hasText: 'Antigravity' }) })
-  check(!!(await until(async () => (await agyRow.count()) === 1)), "the drawer's session row names its agent")
+  const agyRow = page.locator('.card-modal .session', { has: page.locator('.k-agent', { hasText: 'Antigravity' }) })
+  check(!!(await until(async () => (await agyRow.count()) === 1)), "the card's session row names its agent")
   await agyRow.getByRole('button', { name: 'Resume' }).click()
   const agyResume = await until(() => agentCalls('agy')[1], 15000)
   check(agyResume?.join(' ') === `--conversation ${agyId}`, `Resume opens the conversation again in agy, with no folder either (${agyResume?.join(' ')})`)
-  // Antigravity as the app's default: the drawer starts it, and loses Claude Code's places.
+  // Antigravity as the app's default: the card's Tackle starts it, and loses Claude Code's places.
   await openAgents()
   await page.getByRole('dialog').getByRole('radio', { name: 'Antigravity as the default agent' }).check()
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
-  check(!!(await until(async () => (await page.locator('.drawer .tackle-agent').textContent().catch(() => '')) === 'Antigravity')), 'the drawer names the default agent beside its buttons')
-  check((await page.locator('.drawer').getByRole('button', { name: 'Cloud', exact: true }).count()) === 0, 'and offers no Cloud for an agent without one')
-  const drawerTalk = await page.locator('.drawer').getByRole('button', { name: 'Discuss', exact: true }).getAttribute('title')
+  await until(async () => (await appDialogs().count()) === 0)
+  const tackleButton = page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true })
+  check(!!(await until(async () => (await tackleButton.getAttribute('title').catch(() => '')) === 'Tackle with Antigravity, in a terminal')), "the card's Tackle names the default agent")
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle in…' }).click()
+  const agyTacklePlaces = await page.locator('.ctx-menu .ctx-label').allTextContents()
+  check(agyTacklePlaces[0] === 'In a terminal' && !agyTacklePlaces.includes('In Claude Cloud'), `and its menu offers no Cloud for an agent without one (${agyTacklePlaces.join(' / ')})`)
+  await page.keyboard.press('Escape')
+  const drawerTalk = await page.locator('.card-modal').getByRole('button', { name: 'Discuss', exact: true }).getAttribute('title')
   check(!!drawerTalk?.includes('in a terminal'), 'its Discuss opens in a terminal')
   await openAgents()
   check(await page.getByRole('dialog').getByRole('radio', { name: 'Antigravity as the default agent' }).isChecked(), 'the Agents page shows Antigravity as the default')
   await page.getByRole('dialog').getByRole('radio', { name: 'Claude Code as the default agent' }).check()
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  await until(async () => (await appDialogs().count()) === 0)
   removeOtherAgent('agy')
 
   // ---- Codex: the MCP server through -c overrides, its id read off its rollout ----
@@ -1942,6 +1982,7 @@ try {
   check(await page.getByRole('dialog').getByRole('radio', { name: 'Antigravity as the default agent' }).isDisabled(), 'and it can no longer be made the default')
   check(!!(await until(async () => (await agentVersion('codex')) === 'codex 0.176.0')), `and find codex, with its version (${await agentVersion('codex')})`)
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await closeCard()
   await todoCard.click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
   await page.locator('.ctx-menu').last().getByRole('menuitem', { name: /^With Codex/ }).hover()
@@ -1960,7 +2001,8 @@ try {
   check(codexPrompt.includes('change the card with the corkboard tools'), 'so its prompt says to use the tools')
   const codexId = await until(() => sessionIdOf(talkId, 'codex'), 8000)
   check(!!codexId, `the card gets the id of the rollout codex wrote in its folder (${codexId})`)
-  const codexRow = page.locator('.drawer .session', { has: page.locator('.k-agent', { hasText: 'Codex' }) })
+  await page.locator(`.card[data-card="${talkId}"]`).click()
+  const codexRow = page.locator('.card-modal .session', { has: page.locator('.k-agent', { hasText: 'Codex' }) })
   check(!!(await until(async () => (await codexRow.count()) === 1)), 'its session row names Codex')
   await codexRow.getByRole('button', { name: 'Resume' }).click()
   const codexResume = await until(() => agentCalls('codex')[1], 15000)
@@ -1972,6 +2014,7 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
   // Tackle a whole list in parallel: one terminal per card, but one for the two cards in order.
+  await closeCard()
   const before = await page.locator('.terminal-tab').count()
   const callsBeforeParallel = sessionCalls().length
   const prime = page.locator('.column[data-list="todo"]')
@@ -1982,7 +2025,7 @@ try {
   await prime.locator('.column-head').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Tackle all' }).hover()
   await page.getByRole('menuitem', { name: /In terminals, in parallel/ }).click()
-  const parallelBody = await page.getByRole('dialog').textContent()
+  const parallelBody = await appDialogs().textContent()
   check(parallelBody.includes(`share a session, in that order: ${ORDERED.first} → ${ORDERED.then}`), 'the dialog says which cards share a session')
   await page.getByRole('button', { name: `Start ${primeCount} sessions` }).click()
   const after = await until(async () => ((await page.locator('.terminal-tab').count()) === before + primeCount ? true : false), 15000)
@@ -2004,15 +2047,16 @@ try {
 
   // Cloud: asks first, then records the printed URL.
   await page.locator('.column[data-list="tofix"] .card').first().click()
-  const cloudId = (await page.locator('.drawer .card-id').textContent()).trim()
-  await page.locator('.drawer').getByRole('button', { name: 'Cloud', exact: true }).click()
-  check((await page.getByRole('dialog').count()) === 1, 'cloud tackle asks for confirmation')
+  const cloudId = (await page.locator('.card-modal .card-id').textContent()).trim()
+  await tackleIn('In Claude Cloud')
+  check((await appDialogs().count()) === 1, 'cloud tackle asks for confirmation')
   await page.getByRole('button', { name: 'Start cloud session' }).click()
   const cloudUrl = await until(() => readFileSync(path.join(root, MAIN.path, 'cards', `${cloudId}.md`), 'utf8').includes('claude.ai/code/session_fake123'), 15000)
   check(cloudUrl, 'the cloud session URL printed by claude is saved on the card')
 
   // Cloud, one session per card, from the list menu.
   const callsBefore = sessionCalls().length
+  await closeCard()
   await prime.locator('.column-head').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Tackle all' }).hover()
   await page.getByRole('menuitem', { name: /Claude Cloud, one session per card/ }).click()
@@ -2023,20 +2067,22 @@ try {
   }, 15000)
   check(!!cloudEach, `cloud one-per-card started ${primeCount} cloud sessions`)
 
-  // ---- the order: a badge on the card that waits, its drawer's Do after, an arrow on the map ----
+  // ---- the order: a badge on the card that waits, its card's Related, an arrow on the map ----
   const waiter = prime.locator(`.card[data-card="${ORDERED.then}"]`)
   check((await waiter.locator('.badge.waits').textContent())?.includes('1'), `${ORDERED.then}'s face says it waits on one card`)
   check((await prime.locator(`.card[data-card="${ORDERED.first}"] .badge.waits`).count()) === 0, `${ORDERED.first} waits on nothing`)
   const orderedFile = path.join(root, MAIN.path, 'cards', `${ORDERED.then}.md`)
   await waiter.click()
-  const afterSection = page.locator('.drawer .after-section')
-  check((await afterSection.locator('.link-chip').textContent()).includes(ORDERED.first), `the drawer's Do after names ${ORDERED.first}`)
+  const afterSection = page.locator('.card-modal .related')
+  check((await afterSection.locator('.rel.after').textContent()).includes(`waits on${ORDERED.first}`), `the card's Related says it waits on ${ORDERED.first}`)
+  check((await page.locator('.card-modal .cm-waits').textContent()).includes(ORDERED.first), 'and so does its header, while that card is not done')
   await afterSection.getByRole('button', { name: `Not after ${ORDERED.first}` }).click()
   check(await until(() => !readFileSync(orderedFile, 'utf8').includes('after:')), 'taking it out writes the card without after')
+  await afterSection.getByRole('button', { name: '+ Do after' }).click()
   await afterSection.locator('input[type="search"]').fill(ORDERED.first)
   await afterSection.locator('input[type="search"]').press('Enter')
   check(await until(() => readFileSync(orderedFile, 'utf8').includes(`after:\n  - ${ORDERED.first}\n`)), 'picking it writes it back')
-  await page.locator('.drawer').getByRole('button', { name: 'Close', exact: true }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('tab', { name: 'Map', exact: true }).click()
   check(await until(async () => (await page.locator(`.react-flow__edge-order[data-id="after:${ORDERED.first}>${ORDERED.then}"]`).count()) === 1), 'the map draws the order as an arrow')
   await page.getByRole('tab', { name: 'Board', exact: true }).click()
@@ -2225,27 +2271,29 @@ try {
   check((await settings.locator('.account-overrides').count()) === 0, 'and warn of no override, the app having none')
   await settings.getByLabel(/Work Claude account/).fill(workClaudeDir)
   await settings.getByRole('button', { name: 'Save' }).click()
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  await until(async () => (await appDialogs().count()) === 0)
   const savedConfig = JSON.parse(readFileSync(path.join(scratch, 'profile', 'config.json'), 'utf8'))
   const savedNotify = savedConfig.notify
   check(savedNotify?.command === fakeNotify && savedNotify.desktop === undefined, 'Save keeps it in the app config, desktop notifications left on')
   check(savedConfig.discussIn === 'desktop', 'and where Discuss opens')
   check(savedConfig.workClaudeDir === workClaudeDir, 'and the work account\'s folder')
 
-  // With Claude desktop picked, the drawer's Discuss opens there, and the menus offer it first.
+  // With Claude desktop picked, the card's Discuss opens there, and its menu offers it first.
   const deskTalkCard = page.locator('.column[data-list="todo"] .card').first()
   const deskTalkId = await deskTalkCard.getAttribute('data-card')
   await deskTalkCard.click()
-  const deskTalkButton = page.locator('.drawer').getByRole('button', { name: 'Discuss', exact: true })
-  check(!!(await deskTalkButton.getAttribute('title'))?.includes('in Claude desktop'), "the drawer's Discuss now says Claude desktop")
+  const deskTalkButton = page.locator('.card-modal').getByRole('button', { name: 'Discuss', exact: true })
+  check(!!(await deskTalkButton.getAttribute('title'))?.includes('in Claude desktop'), "the card's Discuss now says Claude desktop")
   await deskTalkButton.click()
   const deskTalk = await until(() => openedUrls().find(u => u.startsWith('claude://code/new?') && new URL(u).searchParams.get('q').startsWith(`Let's discuss card ${deskTalkId}`)))
   check(!!deskTalk, `and opens a desktop session about ${deskTalkId}`)
-  await deskTalkCard.click({ button: 'right' })
-  await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
+  await page.locator('.card-modal').getByRole('button', { name: 'Discuss in…' }).click()
   const deskPlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
-  check(deskPlaces[0] === 'In Claude desktop', `the card menu's Discuss lists Claude desktop first now (${deskPlaces.join(' / ')})`)
+  check(deskPlaces[0] === 'In Claude desktop', `the card's Discuss menu lists Claude desktop first now (${deskPlaces.join(' / ')})`)
   await page.keyboard.press('Escape')
+  check((await page.locator('.ctx-menu').count()) === 0 && (await page.locator('.card-modal').count()) === 1, 'Escape closes the menu and leaves the card open')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => (await page.locator('.card-modal').count()) === 0)), 'and a second Escape closes the card')
 
   // A plain shell in the panel.
   await page.locator('.terminal-tabs').getByTitle('New shell').click()
@@ -2383,12 +2431,12 @@ try {
   const showed = await mcpTool(mcpUrl, mcpToken, 'show_card', { id: tackleId, board: mcpBoardKey })
   check(showed.id === tackleId, `show_card answers the card it is showing (${showed.id})`)
   check(
-    !!(await until(async () => (await page.locator('.drawer .card-id').textContent())?.trim() === tackleId)),
+    !!(await until(async () => (await page.locator('.card-modal .card-id').textContent())?.trim() === tackleId)),
     'and the window opens its drawer',
   )
   // Its button, not Escape: the drawer leaves the focus in the terminal, and xterm hands the shell
   // the Escape too, which then reads the next key typed into it as a Meta chord.
-  await page.locator('.drawer').getByRole('button', { name: 'Close', exact: true }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Close', exact: true }).click()
 
   // Middle-clicking a tab closes it, asking first while something runs in it.
   const tabCount = () => page.locator('.terminal-tab').count()
@@ -2691,7 +2739,7 @@ try {
 
   // ---- projects: add one, move a board into it, delete a board with cards ----
   // The side panel's own space has a menu: below the projects, and its header. A row keeps its own.
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  await until(async () => (await appDialogs().count()) === 0)
   const treeBox = await page.locator('.sidebar .tree').boundingBox()
   // A locator's click, which waits for the point to reach the tree: the colours' crossfade (a view
   // transition) covers the window for a moment after the icon was cleared.
@@ -2701,7 +2749,7 @@ try {
   await panelAdd.click()
   check(!!(await until(async () => (await page.getByRole('dialog').getByLabel('Board repo folder').count()) === 1)), 'which opens the Add project dialog')
   await page.keyboard.press('Escape')
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  await until(async () => (await appDialogs().count()) === 0)
   await page.locator('.sidebar-head .brand').click({ button: 'right' })
   check((await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Add project…' }).count()) === 1, "and so does a right-click on the side panel's header")
   await page.keyboard.press('Escape')
@@ -2924,31 +2972,32 @@ try {
   await workRow.click()
   const keyedCard = page.locator(`.card[data-card="${KEYED.id}"]`)
   await keyedCard.click()
-  await page.locator('.drawer').waitFor()
-  check((await page.locator('.drawer .jira-input').inputValue()) === KEYED.jira, 'the drawer shows the card its Jira key')
-  check((await until(async () => (await page.locator('.drawer .commits li').count()) === 1)) === true, `${KEYED.id} lists the code repo's commit that names ${KEYED.jira} (no Card: trailer)`)
-  check((await page.locator('.drawer .commits .subject').textContent()).includes('Fix the login form on Safari'), 'the right commit')
+  await page.locator('.card-modal').waitFor()
+  check((await page.locator('.card-modal .jira-input').inputValue()) === KEYED.jira, 'the card modal shows the card its Jira key')
+  check((await page.locator('.card-modal .cm-head .cm-jira').textContent()) === KEYED.jira, 'in its header too, beside the id')
+  check((await until(async () => (await page.locator('.card-modal .commits li').count()) === 1)) === true, `${KEYED.id} lists the code repo's commit that names ${KEYED.jira} (no Card: trailer)`)
+  check((await page.locator('.card-modal .commits .subject').textContent()).includes('Fix the login form on Safari'), 'the right commit')
   await shot('21-work-drawer')
-  // The card's Jira issue opens from the drawer and from its menu, at the project's ticket URL.
+  // The card's Jira issue opens from the card modal and from its menu, at the project's ticket URL.
   const keyedTicket = WORK.ticketUrl.replace('<ticket>', KEYED.jira)
-  await page.locator('.drawer .field-row').getByRole('button', { name: 'Open', exact: true }).click()
-  check(!!(await until(() => openedUrls().includes(keyedTicket))), `the drawer's Open button opens ${keyedTicket}`)
+  await page.locator('.card-modal .field-row').getByRole('button', { name: 'Open', exact: true }).click()
+  check(!!(await until(() => openedUrls().includes(keyedTicket))), `the card's Open button opens ${keyedTicket}`)
   const urlsBeforeMenu = openedUrls().length
-  await keyedCard.click({ button: 'right' })
+  await page.locator('.card-modal').getByRole('button', { name: 'Card menu' }).click()
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /Open Jira ticket/ }).click()
   check(!!(await until(() => openedUrls().length > urlsBeforeMenu && openedUrls().at(-1) === keyedTicket)), 'and so does the card menu\'s Open Jira ticket')
   // Tackled in a worktree: the branch is the key as written, the prompt names the key, no card id
   // but in the card's file path.
   const callsBeforeWork = sessionCalls().length
   // The work account isn't signed in yet: the tackle offers the sign-in and starts nothing.
-  await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  await tackleIn('In a terminal, in a worktree')
   const signInDialog = page.getByRole('dialog').filter({ hasText: 'Sign in to the work Claude account?' })
   check(!!(await until(async () => (await signInDialog.count()) === 1)), 'a work tackle under a signed-out work account offers the sign-in')
   check(sessionCalls().length === callsBeforeWork, 'and starts no session that would stop at a login screen')
   await signInDialog.getByRole('button', { name: 'Sign in' }).click()
   check(!!(await until(() => existsSync(path.join(workClaudeDir, 'signed-in')), 15000)), 'Sign in runs claude auth login for the work folder, in a terminal tab')
   check(authCalls().some(c => c.startsWith('auth\0login')), 'through the stand-in')
-  await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  await tackleIn('In a terminal, in a worktree')
   const keyedCall = await until(() => sessionCalls()[callsBeforeWork], 15000)
   const keyedArgs = keyedCall.split('\0')
   check(keyedArgs[keyedArgs.indexOf('-w') + 1] === KEYED.jira, `the worktree is named ${KEYED.jira}, the key in its own case (got ${keyedArgs[keyedArgs.indexOf('-w') + 1]})`)
@@ -2971,10 +3020,11 @@ try {
   }
   // Without a key: the session asks for one; the worktree is named after the title.
   const unkeyedCard = page.locator(`.card[data-card="${UNKEYED.id}"]`)
+  await closeCard()
   await unkeyedCard.click()
-  check((await page.locator('.drawer .jira-input').inputValue()) === '', 'a card without a key shows an empty Jira field')
-  check((await page.locator('.drawer .field-row').getByRole('button', { name: 'Open', exact: true }).count()) === 0, 'and no Open button')
-  await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  check((await page.locator('.card-modal .jira-input').inputValue()) === '', 'a card without a key shows an empty Jira field')
+  check((await page.locator('.card-modal .field-row').getByRole('button', { name: 'Open', exact: true }).count()) === 0, 'and no Open button')
+  await tackleIn('In a terminal, in a worktree')
   const unkeyedCall = await until(() => sessionCalls()[callsBeforeWork + 1], 15000)
   const unkeyedArgs = unkeyedCall.split('\0')
   check(unkeyedArgs[unkeyedArgs.indexOf('-w') + 1] === UNKEYED.worktree, `a card with no key gets a worktree named after its title (got ${unkeyedArgs[unkeyedArgs.indexOf('-w') + 1]})`)
@@ -2982,6 +3032,7 @@ try {
   check(unkeyedPrompt.startsWith(`Tackle this card from the task board: ${UNKEYED.title}`) && unkeyedPrompt.includes('ask me for it before your first commit'), 'its prompt opens with the title and asks for the key')
   check(workIds(unkeyedPrompt).length === 0, 'with no card id but in the file path')
   // The copy menu: the Jira key in place of the trailer, Markdown without the id.
+  await closeCard()
   await keyedCard.click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Copy' }).hover()
   await page.getByRole('menuitem', { name: /Jira key/ }).waitFor()
@@ -2992,11 +3043,11 @@ try {
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Copy' }).hover()
   await page.getByRole('menuitem', { name: /Jira key/ }).click()
   check((await app.evaluate(({ clipboard }) => clipboard.readText())) === KEYED.jira, 'Copy › Jira key puts the key on the clipboard')
-  // Typing a key into the drawer writes it to the card, upper case.
+  // Typing a key into the card modal writes it to the card, upper case.
   await unkeyedCard.click()
-  await page.locator('.drawer .jira-input').fill('spdi-77')
-  await page.locator('.drawer .jira-input').press('Enter')
-  check(await until(() => readFileSync(path.join(workRoot, WORK.path, 'cards', `${UNKEYED.id}.md`), 'utf8').includes('jira: SPDI-77')), 'a key typed in the drawer lands in the card file, upper case')
+  await page.locator('.card-modal .jira-input').fill('spdi-77')
+  await page.locator('.card-modal .jira-input').press('Enter')
+  check(await until(() => readFileSync(path.join(workRoot, WORK.path, 'cards', `${UNKEYED.id}.md`), 'utf8').includes('jira: SPDI-77')), 'a key typed in the card modal lands in the card file, upper case')
   // Work mode off from the settings: project.json goes and the trailer comes back.
   await openWorkSettings()
   check(!!(await until(async () => (await projectAccount.textContent()).includes('work account: work@example.com (team)'))), `signed in, the project settings name the work account (${await projectAccount.textContent()})`)
@@ -3008,6 +3059,7 @@ try {
   // The line may sit in a commit with the tackles' moves: the body is read too.
   const workLogHas = text => execFileSync('git', ['log', '--format=%B', '-5'], { cwd: workRoot, stdio: 'pipe' }).toString().includes(text)
   check(!!(await until(() => workLogHas('Turn work mode off'), 12000)), 'and the board repo commits the change by name')
+  await closeCard()
   await keyedCard.click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Copy' }).hover()
   await page.getByRole('menuitem', { name: /Commit trailer/ }).waitFor()
@@ -3076,7 +3128,7 @@ try {
   await page.locator('.rail .sidebar-head').getByRole('button', { name: /Corkboard settings/ }).click()
   check((await settingsHeading()) === 'General', 'and the gear opens the settings with the panel folded')
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  await until(async () => (await appDialogs().count()) === 0)
   await page.locator('.sidebar-head').getByRole('button', { name: 'Expand the side panel' }).click()
   check(!!(await until(async () => (await page.locator('.project-row').count()) === projectNames.length)), 'its button unfolds the side panel again')
   check((await page.locator('.sidebar-foot').count()) === 1 && (await page.locator('.sidebar .resize-x').count()) === 1, 'with its footer and resize handle')
@@ -3108,7 +3160,7 @@ try {
   await dialog.getByLabel('Command in engine').fill(mainMeta.run.command)
   await shot('22-several-repos-settings')
   await dialog.getByRole('button', { name: 'Save' }).click()
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  await until(async () => (await appDialogs().count()) === 0)
   const savedMeta = JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8'))
   check(
     savedMeta.codeRepo === codeRepo && JSON.stringify(savedMeta.repos?.map(r => [r.name, r.path])) === JSON.stringify([['game', codeRepo], ['engine', engineRepo]]),
@@ -3144,18 +3196,20 @@ try {
   await engineTabs.first().click({ button: 'middle' })
   check(await until(async () => (await engineTabs.count()) === 0), 'and its tab closes')
   await page.locator('.filter').fill(COMMITTED)
+  await closeCard()
   await page.locator('.card', { hasText: COMMITTED }).first().click()
-  check(!!(await until(async () => (await page.locator('.drawer .commits li').count()) === 2)), `${COMMITTED} lists its commits in both repos`)
-  check((await page.locator('.drawer .commits .commit-repo').allTextContents()).sort().join() === 'engine,game', 'each marked with its repo')
-  await page.locator('.drawer .commits li', { hasText: 'Louder drills' }).locator('.commit-line').click()
-  check(!!(await until(async () => (await page.locator('.drawer .commits .files').count()) === 1)), "a commit of the other repo opens its files from that repo")
-  const repoChips = page.locator('.drawer .card-repos .chip')
-  check((await repoChips.allTextContents()).join() === 'game,engine', "the drawer has the board's repos, the card on all of them")
+  await showCommits()
+  check(!!(await until(async () => (await page.locator('.card-modal .commits li').count()) === 2)), `${COMMITTED} lists its commits in both repos`)
+  check((await page.locator('.card-modal .commits .commit-repo').allTextContents()).sort().join() === 'engine,game', 'each marked with its repo')
+  await page.locator('.card-modal .commits li', { hasText: 'Louder drills' }).locator('.commit-line').click()
+  check(!!(await until(async () => (await page.locator('.card-modal .commits .files').count()) === 1)), "a commit of the other repo opens its files from that repo")
+  const repoChips = page.locator('.card-modal .card-repos .chip')
+  check((await repoChips.allTextContents()).join() === 'game,engine', "the card has the board's repos, the card on all of them")
   await shot('23-several-repos-drawer')
   // Tackled in a worktree: it starts in the main repo and gets a worktree of the engine, on the
   // same branch.
   const callsBeforeRepos = sessionCalls().length
-  await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  await tackleIn('In a terminal, in a worktree')
   // The board repo is trusted by now, the engine not: only it is asked about, and Start anyway
   // starts the session as before, for Claude Code to ask in it.
   const engineTrust = page.getByRole('dialog').filter({ hasText: 'Trust this folder for Claude once?' })
@@ -3176,8 +3230,17 @@ try {
   check(!!(await until(() => readFileSync(cardFileOf(COMMITTED), 'utf8').includes(`- ${engineTree}`))), 'the card records the folder for a resume')
   // Resumed, it gets the same folders a new session does: its board's, then the engine's worktree,
   // the engine still asked about first.
+  // While its tab still runs it, its row shows that tab rather than resuming it a second time.
+  const reposRow = page.locator('.card-modal .session').first()
+  const reposTab = page.locator('.terminal-tab').last()
+  await page.locator('.terminal-tab').first().click()
+  await reposRow.getByRole('button', { name: 'Show' }).click()
+  check(!!(await until(async () => (await reposTab.getAttribute('class'))?.includes('active'))), "a running session's Show brings its tab to the front")
+  await reposTab.click({ button: 'middle' })
+  const closeRunning = appDialogs().getByRole('button', { name: 'Close terminal' })
+  if (await until(async () => (await closeRunning.count()) === 1, 2000)) await closeRunning.click()
   const callsBeforeResume = sessionCalls().length
-  await page.locator('.drawer .session').first().getByRole('button', { name: 'Resume' }).click()
+  await reposRow.getByRole('button', { name: 'Resume' }).click()
   check(!!(await until(async () => (await engineTrust.count()) === 1)), 'a resume asks about the untrusted repo too')
   await engineTrust.getByRole('button', { name: 'Start anyway' }).click()
   const resumeArgs = (await until(() => sessionCalls()[callsBeforeResume], 15000))?.split('\0') ?? []
@@ -3189,16 +3252,17 @@ try {
   // Kept to the engine: its session starts there, alone.
   await repoChips.filter({ hasText: 'engine' }).click()
   check(!!(await until(() => readFileSync(cardFileOf(COMMITTED), 'utf8').includes('repos:\n  - engine'))), 'picking a repo writes repos: on the card')
-  check((await page.locator('.drawer .card-repos .chip[aria-pressed="true"]').allTextContents()).join() === 'engine', 'and the drawer shows it alone picked')
+  check((await page.locator('.card-modal .card-repos .chip[aria-pressed="true"]').allTextContents()).join() === 'engine', 'and the card shows it alone picked')
   const enginePrompt = await page.evaluate(async ([key, id]) => window.corkboard.tackle.prompt({ boardPath: key, cardIds: [id], mode: 'local' }), [await page.locator(`.tab[title$=":${MAIN.path}"]`).first().getAttribute('title'), COMMITTED])
   check(enginePrompt.includes(`this work is in one of them:\n- engine (${engineRepo}; you start here)`), 'its prompt starts in the engine alone')
   await page.locator('.filter').fill('')
   // Back to the one repo the rest of the test knows.
+  await closeCard()
   await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
   await settingsSection('repos')
   await dialog.getByRole('group', { name: 'Code repo 2' }).getByRole('button', { name: 'Remove' }).click()
   await dialog.getByRole('button', { name: 'Save' }).click()
-  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  await until(async () => (await appDialogs().count()) === 0)
   check(!!(await until(async () => (await repoPanel.locator('.repo-row').count()) === 1 && (await repoPanel.locator('.repo-name').count()) === 0)), 'removing the engine leaves one unnamed line')
 
   // Table view.
@@ -3210,7 +3274,7 @@ try {
   await shot('07-table')
   // Shift-click selects the rows from the last one Ctrl-clicked, as sorted: among one board's, as a
   // selection is a board's, so the child boards' cards are filtered out first.
-  if (await page.locator('.drawer').count()) await page.locator('.drawer').getByRole('button', { name: 'Close', exact: true }).click()
+  await closeCard()
   await page.locator('.table-boards').getByRole('button', { name: MAIN.title, exact: true }).click()
   const tableRows = page.locator('.table-view tbody tr')
   const tableRangeIds = await tableRows.evaluateAll(rows => rows.slice(1, 5).map(r => r.querySelector('td').textContent))
