@@ -689,13 +689,7 @@ function previewMenu(node: BoardNode): MenuItem[] {
     { label: 'Open table', onSelect: () => void actions.openBoard(node.path, 'table') },
     'separator',
     { label: 'New board inside…', onSelect: () => actions.setModal({ kind: 'newBoard', parent: node.path }) },
-    {
-      label: 'Board settings…',
-      onSelect: async () => {
-        if (!useStore.getState().boards[node.path]) await actions.loadBoard(node.path)
-        actions.setModal({ kind: 'settings', path: node.path })
-      },
-    },
+    { label: 'Board settings…', onSelect: () => void actions.openSettings('board', { board: node.path }) },
     { label: 'Copy key', hint: node.key, onSelect: () => actions.copy(node.key) },
     'separator',
     { label: 'Archive board', hint: 'it leaves the flow', danger: true, onSelect: () => void actions.archiveBoard(node.path, true) },
