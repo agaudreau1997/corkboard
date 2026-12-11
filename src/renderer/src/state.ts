@@ -482,9 +482,9 @@ export const actions = {
     api.on.boardCommitted((projectId, summary) => set({ lastCommit: { projectId, summary, at: Date.now() } }))
     api.on.ptyCreated(info => {
       set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
-      // A session just started (a tackle, a discussion, a shell) comes to the front; a run stays
-      // behind its board, whose status bar has its Stop and Restart.
-      if (info.kind !== 'run') set(s => fronted(s, info.id))
+      // A session just started (a tackle, a discussion, a shell, a run) comes to the front. A run's
+      // Stop and Restart stay in reach: the status bar shows under a session too.
+      set(s => fronted(s, info.id))
     })
     api.on.ptyUpdated(info => {
       set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) }))
@@ -1491,9 +1491,9 @@ export const actions = {
     // The sessions, for what the cards say of theirs (one still running, a run's Stop).
     api.on.ptyCreated(info => {
       set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
-      // A session started from here (a Tackle or a Discuss in this window, the one in front)
+      // A session started from here (a Tackle, a Discuss or a Run in this window, the one in front)
       // comes to the front where sessions are shown: the main window, which comes up with it.
-      if (info.kind !== 'run' && document.hasFocus()) void api.pty.show(info.id)
+      if (document.hasFocus()) void api.pty.show(info.id)
     })
     api.on.ptyUpdated(info => set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) })))
     api.on.ptyStatus((t, status) => set(s => ({ terminalStatus: { ...s.terminalStatus, [t]: status } })))

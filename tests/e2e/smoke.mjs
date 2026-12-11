@@ -1342,22 +1342,19 @@ try {
   }
   check(samePath(runs()[0], codeRepo), 'in the code repo\'s main checkout')
   check((await runTabs.count()) === 1, `in a session of its own, named after the board (Run: ${MAIN.title})`)
-  check((await page.locator('.board-pane').count()) === 1 && (await page.locator('.session-view').isHidden()), 'which stays behind the board, its Stop in the status bar')
-  check(await until(async () => (await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1), 'while it runs, Run is Stop')
-  check((await repoPanel.locator('.repo-actions button').allTextContents()).join() === 'Push,Pull,Stop,Restart', 'with Restart beside it, in the same group')
-  // Under a session of the project the bar stays, the session's board's repos in it.
-  await runTabs.first().click()
   check(
-    !!(await until(async () => (await page.locator('.session-view').isVisible()) && (await repoPanel.locator('.repo-box').count()) === 1)),
-    'the status bar stays under a session of the project, with its repo',
+    !!(await until(async () => (await page.locator('.session-view').isVisible()) && (await page.locator('.board-pane').count()) === 0)),
+    'which comes to the front, as a tackle does',
   )
+  // Under a session of the project the bar stays, the session's board's repos in it.
+  check(!!(await until(async () => (await repoPanel.locator('.repo-box').count()) === 1)), 'the status bar stays under the session, with its repo')
   const barUnder = await repoPanel.boundingBox()
   const sessionAbove = await page.locator('.session-view').boundingBox()
   check(barUnder.y >= sessionAbove.y + sessionAbove.height - 1, 'below the session')
-  check((await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1, 'its Stop there too')
-  await backToBoard()
+  check(await until(async () => (await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1), 'while it runs, Run is Stop, there under the session')
+  check((await repoPanel.locator('.repo-actions button').allTextContents()).join() === 'Push,Pull,Stop,Restart', 'with Restart beside it, in the same group')
   await repoPanel.getByRole('button', { name: 'Restart' }).click()
-  check(await until(() => runs().length === 2, 15000), 'Restart stops it and starts it again')
+  check(await until(() => runs().length === 2, 15000), 'Restart, from under the session, stops it and starts it again')
   check(await until(async () => (await runTabs.count()) === 1), 'in one session, the one before replaced')
   await repoPanel.getByRole('button', { name: 'Stop' }).click()
   check(await until(async () => (await repoPanel.getByRole('button', { name: 'Run' }).count()) === 1, 10000), 'Stop ends it, and the button is Run again')
@@ -3813,6 +3810,7 @@ try {
   check(await until(async () => (await engineLine.getByRole('button', { name: 'Run' }).count()) === 1, 10000), 'Stop ends it')
   await engineTabs.first().click({ button: 'middle' })
   check(await until(async () => (await engineTabs.count()) === 0), 'and its tab closes')
+  await backToBoard()
   await page.locator('.filter').fill(COMMITTED)
   await closeCard()
   await page.locator('.card', { hasText: COMMITTED }).first().click()
