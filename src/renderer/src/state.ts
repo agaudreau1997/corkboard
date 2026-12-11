@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { between, listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
 import { patchMeta } from '@shared/boardmeta'
+import { applyLayoutChange, layoutChange } from '@shared/layout'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { linkSelection, pruneSelection, selectionUnder, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
@@ -103,6 +104,12 @@ type UiPrefs = {
    * in it is folded when it completes its cards.
    */
   folds: Record<string, Record<string, boolean>>
+  /**
+   * The project whose Archive page fills its tab's main area in place of the board, while that
+   * tab is the active one (`archiveInFront`). Opening a board, or a click on the tab, ends it.
+   * Kept with the layout, so the page in front at a restart is in front again.
+   */
+  archiveFront: string | null
 }
 
 const PREFS_KEY = 'corkboard.ui'
@@ -120,6 +127,7 @@ function loadPrefs(): UiPrefs {
     noGuide: [],
     collapsed: {},
     folds: {},
+    archiveFront: null,
   }
   try {
     return { ...fallback, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<UiPrefs>) }
@@ -176,11 +184,6 @@ type State = UiPrefs & {
   tabDragOut: boolean
   /** Per project, what it has archived (`projects.archive`), kept current as boards change. */
   archives: Record<string, ProjectArchive>
-  /**
-   * The project whose Archive page fills its tab's main area in place of the board, while that
-   * tab is the active one (`archiveInFront`). Opening a board, or a click on the tab, ends it.
-   */
-  archiveFront: string | null
   modal: Modal | null
   toast: { text: string; tone: 'info' | 'error' } | null
   lastCommit: { projectId: string; summary: string; at: number } | null
@@ -230,8 +233,8 @@ export function ownsBoard(s: Pick<State, 'projectsOut'>, path: string): boolean 
 
 export const useStore = create<State>(() => ({
   ...loadPrefs(),
-  // A project's window starts with no tab: its own comes with its boot.
-  ...(PROJECT ? { tabs: [], activeTab: null } : {}),
+  // A project's window starts with no tab (its own comes with its boot) and on its board.
+  ...(PROJECT ? { tabs: [], activeTab: null, archiveFront: null } : {}),
   config: undefined,
   projects: [],
   tree: [],
@@ -252,7 +255,6 @@ export const useStore = create<State>(() => ({
   projectsOut: {},
   tabDragOut: false,
   archives: {},
-  archiveFront: null,
   modal: null,
   toast: null,
   lastCommit: null,
@@ -271,7 +273,8 @@ const set = useStore.setState
 const get = useStore.getState
 
 useStore.subscribe(state => {
-  // The other windows share the main window's storage, and have none of its layout to keep.
+  // The other windows share the main window's storage, and keep none of the layout: a project
+  // window's boards' layout comes to this one through main, and is saved here (bootProject).
   if (POPOUT || PROJECT) return
   // A project in a window of its own keeps its tab for the next start: the app may quit while it is out.
   const out = Object.values(state.projectsOut)
@@ -289,6 +292,7 @@ useStore.subscribe(state => {
     noGuide: state.noGuide,
     collapsed: state.collapsed,
     folds: state.folds,
+    archiveFront: state.archiveFront,
   }
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
@@ -382,9 +386,16 @@ export function waitingSessions(s: Pick<State, 'terminals' | 'projects' | 'confi
 // store, so the history is kept here rather than at each of them.
 let history = emptyHistory()
 
+/** The view a place has when it is its project's Archive page, over the board of its tab. */
+const ARCHIVE_VIEW = 'archive'
+
 function placeOf(state: State): Place | undefined {
   const tab = state.tabs.find(t => t.path === state.activeTab)
-  return tab && { path: tab.path, view: tab.view }
+  if (!tab) return undefined
+  // The Archive page is a stop of its own. A session brought up over it and put away again
+  // leaves it where it was, so it is still the place while the session is in front.
+  if (state.archiveFront && projectIdOf(tab.path) === state.archiveFront) return { path: tab.path, view: ARCHIVE_VIEW }
+  return { path: tab.path, view: tab.view }
 }
 
 useStore.subscribe(state => {
@@ -522,6 +533,8 @@ export const actions = {
       set(s => ({ projects: s.projects.map(p => (p.id === projectId ? { ...p, sync } : p)) })),
     )
     api.on.updateStatus(update => set({ update }))
+    // A project window's layout: taken in here, and so saved with the rest.
+    api.on.layoutChanged(change => set(s => applyLayoutChange(s, change)))
     api.on.navigate(dir => actions.navigate(dir === 'back' ? -1 : 1))
     if (!navigator.userAgent.includes('Windows')) {
       for (const type of ['mousedown', 'mouseup', 'auxclick']) window.addEventListener(type, navButtons as EventListener, true)
@@ -816,7 +829,11 @@ export const actions = {
     if (!moved) return
     history = moved.history
     const { path, view } = moved.place
-    set(shown(s, path, view as ViewMode))
+    if (view === ARCHIVE_VIEW) {
+      // Its project's Archive page, over the board its tab was on then.
+      set({ ...shown(s, path), archiveFront: projectIdOf(path) })
+      void actions.loadArchive(projectIdOf(path))
+    } else set(shown(s, path, view as ViewMode))
     if (!s.boards[path]) void actions.loadBoard(path)
   },
 
@@ -1505,6 +1522,23 @@ export const actions = {
     }
     report(get())
     useStore.subscribe(report)
+    // Its boards' layout (a list collapsed, a preview folded, a view) goes to main, which the main
+    // window saves: this window doesn't write the layout itself, as it holds none of the tabs.
+    // Another window's change, taken in here, is not sent back.
+    let taking = false
+    api.on.layoutChanged(change => {
+      taking = true
+      try {
+        set(s => applyLayoutChange(s, change))
+      } finally {
+        taking = false
+      }
+    })
+    useStore.subscribe((now, before) => {
+      if (taking) return
+      const change = layoutChange(before, now, path => projectIdOf(path) === id)
+      if (change) api.windows.layout(change)
+    })
   },
 
   /** A pop-out's window: the one terminal it shows, and the projects for that terminal's colours. */

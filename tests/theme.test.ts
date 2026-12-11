@@ -7,6 +7,7 @@ import {
   luminance,
   normalizeHex,
   parseTheme,
+  sheen,
   swatchColors,
   THEME_PRESETS,
   themePreview,
@@ -138,6 +139,23 @@ describe('theme tokens', () => {
       // Lighter than the column on a light theme, darker on a dark one: the field is off the card.
       expect(tokens['--card-edit'], preset.name).not.toBe(tokens['--column'])
     }
+  })
+
+  it('lights the surfaces from above under every preset, more strongly on a light one', () => {
+    // The stylesheet's own sheen is the one a dark theme sets.
+    const css = readFileSync(path.join(__dirname, '../src/renderer/src/styles.css'), 'utf8')
+    const root = /:root\s*\{([^}]*)\}/.exec(css)![1]
+    expect(/--sheen:\s*([^;]+);/.exec(root)?.[1].trim()).toBe(sheen(false))
+    expect(themeTokens({ colors: { ...DEFAULT_COLORS } })['--sheen']).toBe(sheen(false))
+    for (const preset of THEME_PRESETS) {
+      const tokens = themeTokens(preset)
+      expect(tokens['--sheen'], preset.name).toBe(sheen(tokens['color-scheme'] === 'light'))
+    }
+    expect(themeTokens(THEME_PRESETS.find(p => p.name === 'Paper'))['--sheen']).toBe(sheen(true))
+    const alpha = (value: string) => Number(/\/\s*([\d.]+)%/.exec(value)![1])
+    expect(alpha(sheen(true))).toBeGreaterThan(alpha(sheen(false)))
+    // A theme of the accent alone leaves the sheen to the stylesheet, as it does the greys.
+    expect(themeTokens({ colors: { accent: '#5ec4d6' } })['--sheen']).toBeUndefined()
   })
 
   it('lets a theme pin exact tokens over what its colours mix', () => {

@@ -783,8 +783,10 @@ try {
           .then(() => true)
       : page.evaluate(b => {
           const opts = { button: b, bubbles: true, cancelable: true }
-          document.querySelector('.board-pane').dispatchEvent(new MouseEvent('mousedown', opts))
-          return !document.querySelector('.board-pane').dispatchEvent(new MouseEvent('mouseup', opts))
+          // The main area: a board's pane, or a project's Archive page in its place.
+          const target = document.querySelector('.board-pane, .archive-page')
+          target.dispatchEvent(new MouseEvent('mousedown', opts))
+          return !target.dispatchEvent(new MouseEvent('mouseup', opts))
         }, button)
   const isAt = async (tab, view) => {
     const at = await until(async () => {
@@ -2478,15 +2480,20 @@ try {
     !!(await until(async () => (await syncChip.locator('.spinner').count()) === 1 && (await rowBadge.locator('.spinner').count()) === 1, 5000)),
     `while the sync runs, a spinner in the status bar and on the project's row (${await syncChip.textContent().catch(() => 'none')})`,
   )
-  // Read while stopped: an auto-commit of the app's may start another sync, refused in turn.
-  const stoppedNow = async () => {
-    if (!(await page.locator('.status-bar .sync-chip.stopped').count())) return null
-    return {
-      text: (await syncChip.locator('.sync-text').textContent().catch(() => '')) ?? '',
-      badge: await rowBadge.textContent().catch(() => ''),
-      label: await rowBadge.getAttribute('aria-label').catch(() => ''),
-    }
-  }
+  // Read while stopped, in one go in the page: an auto-commit of the app's may start another sync,
+  // refused in turn, and read piece by piece the chip could say it stopped and then, a moment
+  // later, that it is syncing again. Read at once, what is read is one state of the window.
+  const stoppedNow = () =>
+    page.evaluate(project => {
+      const chip = document.querySelector('.status-bar .sync-chip')
+      if (!chip?.classList.contains('stopped')) return null
+      const badge = document.querySelector(`.project[data-project="${project}"] .project-row .sync-badge`)
+      return {
+        text: chip.querySelector('.sync-text')?.textContent ?? '',
+        badge: badge?.textContent ?? '',
+        label: badge?.getAttribute('aria-label') ?? '',
+      }
+    }, mainProject)
   const stopped = await until(stoppedNow, 15000)
   check(!!stopped, 'a refused push stops it, and the status bar says so')
   check(/refused/.test(stopped?.text) && /remote rejected/.test(stopped?.text), `saying what happened (${stopped?.text})`)
@@ -2495,7 +2502,8 @@ try {
   await syncChip.getByRole('button', { name: 'Look' }).click()
   const lookRow = page.locator('.session-row', { hasText: 'board repo' })
   check(!!(await until(async () => (await lookRow.count()) === 1 && (await page.locator('.session-view').isVisible()))), 'Look opens a shell in the board repo, in front')
-  check((await syncChip.count()) === 1, 'the status bar, under it, still says the sync stopped')
+  // A refused sync that the app starts again shows nothing in its first moments: wait it out.
+  check(!!(await until(async () => (await page.locator('.status-bar .sync-chip.stopped').count()) === 1)), 'the status bar, under it, still says the sync stopped')
   await lookRow.first().click({ button: 'middle' })
   await until(async () => (await lookRow.count()) === 0)
   await backToBoard()
@@ -3261,6 +3269,25 @@ try {
     "and wears the project's colours",
   )
   await projectWindow.screenshot({ path: path.join(shots, '24-project-window.png') })
+  // Its layout, changed here, is kept by the main window, which alone writes it: a list collapsed,
+  // a preview's list folded again.
+  const savedLayout = () => page.evaluate(() => JSON.parse(localStorage.getItem('corkboard.ui') ?? '{}'))
+  const storyKey = `${mainProject}:${STORY.path}`
+  await projectWindow.locator('.column[data-list="doing"] .column-head').click({ button: 'right' })
+  await menuItem(projectWindow, 'Collapse list').click()
+  check((await projectWindow.locator('.column.collapsed[data-list="doing"]').count()) === 1, "a list collapsed in the project's window")
+  await projectWindow.locator(`.board-preview .preview-list[data-list="${STORY.folded}"] .preview-fold`).click()
+  check(
+    !!(await until(async () => (await projectWindow.locator(`.board-preview .preview-list.folded[data-list="${STORY.folded}"]`).count()) === 1)),
+    'and a preview list folded there',
+  )
+  check(
+    !!(await until(async () => {
+      const saved = await savedLayout()
+      return saved.collapsed?.[mainKey()]?.includes('doing') && saved.folds?.[storyKey]?.[STORY.folded] === true
+    })),
+    `are saved with the layout, through the main window (${JSON.stringify((await savedLayout()).collapsed?.[mainKey()])})`,
+  )
   // A card moved in the project's window shows in the main window at once, and the reverse.
   await sideRow.click()
   await until(async () => (await page.locator('.tab.active').getAttribute('title')) === 'side-project:side-project')
@@ -3304,6 +3331,20 @@ try {
   check(!!(await until(async () => (await page.locator('.board-head .segmented [aria-selected="true"]').textContent()) === 'Map')), 'on the view the window was left on')
   await page.locator('.board-head .segmented').getByRole('tab', { name: 'Board' }).click()
   check(!!(await until(async () => (await page.locator('.column[data-list="next"] .card', { hasText: travellerTitle }).count()) === 1)), 'the main window kept up with the cards moved meanwhile')
+  check(
+    (await page.locator('.column.collapsed[data-list="doing"]').count()) === 1 &&
+      (await page.locator(`.board-preview .preview-list.folded[data-list="${STORY.folded}"]`).count()) === 1,
+    "and the tab back shows the list collapsed and the preview's list folded in the project's window",
+  )
+  await page.locator('.column.collapsed[data-list="doing"]').click()
+  await page.locator(`.board-preview .preview-list[data-list="${STORY.folded}"] .preview-fold`).click()
+  check(
+    !!(await until(async () => {
+      const saved = await savedLayout()
+      return !saved.collapsed?.[mainKey()]?.includes('doing') && saved.folds?.[storyKey]?.[STORY.folded] === false
+    })),
+    'undone in the main window, both are saved undone',
+  )
   // The tab's own button, then its row's menu, which brings it back.
   const buttonOut = app.waitForEvent('window')
   await mainTab.hover()
@@ -3375,6 +3416,21 @@ try {
   await shot('14b-archived-board')
   await qaPane.locator('.board-crumbs').getByRole('button', { name: 'Archive' }).click()
   check(!!(await until(async () => (await archivePage.count()) === 1)), 'its Archive crumb goes back to the Archive page')
+  // The Archive page is a stop in the history, as a board is: back to the board opened from it,
+  // forward to it again, and back past the board to the Archive page it was first opened on.
+  const activeTitle = () => page.locator('.tab.active').getAttribute('title')
+  await mouseNav(3)
+  check(
+    !!(await until(async () => (await archivePage.count()) === 0 && (await activeTitle()) === 'side-project:qa')),
+    `mouse 4 on the Archive page goes back to the board opened from it (${await activeTitle()})`,
+  )
+  await mouseNav(4)
+  check(!!(await until(async () => (await archivePage.count()) === 1)), 'mouse 5 goes forward to the Archive page again')
+  check(((await page.locator('.tab.active').textContent()) ?? '').includes('› Archive'), 'its tab reading Project › Archive again')
+  await mouseNav(3)
+  await until(async () => (await archivePage.count()) === 0)
+  await mouseNav(3)
+  check(!!(await until(async () => (await archivePage.count()) === 1)), 'and back past that board, to the Archive page opened before it')
   // Nothing moves onto it: another board's card menu leaves it out.
   await showMain()
   check((await archivePage.count()) === 0, 'opening a board puts the Archive page away')
@@ -3862,6 +3918,12 @@ try {
   check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the table's empty rows clears the selection")
   await page.locator('.board-head .filter').fill('')
 
+  // The side project's Archive page in front at the quit: the restart finds it there.
+  const sideProject = page.locator('.project[data-project="side-project"]')
+  if (!(await sideProject.locator('.archive-entry').count())) await sideProject.locator('.project-row .twisty').click()
+  await sideProject.locator('.archive-entry').click()
+  await page.locator('.archive-page').waitFor()
+
   // Folded again for the restart, which finds it so. (Unfolded until now: the sessions are listed
   // in the side panel.)
   await page.locator('.sidebar-head').getByRole('button', { name: 'Collapse the side panel' }).click()
@@ -3904,6 +3966,12 @@ if (rememberedOrder) {
       return ids.length === rememberedOrder.projects.length && ids
     })
     check(JSON.stringify(railAgain) === JSON.stringify(rememberedOrder.projects), `after a restart the side panel is still folded to its rail, marks in order (${railAgain})`)
+    check(
+      !!(await until(async () => (await pageAgain.locator('.archive-page').count()) === 1)) &&
+        ((await pageAgain.locator('.tab.active').textContent()) ?? '').includes('› Archive') &&
+        ((await pageAgain.locator('.tab.active').getAttribute('title')) ?? '').startsWith('side-project:'),
+      'after a restart the Archive page in front at the quit is in front again',
+    )
     await pageAgain.locator('.sidebar-head').getByRole('button', { name: 'Expand the side panel' }).click()
     const idsAgain = () => pageAgain.locator('.project').evaluateAll(els => els.map(el => el.dataset.project))
     const restartedIds = await until(async () => {

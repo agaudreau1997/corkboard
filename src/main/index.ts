@@ -34,6 +34,7 @@ import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { NOT_SIGNED_IN, overrides } from '@shared/account'
 import { type AgentDefinition, agentBin, agentOf, chosenAgent, type SessionMcp } from '@shared/agents'
+import type { LayoutChange } from '@shared/layout'
 import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
@@ -843,6 +844,12 @@ function registerIpc(): void {
   ipcMain.handle('windows:raiseProject', (_e, id: string) => projectWindows.raise(id))
   ipcMain.handle('windows:projects', () => projectWindows.list())
   ipcMain.on('windows:moved', (e, place: ProjectPlace) => projectWindows.moved(e.sender, place))
+  // A project window's layout goes to the other windows, the main one keeping it (src/shared/layout.ts).
+  ipcMain.on('windows:layout', (e, change: LayoutChange) => {
+    for (const w of [win, ...projectWindows.all()]) {
+      if (w && !w.isDestroyed() && w.webContents !== e.sender) w.webContents.send('layout:changed', change)
+    }
+  })
   ipcMain.handle('windows:show', (_e, key: string, opts?: BoardShow) => showBoard(key, opts))
   ipcMain.handle('pty:running', (_e, id: string) => ptys.running(id))
 

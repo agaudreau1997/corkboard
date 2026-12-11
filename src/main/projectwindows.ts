@@ -7,7 +7,9 @@
 // goes through the same store, whose delta comes back to all of them. What runs once runs here,
 // once, whatever the number of windows: the auto-commit, the sync, the notifications, the MCP
 // server. The renderers only draw, and a project window registers none of the main window's
-// once-only reactions (fronting a new session, closing a finished run, the saved layout).
+// once-only reactions (fronting a new session, closing a finished run, the saved layout). What it
+// changes of its boards' layout (a list collapsed, a preview folded) it sends to main, which passes
+// it to the other windows (`windows:layout` in index.ts): the main window saves it with the rest.
 //
 // The main window drops the project's tab while it is out. Where the project window is (its board
 // and view) is reported here as it changes (`moved`), so that when the window closes (its *Back in

@@ -111,6 +111,7 @@ const api: CorkboardApi = {
     projects: () => invoke('windows:projects'),
     moved: place => ipcRenderer.send('windows:moved', place),
     show: (boardPath, opts) => invoke('windows:show', boardPath, opts),
+    layout: change => ipcRenderer.send('windows:layout', change),
   },
   run: {
     start: (boardPath, repo) => invoke('run:start', boardPath, repo),
@@ -146,6 +147,7 @@ const api: CorkboardApi = {
     projectDocked: cb => subscribe('project:docked', cb),
     updateStatus: cb => subscribe('updates:changed', cb),
     navigate: cb => subscribe('nav:step', cb),
+    layoutChanged: cb => subscribe('layout:changed', cb),
     repoStatus: cb => subscribe('git:repoStatus', cb),
   },
 }
