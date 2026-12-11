@@ -12,7 +12,7 @@ import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Card, CodeCommit, LoadedBoard, SessionRef } from '@shared/types'
 import { dueDay, pickDue } from '@shared/due'
-import { cardImages, imageUrl, insertAt } from '@shared/images'
+import { cardGallery, imageUrl, insertAt } from '@shared/images'
 import { imageFiles, saveImage, saveImages } from '../images'
 import { discussCards, discussMode, resumeSession, sessionFailed, tackleCards } from '../tackle'
 import { normalizeKey, ticketLink } from '@shared/project'
@@ -25,6 +25,7 @@ import { cardCopyItems, cardMenu, cardTackleItems, discussItems } from '../menus
 import { type MenuItem, openContextMenu } from './ContextMenu'
 import { Icon } from './Icon'
 import { LabelEditor } from './Labels'
+import { Lightbox } from './Lightbox'
 
 type IndexEntry = { id: string; title: string; boardPath: string; boardTitle: string; archived?: boolean }
 
@@ -73,6 +74,18 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
   const [picking, setPicking] = useState<'link' | 'after' | null>(null)
   const [tab, setTab] = useState<'sessions' | 'commits'>(card.sessions.length || !commits.length ? 'sessions' : 'commits')
   const bodyInput = useRef<HTMLTextAreaElement>(null)
+  // The card's images in the lightbox's order, and the one it shows (none while it is shut).
+  const gallery = useMemo(() => cardGallery(card.body, card.cover), [card.body, card.cover])
+  const [viewing, setViewing] = useState<number | null>(null)
+  // An image is found by its URL: the description's Markdown hands it over percent-encoded.
+  const openImage = (src: string) => {
+    const url = imageUrl(board.path, src)
+    const at = gallery.findIndex(s => imageUrl(board.path, s) === url)
+    if (at >= 0) setViewing(at)
+  }
+  // Read through a ref by the description's images, whose components are kept between renders.
+  const openImageRef = useRef(openImage)
+  openImageRef.current = openImage
   // Where a click on the backdrop began, and whether a field or a menu had the focus then.
   const press = useRef<{ onBackdrop: boolean; busy: boolean }>({ onBackdrop: false, busy: false })
 
@@ -140,7 +153,9 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
   // image of the description would load again.
   const markdownParts = useMemo<Components>(
     () => ({
-      img: ({ src, alt }) => <CardImage boardPath={board.path} src={typeof src === 'string' ? src : ''} alt={alt} />,
+      img: ({ src, alt }) => (
+        <CardImage boardPath={board.path} src={typeof src === 'string' ? src : ''} alt={alt} onOpen={s => openImageRef.current(s)} />
+      ),
       a: DescriptionLink,
     }),
     [board.path],
@@ -176,7 +191,8 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
       }}
     >
       <div className="card-modal" role="dialog" aria-label={`Card ${card.id}`}>
-        {card.cover && <CoverBanner url={imageUrl(board.path, card.cover)} />}
+        {card.cover && <CoverBanner url={imageUrl(board.path, card.cover)} onOpen={() => card.cover && openImage(card.cover)} />}
+        {viewing !== null && <Lightbox boardPath={board.path} images={gallery} start={viewing} onClose={() => setViewing(null)} />}
         <div className="cm-head">
           {/* The card's id in Corkboard's own UI, copied in work mode too, like the copy menu's
               Identifier: it is not text for the code repo. */}
@@ -600,7 +616,7 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
               )}
               <LabelEditor board={board} card={card} save={save} />
               {(board.repos?.length ?? 0) > 1 && <CardRepos board={board} card={card} save={save} />}
-              <CoverPicker board={board} card={card} onPick={cover => save({ cover })} />
+              <CoverPicker board={board} card={card} images={gallery} onPick={cover => save({ cover })} onOpen={openImage} />
             </div>
 
             <div className="cm-foot">
@@ -631,15 +647,18 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
   )
 }
 
-/** The card's cover across the top of the modal; nothing while its image isn't on this machine. */
-function CoverBanner({ url }: { url?: string }) {
+/**
+ * The card's cover across the top of the modal, cropped to a strip; a click shows it whole in the
+ * lightbox. Nothing while its image isn't on this machine.
+ */
+function CoverBanner({ url, onOpen }: { url?: string; onOpen: () => void }) {
   const [missing, setMissing] = useState(false)
   useEffect(() => setMissing(false), [url])
   if (!url || missing) return null
   return (
-    <div className="cm-cover">
+    <button className="cm-cover" aria-label="Open the cover" title="Open the cover" onClick={onOpen}>
       <img src={url} alt="" onError={() => setMissing(true)} />
-    </div>
+    </button>
   )
 }
 
@@ -668,10 +687,11 @@ function typeEdit(el: HTMLTextAreaElement, next: TextState) {
 }
 
 /**
- * An image of the description. One in the board repo comes through the app's protocol; one not
- * there (not pulled yet, or gone) shows its path in a placeholder until it is.
+ * An image of the description. One in the board repo comes through the app's protocol, and a click
+ * opens it in the lightbox (not the editor); one not there (not pulled yet, or gone) shows its path
+ * in a placeholder until it is.
  */
-function CardImage({ boardPath, src, alt }: { boardPath: string; src: string; alt?: string }) {
+function CardImage({ boardPath, src, alt, onOpen }: { boardPath: string; src: string; alt?: string; onOpen: (src: string) => void }) {
   const url = imageUrl(boardPath, src)
   const [missing, setMissing] = useState(false)
   useEffect(() => setMissing(false), [url])
@@ -683,7 +703,24 @@ function CardImage({ boardPath, src, alt }: { boardPath: string; src: string; al
       </span>
     )
   }
-  return <img src={url} alt={alt ?? ''} onError={() => setMissing(true)} />
+  const open = (e: React.SyntheticEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    onOpen(src)
+  }
+  return (
+    <img
+      className="zoomable"
+      src={url}
+      alt={alt ?? ''}
+      title="Open the image"
+      role="button"
+      tabIndex={0}
+      onError={() => setMissing(true)}
+      onClick={open}
+      onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && open(e)}
+    />
+  )
 }
 
 /**
@@ -710,10 +747,20 @@ function DescriptionLink({ href, children }: { href?: string; children?: React.R
  * The card's cover, picked from its description's images (and the cover itself, when the
  * description no longer names it); nothing to pick from, no section.
  */
-function CoverPicker({ board, card, onPick }: { board: LoadedBoard; card: Card; onPick: (cover: string | undefined) => void }) {
+function CoverPicker({
+  board,
+  card,
+  images,
+  onPick,
+  onOpen,
+}: {
+  board: LoadedBoard
+  card: Card
+  images: string[]
+  onPick: (cover: string | undefined) => void
+  onOpen: (src: string) => void
+}) {
   const fileInput = useRef<HTMLInputElement>(null)
-  const images = cardImages(card.body)
-  if (card.cover && !images.includes(card.cover)) images.push(card.cover)
   // An image chosen here is saved beside the card like a pasted one, and becomes the cover without
   // going into the description: a card can wear a picture its text doesn't need.
   const addCover = async (file: File) => {
@@ -737,17 +784,22 @@ function CoverPicker({ board, card, onPick }: { board: LoadedBoard; card: Card; 
         >
           None
         </button>
+        {/* A click picks; the magnifier in the corner shows the picture whole first. */}
         {images.map(src => (
-          <button
-            key={src}
-            className={`cover-choice${card.cover === src ? ' picked' : ''}`}
-            aria-label={`Cover ${src}`}
-            aria-pressed={card.cover === src}
-            title={src}
-            onClick={() => card.cover !== src && onPick(src)}
-          >
-            <CoverThumb url={imageUrl(board.path, src)} />
-          </button>
+          <span key={src} className="cover-item">
+            <button
+              className={`cover-choice${card.cover === src ? ' picked' : ''}`}
+              aria-label={`Cover ${src}`}
+              aria-pressed={card.cover === src}
+              title={src}
+              onClick={() => card.cover !== src && onPick(src)}
+            >
+              <CoverThumb url={imageUrl(board.path, src)} />
+            </button>
+            <button className="cover-zoom" aria-label={`Open ${src}`} title="Open the image" onClick={() => onOpen(src)}>
+              <Icon name="search" />
+            </button>
+          </span>
         ))}
         <button className="cover-choice cover-add" aria-label="Add an image…" title="Choose an image file as the cover" onClick={() => fileInput.current?.click()}>
           Add…
