@@ -1369,6 +1369,23 @@ try {
   const storyColumns = await page.locator('.kanban > .column[data-list]').evaluateAll(els => els.map(e => e.dataset.list))
   check(storyColumns.join() === 'threads,crew,places', `the board shows its lists (${storyColumns.join(', ')})`)
   check((await page.locator('.kanban > .board-preview .board-card').count()) === 0 && (await page.locator(`.kanban > .board-preview[data-board$=":${FACTIONS.path}"]`).count()) === 1, 'its own child board is a preview there')
+  // A list's title opens the board scrolled to that list, when the window is too narrow to show it.
+  await projectRow.click()
+  await story.waitFor()
+  await page.setViewportSize({ width: 760, height: 940 }).catch(() => {})
+  await story.locator(`.preview-list[data-list="${STORY.folded}"] .preview-list-title`).click()
+  check(!!(await until(async () => ((await page.locator('.tab.active').getAttribute('title')) ?? '').endsWith(`:${STORY.path}`))), "a click on a preview's list title opens its board")
+  const scrolledTo = await until(async () => {
+    const at = await page.locator('.kanban').evaluate((el, list) => {
+      if (el.getAnimations({ subtree: true }).length) return null
+      const box = el.getBoundingClientRect()
+      const col = [...el.querySelectorAll(':scope > .column[data-list]')].find(c => c.dataset.list === list)?.getBoundingClientRect()
+      return col && { scroll: el.scrollLeft, inView: col.left >= box.left - 1 && col.right <= box.right + 1 }
+    }, STORY.folded)
+    return at?.inView ? at : null
+  })
+  check(!!scrolledTo && scrolledTo.scroll > 0, `scrolled to that list (${JSON.stringify(scrolledTo)})`)
+  await page.setViewportSize({ width: 1500, height: 940 }).catch(() => {})
 
   // Its table lists its cards and its child board's, with a filter for the boards.
   await page.getByRole('tab', { name: 'Table', exact: true }).click()

@@ -107,32 +107,58 @@ const collision: CollisionDetection = args => {
 
 /**
  * The stretch from a child board's preview to the board itself: where the preview and its lists
- * stood when it was clicked, for the board's lists to grow from as it opens. One at a time, and
- * only for a moment, so a board opened later some other way doesn't play it.
+ * stood when it was clicked, for the board's lists to grow from as it opens, and the list whose
+ * title was clicked, for the board to scroll to. One at a time, and only for a moment, so a board
+ * opened later some other way doesn't play it.
  */
-let stretch: { path: string; origin: DOMRect; lists: Map<string, DOMRect>; at: number } | null = null
+let stretch: { path: string; origin: DOMRect | null; lists: Map<string, DOMRect>; list?: string; at: number } | null = null
 
-/** Opens a child board from its preview, its lists stretching from the preview's to their places. */
-function openFromPreview(path: string, preview: HTMLElement | null) {
+/**
+ * Opens a child board from its preview, its lists stretching from the preview's to their places,
+ * and scrolled to `list` when one of the preview's list titles was the click.
+ */
+function openFromPreview(path: string, preview: HTMLElement | null, list?: string) {
+  const lists = new Map<string, DOMRect>()
+  let origin: DOMRect | null = null
   if (preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const lists = new Map<string, DOMRect>()
     preview.querySelectorAll<HTMLElement>(':scope > .preview-body > [data-flip]').forEach(el => lists.set(el.dataset.flip!, el.getBoundingClientRect()))
-    stretch = { path, origin: preview.getBoundingClientRect(), lists, at: performance.now() }
+    origin = preview.getBoundingClientRect()
   }
+  stretch = { path, origin, lists, list, at: performance.now() }
   void actions.openBoard(path, 'board')
 }
 
-/** Plays the stretch on a board view that just opened, when its preview was what opened it. */
+/**
+ * Brings a list of the board into view, centred when it fits, when it is out of view or only
+ * partly in it: a list already shown whole stays where it is.
+ */
+function scrollToList(scroller: HTMLElement, list: string) {
+  const el = [...scroller.querySelectorAll<HTMLElement>(':scope > .column[data-list]')].find(c => c.dataset.list === list)
+  if (!el) return
+  const box = scroller.getBoundingClientRect()
+  const to = el.getBoundingClientRect()
+  if (to.left >= box.left && to.right <= box.right) return
+  const left = scroller.scrollLeft + to.left - box.left - Math.max(0, (box.width - to.width) / 2)
+  scroller.scrollLeft = Math.max(0, Math.min(left, scroller.scrollWidth - scroller.clientWidth))
+}
+
+/**
+ * Plays the stretch on a board view that just opened, when its preview was what opened it. The
+ * scroll to the list clicked comes first, so the lists stretch to where they end up.
+ */
 function playStretch(path: string, scroller: HTMLElement | null) {
   const from = stretch
   if (!from || from.path !== path) return
   stretch = null
   if (!scroller || performance.now() - from.at > 1500) return
+  if (from.list) scrollToList(scroller, from.list)
+  if (!from.origin) return
+  const origin = from.origin
   const duration = 480
   const easing = 'cubic-bezier(.22,.8,.24,1)'
   for (const el of scroller.querySelectorAll<HTMLElement>(':scope > .column, :scope > .board-preview')) {
     const to = el.getBoundingClientRect()
-    const was = (el.dataset.list && from.lists.get(el.dataset.list)) || from.origin
+    const was = (el.dataset.list && from.lists.get(el.dataset.list)) || origin
     if (!to.width || !to.height) continue
     const shift = `translate(${was.left - to.left}px, ${was.top - to.top}px) scale(${was.width / to.width}, ${was.height / to.height})`
     el.animate([{ transform: shift, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration, easing })
@@ -539,7 +565,7 @@ function BoardPreview({
   )
   const selectRange = useCallback((id: string) => actions.selectRange(node.path, order.current, id), [node.path])
   const count = board ? board.cards.filter(c => !c.archived && !isDivider(c) && c.list !== null).length : node.cardCount
-  const open = () => openFromPreview(node.path, box.current)
+  const open = (list?: string) => openFromPreview(node.path, box.current, list)
   const menu = (e: React.MouseEvent) => openContextMenu(e, previewMenu(node))
   const byId = new Map((board?.cards ?? []).map(c => [c.id, c]))
 
@@ -561,7 +587,7 @@ function BoardPreview({
         title="Drag to move the board along the flow"
         onContextMenu={menu}
       >
-        <button className="preview-open" title={`Open ${node.title}`} onClick={open}>
+        <button className="preview-open" title={`Open ${node.title}`} onClick={() => open()}>
           <Icon name="board" className="preview-icon" />
           <span className="preview-title">{node.title}</span>
           <span className="preview-key">{node.key}</span>
@@ -592,7 +618,7 @@ function BoardPreview({
                   dragging={dragging}
                   adding={adding === list.id}
                   setAdding={on => setAdding(on ? list.id : null)}
-                  onOpen={open}
+                  onOpen={() => open(list.id)}
                 >
                   <SortableContext items={ids} strategy={verticalListSortingStrategy}>
                     {ids.map(id => {
