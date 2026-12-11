@@ -38,6 +38,12 @@
   /* What dims the board behind the card modal, and the modal's shadow. */
   --scrim: rgb(5 6 9 / 55%);
   --modal-shadow: rgb(0 0 0 / 60%);
+  /* The lightbox showing a card's image whole: dark under every theme, so a picture reads the
+     same on any, with light type and controls over it. */
+  --lightbox-scrim: rgb(6 7 10 / 92%);
+  --lightbox-ink: #eceef2;
+  --lightbox-control: rgb(255 255 255 / 10%);
+  --lightbox-control-hover: rgb(255 255 255 / 20%);
   /* Each agent's mark on a session's row (`mark` in src/shared/agents.ts), and the ink on it. */
   --agent-claude: #e0906b;
   --agent-agy: #8fb8f0;
@@ -2366,10 +2372,20 @@ button.copy-id:hover {
   box-shadow: 0 30px 80px var(--modal-shadow);
 }
 
+/* A button: a click shows the cover whole, in the lightbox. */
 .cm-cover {
   flex: none;
+  width: 100%;
   height: 110px;
+  padding: 0;
   overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-3);
+  cursor: zoom-in;
+}
+
+.cm-cover:hover {
   background: var(--bg-3);
 }
 
@@ -2921,6 +2937,181 @@ select.quiet {
 
 .cover-choice.picked {
   border-color: var(--accent);
+}
+
+/* A cover and its magnifier, in its corner, which opens the picture in the lightbox: the cover's
+   own click still picks it. Faint until the cover is hovered or the magnifier has the focus. */
+.cover-item {
+  position: relative;
+  display: inline-flex;
+}
+
+.cover-zoom {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--lightbox-scrim);
+  color: var(--lightbox-ink);
+  opacity: 0.55;
+}
+
+.cover-item:hover .cover-zoom,
+.cover-zoom:focus-visible {
+  opacity: 1;
+}
+
+.cover-zoom:hover {
+  background: var(--lightbox-scrim);
+}
+
+.cover-zoom svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* The description's images open in the lightbox, rather than the editor a click elsewhere opens. */
+.markdown img.zoomable {
+  cursor: zoom-in;
+}
+
+/* ---- lightbox: a card's image whole, over the window -------------------------------------- */
+
+/* On the page's body, above everything (the app's dialogs are at 40). */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--lightbox-scrim);
+  color: var(--lightbox-ink);
+  outline: none;
+  animation: lightbox-in 0.14s ease-out;
+}
+
+@keyframes lightbox-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.lb-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  font-size: 13px;
+}
+
+.lb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+
+.lb-count {
+  flex: none;
+  opacity: 0.7;
+}
+
+.lb-close {
+  margin-left: auto;
+}
+
+.lightbox button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--lightbox-control);
+  color: var(--lightbox-ink);
+}
+
+.lightbox button:hover {
+  background: var(--lightbox-control-hover);
+}
+
+.lb-close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.lb-close svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The picture at its own size, or smaller to fit the window: never cropped, never enlarged. */
+.lb-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 64px 24px;
+}
+
+.lb-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.lb-missing {
+  opacity: 0.8;
+}
+
+.lb-step {
+  position: absolute;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  transform: translateY(-50%);
+}
+
+.lb-step svg {
+  width: 18px;
+  height: 18px;
+}
+
+.lb-prev {
+  left: 12px;
+}
+
+.lb-next {
+  right: 12px;
+}
+
+@media (max-width: 520px) {
+  .lb-stage {
+    padding: 0 8px 64px;
+  }
+
+  .lb-step {
+    top: auto;
+    bottom: 12px;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lightbox {
+    animation: none;
+  }
 }
 
 .cover-add {
