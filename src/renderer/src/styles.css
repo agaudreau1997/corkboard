@@ -478,6 +478,201 @@ code,
 
 
 
+/* Search everywhere's way in, under the side panel's header: a field that opens it (Ctrl+K). */
+.search-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: text;
+}
+
+.search-field:hover {
+  border-color: var(--line-2);
+  color: var(--text-2);
+}
+
+.search-field span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-field svg,
+.search-input svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.search-field kbd,
+.search-input kbd {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--muted);
+  font: 10.5px var(--mono);
+}
+
+/* Search everywhere: a panel near the top of the window, over a scrim, its results by kind. */
+.search-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 60px 16px 16px;
+  background: var(--scrim);
+}
+
+.search-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 100%);
+  max-height: calc(100vh - 90px);
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 24px 60px var(--modal-shadow);
+}
+
+.search-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.search-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.search-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+}
+
+.search-group-title {
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.search-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.search-result.selected {
+  background: var(--active);
+}
+
+.search-result.archived .search-label {
+  color: var(--text-2);
+}
+
+.search-icon {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  min-width: 16px;
+  color: var(--muted);
+}
+
+/* The icon paints itself (outlined, or filled for a board): only its size is set here. */
+.search-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.search-icon .term-status {
+  margin: 0;
+}
+
+.search-id {
+  color: var(--text-2);
+  font: 11px var(--mono);
+}
+
+.search-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-archived {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.search-where {
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search-none {
+  margin: 0;
+  padding: 14px;
+  color: var(--muted);
+}
+
+.search-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.search-foot code {
+  font: 10.5px var(--mono);
+}
+
 /* The side panel folded to a rail: its button and the gear under it, then a mark per project. */
 .rail .sidebar-head {
   flex-direction: column;
@@ -487,6 +682,7 @@ code,
 }
 
 .fold-button svg,
+.search-button svg,
 .settings-button svg {
   width: 15px;
   height: 15px;

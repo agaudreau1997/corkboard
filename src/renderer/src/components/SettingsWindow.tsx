@@ -296,20 +296,20 @@ function OverridesWarning({ names }: { names: string[] }) {
 
 /* ---- the window ---------------------------------------------------------------------------- */
 
-type NavItem = { section: SettingsSection; label: string }
+export type NavItem = { section: SettingsSection; label: string }
 
-const APP_NAV: NavItem[] = [
+export const APP_NAV: NavItem[] = [
   { section: 'general', label: 'General' },
   { section: 'agents', label: 'Agents' },
   { section: 'notifications', label: 'Notifications' },
 ]
-const PROJECT_NAV: NavItem[] = [
+export const PROJECT_NAV: NavItem[] = [
   { section: 'project', label: 'General' },
   { section: 'colours', label: 'Colours' },
   { section: 'agent', label: 'Agent' },
   { section: 'work', label: 'Work mode' },
 ]
-const BOARD_NAV: NavItem[] = [
+export const BOARD_NAV: NavItem[] = [
   { section: 'board', label: 'General' },
   { section: 'repos', label: 'Code repos' },
   { section: 'run', label: 'Run' },

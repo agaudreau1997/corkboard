@@ -594,7 +594,17 @@ function registerIpc(): void {
           // An archived card, or any card of an archived board: a link to it still resolves and
           // says so, and the pickers leave it out.
           const archived = !!c.archived || project.store.isArchived(b.path)
-          const entry = { id: c.id, title: c.title, boardPath: project.key(b.path), boardTitle: b.meta.title }
+          // Its list, Jira key and last change are for search everywhere: where it is, and what
+          // it is found by.
+          const entry = {
+            id: c.id,
+            title: c.title,
+            boardPath: project.key(b.path),
+            boardTitle: b.meta.title,
+            list: c.list,
+            ...(c.jira ? { jira: c.jira } : {}),
+            ...(c.updated ? { updated: c.updated } : {}),
+          }
           return archived ? { ...entry, archived } : entry
         }),
       ),

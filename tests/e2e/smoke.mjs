@@ -3348,6 +3348,99 @@ try {
   await dialog.getByRole('button', { name: 'Save' }).click()
   check(await until(() => existsSync(path.join(workRoot, 'project.json')) && JSON.parse(readFileSync(path.join(workRoot, 'project.json'), 'utf8')).work === true), 'ticking it writes project.json back')
 
+  // ---- search everywhere: Ctrl+K over every project's cards, boards, sessions and actions ----
+  const searchBox = page.getByRole('dialog', { name: 'Search everywhere' })
+  const searchInput = searchBox.getByRole('combobox')
+  const searchFor = async text => {
+    await searchInput.fill(text)
+    // The results follow the field, and the cards come with the index, read when it opens.
+    await sleep(150)
+  }
+  const selectedResult = () => searchBox.locator('[role="option"][aria-selected="true"]')
+  const workId = await page.locator('.project', { hasText: WORK.project }).first().getAttribute('data-project')
+  await showMain()
+  await page.keyboard.press('Control+K')
+  check(!!(await until(async () => (await searchBox.count()) === 1)), 'Ctrl+K opens search everywhere')
+  check(await searchInput.evaluate(el => el === document.activeElement), 'with its field focused')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => (await searchBox.count()) === 0)), 'Escape closes it')
+  await page.locator('.sidebar .search-field').click()
+  check(!!(await until(async () => (await searchBox.count()) === 1)), "the side panel's search field opens it too")
+  const groupsBefore = await until(async () => {
+    const titles = await searchBox.locator('.search-group-title').allTextContents()
+    return titles.includes('Cards') && titles
+  })
+  check(!!groupsBefore && groupsBefore.includes('Boards') && groupsBefore.includes('Actions'), `before anything is typed it lists recent cards, boards and actions (${groupsBefore})`)
+  // A card of the other project, by its Jira key: its project's tab comes to the front, on its board, the card open.
+  await searchFor(KEYED.jira)
+  check(!!(await until(async () => ((await selectedResult().textContent().catch(() => '')) ?? '').includes(KEYED.title))), `typing ${KEYED.jira} puts ${KEYED.id}, of ${WORK.project}, first`)
+  check(((await selectedResult().locator('.search-where').textContent()) ?? '').startsWith(`${WORK.project} › ${WORK.title} › `), `and says where it is (${await selectedResult().locator('.search-where').textContent()})`)
+  await page.keyboard.press('Enter')
+  check(!!(await until(async () => (await page.locator('.tab.active').getAttribute('title').catch(() => '')) === `${workId}:${WORK.path}`)), "Enter brings the card's project tab to the front, on its board")
+  check(!!(await until(async () => ((await page.locator('.card-modal .card-id').textContent().catch(() => '')) ?? '').trim() === KEYED.id)), 'with the card open')
+  check((await searchBox.count()) === 0, 'and the search closed')
+  await closeCard()
+  // A card by its id's start; archived cards only when asked.
+  await page.keyboard.press('Control+K')
+  await searchFor('MB-20')
+  await shot('21b-search-everywhere')
+  const cardIds = await searchBox.locator('.search-cards [role="option"] .search-id').allTextContents()
+  check(cardIds.length > 0 && cardIds.every(id => id.startsWith('MB-20')), `an id's start finds those ids first (${cardIds.join(', ')})`)
+  await searchFor('is:archived')
+  const archivedRows = searchBox.locator('.search-cards [role="option"]')
+  check((await archivedRows.count()) > 0 && (await archivedRows.count()) === (await searchBox.locator('.search-cards [role="option"].archived').count()), 'is:archived lists archived cards, and only those')
+  // A board, by its title.
+  await searchFor(FACTIONS.title)
+  const boardResult = searchBox.locator('.search-boards [role="option"]').first()
+  check(((await boardResult.textContent()) ?? '').includes(FACTIONS.title), `${FACTIONS.title} is found among the boards`)
+  check(((await boardResult.locator('.search-where').textContent()) ?? '').endsWith(`› ${MAIN.title} › ${STORY.title}`), `under the boards that hold it (${await boardResult.locator('.search-where').textContent()})`)
+  await boardResult.click()
+  check(!!(await until(async () => (await page.locator('.board-crumbs h2').textContent().catch(() => '')) === FACTIONS.title)), 'a click on it opens the board')
+  // An action: the board in front shown as a map.
+  await page.keyboard.press('Control+K')
+  await searchFor('show map')
+  check(((await selectedResult().textContent()) ?? '').includes('Show the map'), 'an action is found by its words')
+  await page.keyboard.press('Enter')
+  check(!!(await until(async () => (await page.getByRole('tab', { name: 'Map', exact: true }).getAttribute('aria-selected')) === 'true')), 'and Enter does it: the board shows its map')
+  await page.getByRole('tab', { name: 'Board', exact: true }).click()
+  // A settings section, by its name.
+  await page.keyboard.press('Control+K')
+  await searchFor('settings agents')
+  await page.keyboard.press('Enter')
+  check(!!(await until(async () => (await settingsHeading().catch(() => '')) === 'Agents')), 'Corkboard settings › Agents opens the settings on that section')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await until(async () => (await appDialogs().count()) === 0)
+  // A session, of the other project: the arrows move down to it, Enter brings it to the front.
+  await newShell(workId)
+  await page.locator('.session-view').waitFor()
+  const searchShell = await page.locator('.session-row.active').getAttribute('data-session')
+  await page.locator('.tab.active').click()
+  await page.locator('.board-pane').waitFor()
+  await page.keyboard.press('Control+K')
+  // Its title, and its project's name to narrow them down.
+  await searchFor(`shell ${WORK.project.split(' ')[0]}`)
+  const sessionResults = searchBox.locator('.search-sessions [role="option"]')
+  check(!!(await until(async () => (await sessionResults.count()) > 0)), 'a session is found by its title')
+  const sessionOptionId = `search-session-${searchShell}`
+  const sessionWhere = await searchBox.locator(`[id="${sessionOptionId}"] .search-where`).textContent({ timeout: 3000 }).catch(() => 'not found')
+  check(sessionWhere.startsWith(`${WORK.project} · `), `the shell just opened among them, its project named (${sessionWhere})`)
+  const allResults = await searchBox.locator('[role="option"]').evaluateAll(els => els.map(el => el.id))
+  for (let i = 0; i < allResults.indexOf(sessionOptionId); i++) await page.keyboard.press('ArrowDown')
+  check((await selectedResult().getAttribute('id')) === sessionOptionId, 'the down arrow moves to it')
+  await page.keyboard.press('Enter')
+  check(!!(await until(async () => (await page.locator('.session-row.active').getAttribute('data-session').catch(() => '')) === searchShell && (await page.locator('.session-view').isVisible()))), 'Enter brings the session to the front')
+  // A terminal keeps Ctrl+K for its shell.
+  await page.locator('.session-view .xterm >> visible=true').first().click()
+  await page.keyboard.press('Control+K')
+  await sleep(200)
+  check((await searchBox.count()) === 0, "Ctrl+K in a terminal stays the terminal's")
+  await page.locator(`.session-row[data-session="${searchShell}"]`).click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'End the session' }).click()
+  // Asked first only while something runs in it.
+  await page.getByRole('dialog').getByRole('button', { name: 'Close terminal' }).click({ timeout: 1500 }).catch(() => {})
+  await until(async () => (await page.locator(`.session-row[data-session="${searchShell}"]`).count()) === 0)
+  await backToBoard()
+
   // ---- the side panel's order: a project among the projects ----
   const savedOrder = () => JSON.parse(readFileSync(path.join(scratch, 'profile', 'config.json'), 'utf8')).order ?? {}
   // Drags a row by its ⣿ handle to just above another row (the dragged block's middle then lies
@@ -3393,7 +3486,10 @@ try {
   check(!!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === 'side-project:side-project')), "a click on a project's mark opens its main board")
   check((await page.locator('.rail-mark.active').getAttribute('data-project')) === 'side-project', 'and the mark shows its project is in front')
   const railButtons = await page.locator('.rail .sidebar-head button').evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
-  check(JSON.stringify(railButtons) === JSON.stringify(['Expand the side panel', "Corkboard settings: this machine's, for every project"]), `the rail's head has the gear under its button (${railButtons.join(', ')})`)
+  check(JSON.stringify(railButtons) === JSON.stringify(['Expand the side panel', 'Search everywhere', "Corkboard settings: this machine's, for every project"]), `the rail's head has search and the gear under its button (${railButtons.join(', ')})`)
+  await page.locator('.rail .sidebar-head').getByRole('button', { name: 'Search everywhere' }).click()
+  check(!!(await until(async () => (await page.getByRole('dialog', { name: 'Search everywhere' }).count()) === 1)), "the rail's search button opens search everywhere")
+  await page.keyboard.press('Escape')
   await page.locator('.rail .sidebar-head').getByRole('button', { name: /Corkboard settings/ }).click()
   check((await settingsHeading()) === 'General', 'and the gear opens the settings with the panel folded')
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()

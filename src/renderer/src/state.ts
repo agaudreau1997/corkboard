@@ -195,6 +195,8 @@ type State = UiPrefs & {
   repo: { path: string; statuses: RepoStatus[]; busy?: { repo: string; op: 'push' | 'pull' } } | null
   /** Runs being stopped (or restarted), as `runKey`s, so their Run button waits. */
   runStopping: string[]
+  /** Search everywhere (Ctrl+K) is open over the window. */
+  searchOpen: boolean
 }
 
 export const useStore = create<State>(() => ({
@@ -229,6 +231,7 @@ export const useStore = create<State>(() => ({
   focusLinks: 0,
   themePreview: null,
   repo: null,
+  searchOpen: false,
 }))
 
 const set = useStore.setState
@@ -1179,6 +1182,11 @@ export const actions = {
     setTimeout(() => {
       if (get().toast === shown) set({ toast: null })
     }, tone === 'error' ? 7000 : 3500)
+  },
+
+  /** Search everywhere: opened from the side panel's field or Ctrl+K, over every project. */
+  openSearch(open = true) {
+    set({ searchOpen: open, contextMenu: null })
   },
 
   setModal(modal: Modal | null) {
