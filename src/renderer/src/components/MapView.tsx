@@ -642,7 +642,7 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
           }}
           onPaneClick={e => {
             // A click on the background clears the selection (a pan ends without one).
-            if (e.detail === 1) actions.clearSelection(board.path)
+            if (e.detail === 1) actions.clearSelectionUnder(board.path)
             if (e.detail !== 2) return
             const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
             startDraft(at, areaAt(current(nodes).areas, at) ?? null, undefined, { x: e.clientX, y: e.clientY })

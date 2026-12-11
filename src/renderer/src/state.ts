@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import { listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
+import { between, listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
 import { patchMeta } from '@shared/boardmeta'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
-import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelection } from '@shared/selection'
+import { linkSelection, pruneSelection, selectionUnder, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
 import { nextWaiting, needsYou, sessionProject, sessionsByProject } from '@shared/sessions'
 import { foldTabs, hasPlace, projectTab, showBoard } from '@shared/tabs'
@@ -31,6 +31,30 @@ import type {
   UpdateStatus,
 } from '@shared/types'
 import type { MenuItem } from './components/ContextMenu'
+
+/**
+ * What the confirmation of a tackle of several cards shows (`askTackle`): the sessions it starts,
+ * each one's cards in their do-after order; the cards that wait on one it leaves out; what the
+ * place it runs in means; and the folders the session's account hasn't trusted yet.
+ */
+export type TackleAsk = {
+  title: string
+  /** The agent and the place, beside the title. */
+  sub: string
+  lead: string
+  /** Per session, its cards in order, as id and title; `label` names it ("Session 2", "In order"). */
+  sessions: { label: string; cards: { id: string; title: string }[] }[]
+  /** Per card that waits on one not done and not in the tackle, what it waits on. */
+  waits: { id: string; needs: string[] }[]
+  note?: string
+  untrusted: string[]
+  /** Whose trust it is: "your Claude account", "the work Claude account". */
+  account: string
+  start: string
+}
+
+/** A card of some board, where a selection that spans a board and its previews names one. */
+export type CardAt = { path: string; id: string }
 
 export const api: CorkboardApi = (window as unknown as { corkboard: CorkboardApi }).corkboard
 
@@ -110,6 +134,7 @@ type Modal =
   | { kind: 'addProject' }
   | { kind: 'deleteBoard'; path: string }
   | { kind: 'confirm'; title: string; body: string; confirm: string; onConfirm: () => void; alt?: string; onAlt?: () => void }
+  | ({ kind: 'tackle'; onStart: () => void; onTrust: () => void } & TackleAsk)
 
 type State = UiPrefs & {
   config: AppConfig | undefined
@@ -157,7 +182,8 @@ type State = UiPrefs & {
   desktop: boolean
   /** The agent CLIs and which of them this machine has (none until asked). */
   agents: AgentInfo[]
-  contextMenu: { x: number; y: number; items: MenuItem[] } | null
+  /** `above`: the menu opens upwards from the point, as from the selection's bar at the board's foot. */
+  contextMenu: { x: number; y: number; items: MenuItem[]; above?: boolean } | null
   /** Bumped to open the card modal's link picker. */
   focusLinks: number
   /** A project's theme as its settings edit it, shown on the whole window until they close. */
@@ -791,6 +817,74 @@ export const actions = {
     })
   },
 
+  /**
+   * Clears the selection a board shows: its own and the one of every board under it, as a card
+   * Ctrl-clicked in a child board's preview is on the child's.
+   */
+  clearSelectionUnder(boardPath: string) {
+    for (const part of selectionUnder(get().selected, boardPath)) actions.clearSelection(part.path)
+  },
+
+  /**
+   * Moves cards, each from its own board, to the end of a list of one board (`null`: onto its map
+   * only), in the order given; the ones already there stay. One toast says where they went.
+   */
+  async moveCards(cards: CardAt[], toPath: string, list: string | null) {
+    const target = get().boards[toPath]
+    const ends = target && list !== null ? sortCards(target.cards.filter(c => c.list === list && !c.archived)) : []
+    let pos = list !== null && target ? between(ends.at(-1)?.pos, undefined) : undefined
+    let moved = 0
+    let away = false
+    for (const { path, id } of cards) {
+      const card = get().boards[path]?.cards.find(c => c.id === id)
+      if (!card || (path === toPath && card.list === list)) continue
+      const at = pos
+      if (pos !== undefined) pos = between(pos, undefined)
+      if (path === toPath) {
+        if (!(await actions.updateCard(path, id, at === undefined ? { list } : { list, pos: at }))) return
+      } else {
+        try {
+          await api.cards.move(path, id, toPath, list, at)
+        } catch (error) {
+          actions.toast(errorText(error), 'error')
+          break
+        }
+        if (get().openCard?.id === id) set({ openCard: null })
+        away = true
+      }
+      moved++
+    }
+    if (away && get().boards[toPath]) await actions.loadBoard(toPath)
+    if (!moved) return
+    const board = findNode(get().tree, toPath)?.title ?? target?.meta.title ?? toPath
+    const where = list === null ? `${board}'s map (ideas)` : `${board} › ${target?.meta.lists.find(l => l.id === list)?.title ?? list}`
+    actions.toast(`Moved ${moved === 1 ? 'a card' : `${moved} cards`} to ${where}`)
+  },
+
+  /** Adds a label to every card given that hasn't it yet, each on its own board. */
+  async labelCards(cards: CardAt[], label: string) {
+    let changed = 0
+    for (const { path, id } of cards) {
+      const card = get().boards[path]?.cards.find(c => c.id === id)
+      if (!card || card.labels.some(l => l.toLowerCase() === label.toLowerCase())) continue
+      if (!(await actions.updateCard(path, id, { labels: [...card.labels, label] }))) return
+      changed++
+    }
+    actions.toast(changed ? `Labelled ${changed === 1 ? 'a card' : `${changed} cards`} ${label}` : `Every card has ${label} already`)
+  },
+
+  /** Archives every card given, each on its own board, as the tray's Archive does a dragged selection. */
+  async archiveCards(cards: CardAt[]) {
+    const archived: string[] = []
+    for (const { path, id } of cards) {
+      const card = get().boards[path]?.cards.find(c => c.id === id)
+      if (!card || card.archived) continue
+      if (!(await actions.updateCard(path, id, { archived: true }))) return
+      archived.push(id)
+    }
+    if (archived.length) actions.toast(archived.length === 1 ? `Archived ${archived[0]}` : `Archived ${archived.length} cards`)
+  },
+
   setFilter(boardPath: string, text: string) {
     set(s => ({ filters: { ...s.filters, [boardPath]: text } }))
   },
@@ -1114,6 +1208,22 @@ export const actions = {
         if (state.modal?.kind !== 'confirm') {
           unsub()
           resolve(false)
+        }
+      })
+    })
+  },
+
+  /**
+   * The confirmation of a tackle of several cards: Start, Trust it (the folders untrusted, which
+   * starts nothing), or null for Cancel.
+   */
+  askTackle(ask: TackleAsk): Promise<'start' | 'trust' | null> {
+    return new Promise(resolve => {
+      set({ modal: { kind: 'tackle', ...ask, onStart: () => resolve('start'), onTrust: () => resolve('trust') } })
+      const unsub = useStore.subscribe(state => {
+        if (state.modal?.kind !== 'tackle') {
+          unsub()
+          resolve(null)
         }
       })
     })
