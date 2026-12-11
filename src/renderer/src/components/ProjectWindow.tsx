@@ -7,7 +7,7 @@
 
 import { useEffect } from 'react'
 import { useBoardKeys } from '../App'
-import { archiveInFront, PROJECT, useStore } from '../state'
+import { actions, archiveInFront, PROJECT, useStore } from '../state'
 import { useProjectTheme } from '../theme'
 import { ArchivePage } from './ArchivePage'
 import { BoardPane } from './BoardPane'
@@ -56,7 +56,16 @@ export function ProjectWindow() {
       <StatusBar />
       <Modals />
       <ContextMenuHost />
-      {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}
+      {toast && (
+        <div className={`toast ${toast.tone}`}>
+          {toast.text}
+          {toast.action && (
+            <button className="toast-action" onClick={() => actions.toastAction()}>
+              {toast.action.label}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

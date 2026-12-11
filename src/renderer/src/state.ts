@@ -59,6 +59,10 @@ export type TackleAsk = {
 /** A card of some board, where a selection that spans a board and its previews names one. */
 export type CardAt = { path: string; id: string }
 
+/** A button on a toast that undoes what it reports (or does what it offers): one click, then gone. */
+export type ToastAction = { label: string; run: () => void }
+export type Toast = { text: string; tone: 'info' | 'error'; action?: ToastAction }
+
 export const api: CorkboardApi = (window as unknown as { corkboard: CorkboardApi }).corkboard
 
 /**
@@ -185,7 +189,7 @@ type State = UiPrefs & {
   /** Per project, what it has archived (`projects.archive`), kept current as boards change. */
   archives: Record<string, ProjectArchive>
   modal: Modal | null
-  toast: { text: string; tone: 'info' | 'error' } | null
+  toast: Toast | null
   lastCommit: { projectId: string; summary: string; at: number } | null
   claude: ClaudeInfo | null
   /** Corkboard's own version and its updates. */
@@ -482,9 +486,9 @@ export const actions = {
     api.on.boardCommitted((projectId, summary) => set({ lastCommit: { projectId, summary, at: Date.now() } }))
     api.on.ptyCreated(info => {
       set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
-      // A session just started (a tackle, a discussion, a shell) comes to the front; a run stays
-      // behind its board, whose status bar has its Stop and Restart.
-      if (info.kind !== 'run') set(s => fronted(s, info.id))
+      // A session just started (a tackle, a discussion, a shell, a run) comes to the front. A run's
+      // Stop and Restart stay in reach: the status bar shows under a session too.
+      set(s => fronted(s, info.id))
     })
     api.on.ptyUpdated(info => {
       set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) }))
@@ -942,16 +946,35 @@ export const actions = {
     actions.toast(changed ? `Labelled ${changed === 1 ? 'a card' : `${changed} cards`} ${label}` : `Every card has ${label} already`)
   },
 
-  /** Archives every card given, each on its own board, as the tray's Archive does a dragged selection. */
+  /**
+   * Archives every card given, each on its own board (the selection bar's Archive, the drag tray's),
+   * with *Undo* on its toast: those cards and no others come back.
+   */
   async archiveCards(cards: CardAt[]) {
-    const archived: string[] = []
+    const archived: CardAt[] = []
     for (const { path, id } of cards) {
       const card = get().boards[path]?.cards.find(c => c.id === id)
       if (!card || card.archived) continue
-      if (!(await actions.updateCard(path, id, { archived: true }))) return
-      archived.push(id)
+      if (!(await actions.updateCard(path, id, { archived: true }))) break
+      archived.push({ path, id })
     }
-    if (archived.length) actions.toast(archived.length === 1 ? `Archived ${archived[0]}` : `Archived ${archived.length} cards`)
+    if (!archived.length) return
+    const text = archived.length === 1 ? `Archived ${archived[0].id}` : `Archived ${archived.length} cards`
+    actions.toast(text, 'info', { label: 'Undo', run: () => void actions.unarchiveCards(archived) })
+  },
+
+  /**
+   * Takes cards out of the archive, as the Archive page's Restore does each: an archived card keeps
+   * its list and its place there, so it comes back where it was.
+   */
+  async unarchiveCards(cards: CardAt[]) {
+    const restored: string[] = []
+    for (const { path, id } of cards) {
+      if (!get().boards[path]?.cards.find(c => c.id === id)?.archived) continue
+      if (!(await actions.updateCard(path, id, { archived: undefined }))) break
+      restored.push(id)
+    }
+    if (restored.length) actions.toast(restored.length === 1 ? `Restored ${restored[0]}` : `Restored ${restored.length} cards`)
   },
 
   setFilter(boardPath: string, text: string) {
@@ -1268,12 +1291,20 @@ export const actions = {
     }
   },
 
-  toast(text: string, tone: 'info' | 'error' = 'info') {
-    set({ toast: { text, tone } })
+  /** A message at the window's foot for a few seconds; one with an action stays longer, to reach it. */
+  toast(text: string, tone: 'info' | 'error' = 'info', action?: ToastAction) {
+    set({ toast: { text, tone, ...(action ? { action } : {}) } })
     const shown = get().toast
     setTimeout(() => {
       if (get().toast === shown) set({ toast: null })
-    }, tone === 'error' ? 7000 : 3500)
+    }, tone === 'error' || action ? 7000 : 3500)
+  },
+
+  /** A toast's action clicked: it runs once, and the toast goes. */
+  toastAction() {
+    const action = get().toast?.action
+    set({ toast: null })
+    action?.run()
   },
 
   /** Search everywhere: opened from the side panel's field or Ctrl+K, over every project. */
@@ -1491,9 +1522,9 @@ export const actions = {
     // The sessions, for what the cards say of theirs (one still running, a run's Stop).
     api.on.ptyCreated(info => {
       set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
-      // A session started from here (a Tackle or a Discuss in this window, the one in front)
+      // A session started from here (a Tackle, a Discuss or a Run in this window, the one in front)
       // comes to the front where sessions are shown: the main window, which comes up with it.
-      if (info.kind !== 'run' && document.hasFocus()) void api.pty.show(info.id)
+      if (document.hasFocus()) void api.pty.show(info.id)
     })
     api.on.ptyUpdated(info => set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) })))
     api.on.ptyStatus((t, status) => set(s => ({ terminalStatus: { ...s.terminalStatus, [t]: status } })))
