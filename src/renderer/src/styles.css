@@ -5599,7 +5599,8 @@ button.danger-fill:hover {
   border-radius: 3px;
 }
 
-.theme-pointer {
+.theme-pointer,
+.board-place {
   display: flex;
   align-items: center;
   gap: 8px;

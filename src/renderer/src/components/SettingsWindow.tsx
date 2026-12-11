@@ -1114,7 +1114,7 @@ function BoardPlace({ path }: { path: string | undefined }) {
   const items = moveWithinItems(node)
   return (
     <Row name="Place" help="Its folder in the board repo, child boards and all, moves with it; its cards and ids stay as they are.">
-      <span className="theme-pointer">
+      <span className="board-place">
         <span>{parent ? `In “${parent.title}”` : 'At the top level'}</span>
         <button type="button" className="small" disabled={!items.length} onClick={e => openMenuFrom(e.currentTarget, items)}>
           Move…

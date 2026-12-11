@@ -3823,8 +3823,8 @@ try {
     `it shows last in ${MAIN.title}'s flow`,
   )
   check(!!(await until(() => execFileSync('git', ['log', '-5', '--format=%B'], { cwd: root }).toString().includes(`Move board ${SPARE.path} → ${spareInside}`), 12000)), 'the board repo commits it as a move')
-  const renamed = execFileSync('git', ['show', '-M', '--name-status', '--format=', 'HEAD'], { cwd: root }).toString()
-  check(renamed.includes(`R100\t${SPARE.path}/cards/${SPARE.key}-1.md\t${spareInside}/cards/${SPARE.key}-1.md`), 'its files renamed, not removed and added')
+  const moveRenames = execFileSync('git', ['show', '-M', '--name-status', '--format=', 'HEAD'], { cwd: root }).toString()
+  check(moveRenames.includes(`R100\t${SPARE.path}/cards/${SPARE.key}-1.md\t${spareInside}/cards/${SPARE.key}-1.md`), 'its files renamed, not removed and added')
   await boardMenuOf(SPARE.title)
   check(
     await page.locator('.ctx-menu').getByRole('menuitem', { name: /Move into board/ }).hover().then(() => itemNamed(MAIN.title).isDisabled()),
