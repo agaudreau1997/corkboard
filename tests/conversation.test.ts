@@ -1,11 +1,12 @@
 // The Conversation view's reading of a session's events (src/shared/conversation.ts): which
-// sessions have it, runs of reads folded into one line, an edit's diff numbered, the recent part of
+// sessions have it, runs of calls folded into one line, an edit's diff numbered, the recent part of
 // a long session, and what the tab's status adds (a turn running, a call waiting for an answer).
 
 import { describe, expect, it } from 'vitest'
 import { ANTIGRAVITY, CLAUDE_CODE, CODEX } from '../src/shared/agents'
 import {
   askingTool,
+  asksOnScreen,
   cardLabel,
   cardMove,
   type CardMove,
@@ -14,9 +15,11 @@ import {
   heldChange,
   listName,
   moveWords,
+  pendingQuestion,
   hasConversation,
-  readsTitle,
   recentItems,
+  runKind,
+  runTitle,
   toolDiffLines,
   toolOpens,
   toolVerb,
@@ -26,8 +29,12 @@ import type { ToolEvent, TranscriptEvent } from '../src/shared/transcript'
 import type { Card } from '../src/shared/types'
 
 const read = (id: string, over: Partial<ToolEvent> = {}): ToolEvent => ({ id, t: 'tool', kind: 'read', name: 'Read', title: `${id}.ts`, ok: true, meta: '3 lines', ...over })
+const bash = (id: string, over: Partial<ToolEvent> = {}): ToolEvent => ({ id, t: 'tool', kind: 'bash', name: 'Bash', title: `echo ${id}`, ok: true, meta: id, ...over })
+const edit = (id: string): ToolEvent => ({ id, t: 'tool', kind: 'edit', name: 'Edit', title: `${id}.ts`, ok: true, add: 1, del: 1, diff: ['-a', '+b'] })
 const text = (id: string): TranscriptEvent => ({ id, t: 'text', text: id })
-const itemId = (i: ConversationItem) => (i.t === 'reads' ? i.id : i.t === 'move' ? i.move.id : i.event.id)
+const itemId = (i: ConversationItem) => (i.t === 'tools' ? i.id : i.t === 'move' ? i.move.id : i.event.id)
+/** The items as ids, a run as its id and how many calls it holds. */
+const lines = (items: ConversationItem[]) => items.map(i => (i.t === 'tools' ? `${i.id}:${i.tools.length}` : itemId(i)))
 
 describe('which sessions have a conversation', () => {
   it("is an agent's own session, run here, with an id its transcript is named by", () => {
@@ -47,17 +54,66 @@ describe('which sessions have a conversation', () => {
 describe("the conversation's lines", () => {
   it('folds two reads or more in a row into one line, under the first one’s id', () => {
     const items = conversationItems([text('a'), read('r1'), read('r2'), read('r3'), text('b'), read('r4'), text('c')])
-    expect(items.map(i => (i.t === 'reads' ? `${i.id}:${i.tools.length}` : itemId(i)))).toEqual(['a', 'reads:r1:3', 'b', 'r4', 'c'])
+    expect(lines(items)).toEqual(['a', 'tools:r1:3', 'b', 'r4', 'c'])
   })
 
-  it('leaves a read still running, or one that failed, on its own line, and draws no turn', () => {
-    const items = conversationItems([read('r1'), read('r2', { pending: true, ok: undefined }), read('r3'), read('r4', { ok: false }), { id: 't', t: 'turn', ms: 10 }])
-    expect(items.map(itemId)).toEqual(['r1', 'r2', 'r3', 'r4'])
+  it('folds any run of two calls or more between two pieces of text, whatever they ran', () => {
+    // The screenshot's: four commands and a read, between two sentences.
+    const run = [bash('b1'), bash('b2'), read('r1'), bash('b3'), bash('b4')]
+    const items = conversationItems([text('a'), ...run, text('c')])
+    expect(lines(items)).toEqual(['a', 'tools:b1:5', 'c'])
+    expect(items[1].t === 'tools' && items[1].tools).toEqual(run)
+    // A board tool and another tool fold in too; a turn's end ends the run, and draws nothing.
+    const mixed = conversationItems([
+      { id: 'm1', t: 'tool', kind: 'mcp', name: 'mcp__corkboard__get_card', title: 'corkboard · get_card X-1', ok: true },
+      { id: 'o1', t: 'tool', kind: 'other', name: 'WebFetch', title: 'WebFetch', ok: true },
+      { id: 't', t: 'turn' },
+      bash('b1'),
+      bash('b2'),
+    ])
+    expect(lines(mixed)).toEqual(['tools:m1:2', 'tools:b1:2'])
   })
 
-  it('says what a run of reads read', () => {
-    expect(readsTitle([read('a'), read('b'), read('c')])).toBe('Read 3 files')
-    expect(readsTitle([read('a'), read('b', { name: 'Grep' })])).toBe('2 reads and searches')
+  it('keeps an edit on its own line, which breaks a run', () => {
+    const items = conversationItems([bash('b1'), bash('b2'), edit('e1'), read('r1'), edit('e2'), read('r2'), read('r3')])
+    expect(lines(items)).toEqual(['tools:b1:2', 'e1', 'r1', 'e2', 'tools:r2:2'])
+  })
+
+  it('keeps a question to the person on its own line, which breaks a run', () => {
+    const asked: ToolEvent = { id: 'q1', t: 'tool', kind: 'ask', name: 'AskUserQuestion', title: 'Which colour?', ok: true, questions: [{ question: 'Which colour?', options: [], answer: 'Blue' }] }
+    expect(lines(conversationItems([bash('b1'), bash('b2'), asked, bash('b3'), bash('b4')]))).toEqual(['tools:b1:2', 'q1', 'tools:b3:2'])
+  })
+
+  it('folds a call that failed with the rest, but never one still running', () => {
+    expect(lines(conversationItems([bash('b1'), bash('b2', { ok: false, meta: 'Exit code 1' }), bash('b3')]))).toEqual(['tools:b1:3'])
+    // The run's live call stays on its line under the calls that ended, and goes in once it ends,
+    // the run's line keeping its id.
+    const live = [bash('b1'), bash('b2'), bash('b3', { pending: true, ok: undefined })]
+    expect(lines(conversationItems(live))).toEqual(['tools:b1:2', 'b3'])
+    expect(lines(conversationItems([...live.slice(0, 2), bash('b3')]))).toEqual(['tools:b1:3'])
+    // A call running mid-run (calls made together, their results to come) splits it until it ends.
+    expect(lines(conversationItems([read('r1'), read('r2', { pending: true, ok: undefined }), read('r3'), read('r4')]))).toEqual(['r1', 'r2', 'tools:r3:2'])
+    expect(lines(conversationItems([{ id: 't', t: 'turn', ms: 10 }]))).toEqual([])
+  })
+
+  it('says what a run did, each sort of call counted in the order it first came', () => {
+    expect(runTitle([read('a'), read('b'), read('c')])).toBe('Read 3 files')
+    expect(runTitle([bash('a'), bash('b'), read('r'), bash('c'), bash('d')])).toBe('Ran 4 commands and read 1 file')
+    expect(runTitle([read('a'), read('b', { name: 'Grep' }), bash('c')])).toBe('Read 1 file, searched once and ran 1 command')
+    expect(runTitle([read('a', { name: 'Glob' }), read('b', { name: 'Grep' })])).toBe('Searched 2 times')
+    expect(
+      runTitle([
+        { id: 'm', t: 'tool', kind: 'mcp', name: 'mcp__corkboard__get_card', title: 'x', ok: true },
+        { id: 'o', t: 'tool', kind: 'other', name: 'WebFetch', title: 'x', ok: true },
+        { id: 'p', t: 'tool', kind: 'other', name: 'Skill', title: 'x', ok: true },
+      ]),
+    ).toBe('Called 1 MCP tool and used 2 other tools')
+  })
+
+  it("shows a run's icon by its calls' kind when they are all of one", () => {
+    expect(runKind([bash('a'), bash('b')])).toBe('bash')
+    expect(runKind([read('a'), read('b', { name: 'Grep' })])).toBe('read')
+    expect(runKind([bash('a'), read('b')])).toBeUndefined()
   })
 
   it("puts a command's $ and an edit's Edited before their titles", () => {
@@ -120,6 +176,31 @@ describe("what the tab's status adds", () => {
     expect(askingTool([text('a')], 'permission')).toBeUndefined()
   })
 
+  it('finds the question to the person still unanswered, and tells whether the screen shows it', () => {
+    const q = (id: string, over: Partial<ToolEvent> = {}): ToolEvent => ({
+      id,
+      t: 'tool',
+      kind: 'ask',
+      name: 'AskUserQuestion',
+      title: 'Which colour should the button be?',
+      pending: true,
+      questions: [
+        { question: 'Which colour should the button be?', options: [] },
+        { question: 'Which sizes should it come in?', options: [] },
+      ],
+      ...over,
+    })
+    expect(pendingQuestion([q('q1'), text('a')])?.id).toBe('q1')
+    expect(pendingQuestion([q('q1', { pending: undefined, ok: true })])).toBeUndefined()
+    expect(pendingQuestion(events)).toBeUndefined()
+    const menu = (question: string, kind: 'pick' | 'review' = 'pick') => ({ kind, question, options: [], tabs: true, ready: true })
+    expect(asksOnScreen(q('q1'), menu('Which sizes should it come in?'))).toBe(true)
+    // The screen wraps a long question: compared without white space.
+    expect(asksOnScreen(q('q1'), menu('Which colour should the  button be?'))).toBe(true)
+    expect(asksOnScreen(q('q1'), menu('Which licence?'))).toBe(false)
+    expect(asksOnScreen(q('q1'), menu('Review your answers', 'review'))).toBe(true)
+  })
+
   it('runs a turn while the status says working, until a turn ends after it started saying so', () => {
     expect(turnRunning(events, 'working', 'a')).toBe(true)
     expect(turnRunning(events, 'waiting', 'a')).toBe(false)
@@ -146,7 +227,7 @@ describe("the session's card moves", () => {
 
   it('take an event with no time as late as the one before it, and break a run of reads', () => {
     const events: TranscriptEvent[] = [timed('a', 1), text('b'), read('r1', { at: at(2) }), read('r2', { at: at(4) }), read('r3', { at: at(5) }), text('c')]
-    expect(ids(conversationItems(events, [move('m', 1.5), move('n', 3)]))).toEqual(['a', 'b', 'm', 'r1', 'n', 'reads:r2', 'c'])
+    expect(ids(conversationItems(events, [move('m', 1.5), move('n', 3)]))).toEqual(['a', 'b', 'm', 'r1', 'n', 'tools:r2', 'c'])
     // Moves the same moment keep the order they were seen in.
     expect(ids(conversationItems([], [move('x', 2), move('y', 2)]))).toEqual(['x', 'y'])
   })

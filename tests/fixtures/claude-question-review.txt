@@ -1,0 +1,29 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /…/askq
+
+
+❯ Use the AskUserQuestion tool exactly once, with two questions in that one call: first 'Which colour should the button 
+  be?' (header Colour, single choice: Red, Green, Blue, each with a short description), second 'Which sizes should it   
+  come in?' (header Sizes, multiSelect true: Small, Medium, Large). After I answer, reply with one sentence saying what 
+  I picked, and do nothing else.                                                                                        
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colour  ☒ Sizes  ✔ Submit  →
+
+Review your answers
+
+ ● Which colour should the button be?
+   → Blue
+ ● Which sizes should it come in?
+   → Small, Large
+         
+❯ 1. Submit answers
+  2. Cancel
+
+  
+

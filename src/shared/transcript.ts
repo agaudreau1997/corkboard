@@ -12,8 +12,20 @@
 //
 // Pure (no Electron, no Node I/O): the main process reads the file, the renderer draws the events.
 
-/** How a tool call is folded to one line: its icon, and what its line says. */
-export type ToolKind = 'read' | 'edit' | 'bash' | 'mcp' | 'other'
+/** How a tool call is folded to one line: its icon, and what its line says (`ask`: a question to the person). */
+export type ToolKind = 'read' | 'edit' | 'bash' | 'mcp' | 'ask' | 'other'
+
+/** A question the agent asked the person with its options (Claude Code's AskUserQuestion), and the answer once given. */
+export type ToolQuestion = {
+  question: string
+  /** Its short name, the dialog's tab. */
+  header?: string
+  /** Several options can be picked. */
+  multiSelect?: boolean
+  options: { label: string; description?: string }[]
+  /** What the person answered: an option's label, several joined by commas, or their own words. */
+  answer?: string
+}
 
 /** Who let a tool call run, or refused it: the person at a prompt, a rule or mode, or a hook. */
 export type ToolPermission = { allowed: boolean; by: 'user' | 'rule' | 'hook' }
@@ -48,6 +60,8 @@ export type ToolEvent = Base & {
   /** Lines of `diff` or `detail` left out, past what an event carries. */
   cut?: number
   permission?: ToolPermission
+  /** What a call that asks the person (`ask`) asked, and the answers once given. */
+  questions?: ToolQuestion[]
 }
 
 export type TranscriptEvent =

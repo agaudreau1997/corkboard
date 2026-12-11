@@ -1,11 +1,22 @@
 // What the Conversation view of a session draws, worked out from its transcript's events
 // (src/shared/transcript.ts) before any of it is drawn: which sessions have the view, the folded
-// line of a tool call, runs of reads folded into one line, an edit's diff as numbered lines, the
+// line of a tool call, runs of calls folded into one line, an edit's diff as numbered lines, the
 // recent part of a long session, and whether a turn still runs or a call waits for an answer.
+//
+// A session works in runs of calls between two things it says (a few commands, a read, a search),
+// and a line each buried what it said under them: a run of two calls or more is one line, `Ran 4
+// commands and read 1 file`, which opens into the calls' own lines (one that failed folds in too,
+// and the run's line says how many did). An edit is never folded in: its diff is what people look
+// for in a conversation, so it stays on a line of its own and breaks the run, as a question to the
+// person does (the question and its answer are what the person said). Nor is a call still
+// running: the run folds what has ended, and the live call stays on its own line under it (with its
+// ask, when it waits for an answer), to go into the run once it ends.
 //
 // The transcript alone can't say that a turn is running, nor that a tool call waits for the person
 // rather than running (the spike, CORK-170): both come from the tab's status (the companion mod's
-// reports, or the terminal's title), read with the events the transcript has so far.
+// reports, or the terminal's title), read with the events the transcript has so far. A question
+// the agent asks the person (Claude Code's AskUserQuestion) isn't in the transcript at all until it
+// is answered, so the view reads it off the terminal's screen while it is asked.
 //
 // Nor does it say how the session's cards moved: those lines come from the board itself (the
 // window's store sees every change to a card, whoever made it: a board tool, the window, an agent
@@ -15,6 +26,7 @@
 // Pure (no Electron, no DOM), so the tests and the renderer share it.
 
 import type { AgentDefinition } from './agents'
+import type { QuestionMenu } from './ptyinput'
 import type { DiffLine } from './changes'
 import type { ToolEvent, TranscriptEvent } from './transcript'
 import type { BoardMeta, Card, PtyInfo, TerminalStatus } from './types'
@@ -103,27 +115,27 @@ export function moveWords(move: Pick<CardMove, 'kind' | 'to'>): string {
 }
 
 /**
- * One line of the conversation: an event, a run of reads folded into one line (`Read 3 files`),
- * which opens into each of them, or a card move.
+ * One line of the conversation: an event, a run of calls folded into one line (`Ran 2 commands and
+ * read 1 file`), which opens into each of them, or a card move.
  */
 export type ConversationItem =
   | { t: 'event'; event: TranscriptEvent }
-  | { t: 'reads'; id: string; tools: ToolEvent[] }
+  | { t: 'tools'; id: string; tools: ToolEvent[] }
   | { t: 'move'; move: CardMove }
 
-/** A read that has ended well, the kind a run of them folds. */
-const foldable = (e: TranscriptEvent): e is ToolEvent => e.t === 'tool' && e.kind === 'read' && !e.pending && e.ok !== false
+/** A call a run folds: one that has ended, and isn't an edit or a question to the person. */
+const foldable = (e: TranscriptEvent): e is ToolEvent => e.t === 'tool' && !e.pending && e.kind !== 'edit' && e.kind !== 'ask'
 
 /** An ISO time as a number to compare, NaN when there is none. */
 const timeOf = (iso: string | undefined) => (iso ? Date.parse(iso) : NaN)
 
 /**
- * The events as the view's lines: two reads or more in a row (finished, and not failed) become one
- * line; a turn's end is no line of its own. A run's line keeps its first read's id, so it stays the
- * same line (opened or not) as the run grows.
+ * The events as the view's lines: two calls or more in a row that a run folds (ended, neither an
+ * edit nor a question) become one line; a turn's end is no line of its own, and ends a run. A run's
+ * line keeps its first call's id, so it stays the same line (opened or not) as the run grows.
  *
  * The card moves go in by time: before the first event written after them, so a board tool's move
- * follows its call's line, and a move breaks a run of reads. An event with no time of its own is
+ * follows its call's line, and a move breaks a run. An event with no time of its own is
  * as late as the one before it; moves after every event close the list.
  */
 export function conversationItems(events: TranscriptEvent[], moves: CardMove[] = []): ConversationItem[] {
@@ -134,7 +146,7 @@ export function conversationItems(events: TranscriptEvent[], moves: CardMove[] =
   let next = 0
   let run: ToolEvent[] = []
   const flush = () => {
-    if (run.length > 1) items.push({ t: 'reads', id: `reads:${run[0].id}`, tools: run })
+    if (run.length > 1) items.push({ t: 'tools', id: `tools:${run[0].id}`, tools: run })
     else for (const event of run) items.push({ t: 'event', event })
     run = []
   }
@@ -158,9 +170,40 @@ export function conversationItems(events: TranscriptEvent[], moves: CardMove[] =
   return items
 }
 
-/** A run of reads' line: `Read 3 files` when each read a file, else what it was. */
-export function readsTitle(tools: ToolEvent[]): string {
-  return tools.every(t => t.name === 'Read') ? `Read ${tools.length} files` : `${tools.length} reads and searches`
+/** What one sort of call in a run did, `n` times: `ran 3 commands`, `read 1 file`. */
+function runClause(sort: string, n: number): string {
+  switch (sort) {
+    case 'bash':
+      return n === 1 ? 'ran 1 command' : `ran ${n} commands`
+    case 'file':
+      return n === 1 ? 'read 1 file' : `read ${n} files`
+    case 'search':
+      return n === 1 ? 'searched once' : `searched ${n} times`
+    case 'mcp':
+      return n === 1 ? 'called 1 MCP tool' : `called ${n} MCP tools`
+    default:
+      return n === 1 ? 'used 1 other tool' : `used ${n} other tools`
+  }
+}
+
+/** The sort of call a run's line counts it as: a read of a file and a search are told apart. */
+const runSort = (t: ToolEvent) => (t.kind === 'read' ? (t.name === 'Read' ? 'file' : 'search') : t.kind)
+
+/**
+ * A run's line: what its calls did, each sort counted, in the order they first came: `Ran 4
+ * commands and read 1 file`.
+ */
+export function runTitle(tools: ToolEvent[]): string {
+  const counts = new Map<string, number>()
+  for (const t of tools) counts.set(runSort(t), (counts.get(runSort(t)) ?? 0) + 1)
+  const clauses = [...counts].map(([sort, n]) => runClause(sort, n))
+  const text = clauses.length > 1 ? `${clauses.slice(0, -1).join(', ')} and ${clauses.at(-1)}` : clauses[0] ?? ''
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** The kind of call a run's icon shows: theirs when they are all of one kind, none when mixed. */
+export function runKind(tools: ToolEvent[]): ToolEvent['kind'] | undefined {
+  return tools.every(t => t.kind === tools[0]?.kind) ? tools[0]?.kind : undefined
 }
 
 /** What goes before a tool call's title on its line: `$ ` for a command, `Edited ` for an edit. */
@@ -212,6 +255,26 @@ export function askingTool(events: TranscriptEvent[], status: TerminalStatus | u
     if (e.t === 'tool' && e.pending) return e.id
   }
   return undefined
+}
+
+/** The last question to the person the transcript has with no answer yet, if any. */
+export function pendingQuestion(events: TranscriptEvent[]): ToolEvent | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (e.t === 'tool' && e.kind === 'ask' && e.pending) return e
+  }
+  return undefined
+}
+
+/**
+ * Whether the question on the screen is one a call asks: one of its questions (compared without
+ * white space, as the screen wraps it), or the review of their answers.
+ */
+export function asksOnScreen(tool: Pick<ToolEvent, 'questions' | 'title'>, menu: QuestionMenu): boolean {
+  if (menu.kind === 'review') return true
+  const squeeze = (s: string) => s.replace(/\s+/g, '')
+  const asked = tool.questions?.length ? tool.questions.map(q => q.question) : [tool.title]
+  return asked.some(q => squeeze(q) === squeeze(menu.question))
 }
 
 /**

@@ -4232,6 +4232,14 @@ select.quiet {
   border-radius: 9px 9px 0 0;
 }
 
+/* A run of calls, opened: each call's own line, which opens as it does alone. */
+.ev-run-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+
 .ev-tool.failed {
   border-color: color-mix(in srgb, var(--red) 40%, var(--line));
 }
@@ -4269,6 +4277,57 @@ select.quiet {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A question the agent asked: a line per question, in words, with its answer. */
+.ev-asked .tt {
+  font-family: inherit;
+  font-size: 13px;
+  white-space: normal;
+  color: var(--text);
+}
+
+.ev-asked .tm {
+  white-space: normal;
+  text-align: right;
+}
+
+.ev-asked .tm .ans {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ev-question .q-review {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+}
+
+.ev-question .q-opts {
+  color: var(--text-2);
+}
+
+/* An option to tick, in a question that takes several answers. */
+.ev-question .q-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ev-question .q-tick .box {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.ev-question .q-tick[aria-pressed='true'] .box {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .ev-detail {
