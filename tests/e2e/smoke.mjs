@@ -687,6 +687,21 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     )
     await page.keyboard.press('Escape')
     check(!!(await until(() => sent().endsWith('\r\x1b'))), 'Esc reaches the agent as ESC')
+    // While the agent works, an empty box's button stops it (ESC); typed text makes it Send again.
+    const button = composer.locator('button.send')
+    check((await button.getAttribute('aria-label')) === 'Send', 'the button sends while the agent waits')
+    await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'working' })
+    check(!!(await until(async () => (await button.getAttribute('aria-label')) === 'Stop')), 'and stops it while it works, the box empty')
+    await button.click()
+    check(!!(await until(() => sent().endsWith('\r\x1b\x1b'))), 'a click on Stop sends ESC')
+    await box.click()
+    await page.keyboard.type('x')
+    check(!!(await until(async () => (await button.getAttribute('aria-label')) === 'Send')), 'with something typed, it sends again (to queue it)')
+    await page.keyboard.press('Backspace')
+    await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'waiting' })
+    check(!!(await until(async () => (await button.getAttribute('aria-label')) === 'Send')), 'and once the agent waits')
+    // That turn's end showed a desktop notice: the notices check further on counts only its own.
+    writeFileSync(noticeLog, '')
     await page.keyboard.press('Shift+Tab')
     check(!!(await until(() => sent().endsWith('\x1b\x1b[Z'))), 'Shift+Tab as its key')
     // The mode: the transcript's until the screen shows one, then the footer's, which a switch

@@ -65,7 +65,7 @@ import {
   readQuestionMenu,
 } from '@shared/ptyinput'
 import { modeName, modelLine } from '@shared/sessionsettings'
-import { EventLog, type SessionSettings, type Subagent, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
+import { EventLog, type QueuedMessage, type SessionSettings, type Subagent, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { imageFiles, prepareImage } from '../images'
 import { onScreen, screenRows } from '../screens'
@@ -87,6 +87,8 @@ type Transcript = {
   settings?: SessionSettings
   /** The subagents the session started, as the transcript last said. */
   subagents?: Subagent[]
+  /** The person's messages the agent hasn't taken yet. */
+  queued?: QueuedMessage[]
 }
 
 /** Follows a session's transcript while the view is mounted. */
@@ -104,8 +106,8 @@ function useTranscript(info: PtyInfo, exited: boolean): Transcript {
     // Updates heard before the first events came: applied on top of them (upserts, so twice is once).
     let early: TranscriptUpdate[] | null = []
     const show = (loaded: boolean) => {
-      const { events, earlier, settings, subagents } = log.snapshot()
-      setState({ events, earlier: before + earlier, loaded, ended, settings, subagents: subagents?.agents })
+      const { events, earlier, settings, subagents, queued } = log.snapshot()
+      setState({ events, earlier: before + earlier, loaded, ended, settings, subagents: subagents?.agents, queued: queued?.messages })
     }
     const off = api.on.transcript(update => {
       if (!live || update.sessionId !== sessionId) return
@@ -129,6 +131,7 @@ function useTranscript(info: PtyInfo, exited: boolean): Transcript {
           log.apply(snapshot.events)
           if (snapshot.settings) log.apply([snapshot.settings])
           if (snapshot.subagents) log.apply([snapshot.subagents])
+          if (snapshot.queued) log.apply([snapshot.queued])
           before = snapshot.earlier
         }
         for (const update of early ?? []) {
@@ -296,6 +299,14 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
               <QuestionCard question={question} onTerminal={onTerminal} />
             </div>
           )}
+          {!exited &&
+            !transcript.ended &&
+            transcript.queued?.map((message, i) => (
+              <div key={i} className="ev-user queued" title="Queued: the agent reads it at its next step, or once its turn ends">
+                <span className="queued-tag">Queued</span>
+                {message.text}
+              </div>
+            ))}
           {working && (
             <div className="ev-work">
               <i className="term-status working" aria-hidden />
@@ -517,8 +528,11 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
     else drafts.delete(info.id)
   }
   const key = (data: string) => runs && api.pty.write(info.id, data)
+  const empty = !text.trim() && !attached.length
+  // While a turn runs and there is nothing to queue, the button interrupts it, as Esc does.
+  const stops = runs && status === 'working' && empty
   const send = () => {
-    if (!runs || (!text.trim() && !attached.length)) return
+    if (!runs || empty) return
     // An ask's menu takes what is typed as its answer: the message waits until it is answered.
     if (status === 'permission' || dialogOnScreen(info.id)) {
       setHeld(true)
@@ -651,9 +665,24 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
               {modeName(mode)}
             </button>
           )}
-          <button type="submit" className="send" aria-label="Send" title="Send (Enter); Shift+Enter for a new line" disabled={!runs || (!text.trim() && !attached.length)}>
-            <Icon name="arrow-up" />
-          </button>
+          {stops ? (
+            <button
+              type="button"
+              className="send stop"
+              aria-label="Stop"
+              title={`Interrupt ${agent.name} (Esc)`}
+              onClick={() => {
+                key(KEYS.esc)
+                box.current?.focus()
+              }}
+            >
+              <Icon name="stop" />
+            </button>
+          ) : (
+            <button type="submit" className="send" aria-label="Send" title="Send (Enter); Shift+Enter for a new line" disabled={!runs || empty}>
+              <Icon name="arrow-up" />
+            </button>
+          )}
         </div>
       </form>
     </div>
