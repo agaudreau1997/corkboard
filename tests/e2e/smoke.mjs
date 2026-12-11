@@ -541,6 +541,9 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     // to the transcript until it is answered, so the card comes from the dialog on the screen (as
     // 2.1.332 draws it: tests/fixtures/claude-question-*.txt, cut to the dialog and to this width).
     appendFileSync(file, answer(21, 'toolu_push', '', { stdout: '', stderr: '' }))
+    // Through the shell, as a permission's end straight to waiting is a turn's end, which shows a
+    // desktop notification that a later check counts.
+    await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'ended' })
     await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'waiting' })
     const dialog = name => {
       const rows = readFileSync(path.join(appDir, 'tests', 'fixtures', name), 'utf8').split('\n')
