@@ -272,6 +272,14 @@ function actionItems(
       out.push(action(`view-${v}`, `Show the ${v}`, <Icon name="board" />, () => void actions.openBoard(board.path, v), { where: board.title, words: ['view'] }))
     }
   }
+  if (project) {
+    out.push(
+      action('archive', 'Show the archive', <Icon name="archive" />, () => void actions.showArchive(project.id), {
+        where: project.name,
+        words: ['archived', 'restore'],
+      }),
+    )
+  }
   out.push(
     action(
       'fold',
