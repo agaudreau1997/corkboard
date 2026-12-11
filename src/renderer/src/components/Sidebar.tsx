@@ -172,10 +172,13 @@ function SyncBadge({ sync }: { sync: SyncStatus }) {
 /**
  * A project: one board repo, its sync state, and the sessions opened for it below it. Its boards
  * aren't listed: the row is the way in to its main board, whose flow holds the child boards (and
- * the board header's *Boards* menu every one of them). The arrow folds the sessions, and only them.
+ * the board header's *Boards* menu every one of them). The arrow folds the sessions, and only them,
+ * so a project with no session shows none: there is nothing for it to fold.
  */
 function ProjectRow({ project }: { project: ProjectNode }) {
-  const folded = useStore(s => s.foldedProjects.includes(project.id))
+  const hasSessions = useStore(s => s.terminals.some(t => sessionProject(t) === project.id))
+  // A fold with nothing to fold would hide only the notices below, so it counts only with sessions.
+  const folded = useStore(s => s.foldedProjects.includes(project.id)) && hasSessions
   const lastCommit = useStore(s => (s.lastCommit?.projectId === project.id ? s.lastCommit : null))
   const declined = useStore(s => s.noGuide.includes(project.id))
   // In front: the project's tab is, and no session is.
@@ -204,7 +207,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
   return (
     <div
       role="treeitem"
-      aria-expanded={!folded}
+      aria-expanded={hasSessions ? !folded : undefined}
       className={`project${drag.dragging ? ' dragging' : ''}`}
       data-project={project.id}
       ref={drag.ref}
@@ -217,7 +220,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
         onContextMenu={e => openContextMenu(e, projectMenu(project))}
       >
         {drag.handle}
-        <Twisty open={!folded} onToggle={toggle} />
+        <Twisty open={!folded} hidden={!hasSessions} onToggle={toggle} />
         <ProjectMark project={project} title={project.icon ? undefined : `Colours: ${project.theme?.name ?? 'custom'}`} />
         <span className="project-name">{project.name}</span>
         {away && (

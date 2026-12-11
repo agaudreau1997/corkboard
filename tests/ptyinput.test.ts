@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { answerKey, askEvidence, pasteInput, readAskMenu } from '../src/shared/ptyinput'
+import { answerKey, askEvidence, nextQuestionKey, pasteInput, questionKey, readAskMenu, readQuestionMenu } from '../src/shared/ptyinput'
 
 const screen = (name: string) => readFileSync(path.join(__dirname, 'fixtures', name), 'utf8').split('\n')
 
@@ -103,5 +103,109 @@ describe('answerKey', () => {
     expect(answerKey(write, before.options[1])).toBeUndefined()
     expect(answerKey(write, before.options[3])).toBeUndefined()
     expect(answerKey(write, yes)).toBe('1')
+  })
+})
+
+// Claude Code's AskUserQuestion dialog (2.1.332, 120 by 30), captured from two real sessions: one
+// asking two questions in one call (a colour to pick, sizes to tick), one asking a licence, where
+// the free answer was then chosen and typed into.
+describe('readQuestionMenu', () => {
+  it('reads a question with one answer to pick: its options, their descriptions, the one focused', () => {
+    const menu = readQuestionMenu(screen('claude-question-colour.txt'))
+    expect(menu).toMatchObject({ kind: 'pick', question: 'Which colour should the button be?', tabs: true, ready: true })
+    expect(menu?.options).toEqual([
+      { key: '1', label: 'Red', focused: true, description: 'A bold, high-contrast red button.' },
+      { key: '2', label: 'Green', focused: false, description: 'A calm, positive green button.' },
+      { key: '3', label: 'Blue', focused: false, description: 'A neutral, classic blue button.' },
+    ])
+    expect(readQuestionMenu(screen('claude-question-colour-moved.txt'))?.options.find(o => o.focused)?.label).toBe('Green')
+  })
+
+  it('reads a question with answers to tick, and which are ticked', () => {
+    const menu = readQuestionMenu(screen('claude-question-sizes.txt'))
+    expect(menu).toMatchObject({ kind: 'toggle', question: 'Which sizes should it come in?', tabs: true, ready: true })
+    expect(menu?.options.map(o => [o.label, o.checked])).toEqual([
+      ['Small', false],
+      ['Medium', false],
+      ['Large', false],
+    ])
+    expect(readQuestionMenu(screen('claude-question-sizes-ticked.txt'))?.options.map(o => o.checked)).toEqual([true, false, true])
+  })
+
+  it('reads a single question, with no next one to go to', () => {
+    const menu = readQuestionMenu(screen('claude-question-licence.txt'))
+    expect(menu).toMatchObject({ kind: 'pick', question: 'Which licence should the project use?', tabs: false, ready: true })
+    expect(menu?.options.map(o => o.label)).toEqual(['MIT', 'GPL-3.0', 'Apache-2.0'])
+  })
+
+  it('reads the review of several answers, which submits them', () => {
+    const menu = readQuestionMenu(screen('claude-question-review.txt'))
+    expect(menu).toMatchObject({ kind: 'review', ready: true })
+    expect(menu?.options.map(o => [o.key, o.label, o.focused])).toEqual([
+      ['1', 'Submit answers', true],
+      ['2', 'Cancel', false],
+    ])
+    expect(menu?.review).toEqual([
+      { question: 'Which colour should the button be?', answer: 'Blue' },
+      { question: 'Which sizes should it come in?', answer: 'Small, Large' },
+    ])
+  })
+
+  it('never offers the free answer, and is not ready while the pointer is on it', () => {
+    // The pointer on the free answer, then an answer typed in it: a digit would be typed there too.
+    for (const name of ['claude-question-licence-other.txt', 'claude-question-licence-typed.txt']) {
+      const menu = readQuestionMenu(screen(name))
+      expect(menu?.options.map(o => o.label), name).toEqual(['MIT', 'GPL-3.0', 'Apache-2.0'])
+      expect(menu?.ready, name).toBe(false)
+    }
+  })
+
+  it('reads no question off a permission menu, the prompt or another dialog, nor a permission menu off a question', () => {
+    expect(readQuestionMenu(screen('claude-ask-bash.txt'))).toBeUndefined()
+    expect(readQuestionMenu(screen('claude-prompt.txt'))).toBeUndefined()
+    expect(readQuestionMenu(screen('claude-trust.txt'))).toBeUndefined()
+    expect(readQuestionMenu([])).toBeUndefined()
+    expect(readAskMenu(screen('claude-question-colour.txt'))).toBeUndefined()
+    expect(readAskMenu(screen('claude-question-review.txt'))).toBeUndefined()
+  })
+
+  it('reads no question that is half drawn, numbered wrong, or with no pointer', () => {
+    const rows = screen('claude-question-colour.txt')
+    const at = (s: string) => rows.findIndex(r => r.includes(s))
+    expect(readQuestionMenu(rows.slice(0, at('2. Green')))).toBeUndefined()
+    expect(readQuestionMenu(rows.map(r => r.replace('3. Blue', '7. Blue')))).toBeUndefined()
+    expect(readQuestionMenu(rows.map(r => r.replace('❯ 1.', '  1.')))).toBeUndefined()
+    expect(readQuestionMenu(rows.map(r => r.replace('  2. Green', '❯ 2. Green')))).toBeUndefined()
+    // Something else among the options: not this dialog.
+    expect(readQuestionMenu([...rows.slice(0, at('2. Green')), 'Some other text', ...rows.slice(at('2. Green'))])).toBeUndefined()
+    // The dialog's top edge gone: not read for sure.
+    expect(readQuestionMenu(rows.filter((_, i) => i !== at('☐ Colour') - 1))).toBeUndefined()
+  })
+})
+
+describe('questionKey', () => {
+  it('answers an option only while the same question shows it, under the same digit and label, the pointer on an option', () => {
+    const colour = readQuestionMenu(screen('claude-question-colour.txt'))!
+    const green = colour.options[1]
+    expect(questionKey(colour, colour, green)).toBe('2')
+    expect(questionKey(readQuestionMenu(screen('claude-question-colour-moved.txt')), colour, green)).toBe('2')
+    // The next question is on screen by now: its 2 is another option.
+    expect(questionKey(readQuestionMenu(screen('claude-question-sizes.txt')), colour, green)).toBeUndefined()
+    expect(questionKey(undefined, colour, green)).toBeUndefined()
+    // The pointer on the free answer: the digit would be typed into it.
+    const licence = readQuestionMenu(screen('claude-question-licence.txt'))!
+    expect(questionKey(licence, licence, licence.options[0])).toBe('1')
+    expect(questionKey(readQuestionMenu(screen('claude-question-licence-typed.txt')), licence, licence.options[0])).toBeUndefined()
+    const review = readQuestionMenu(screen('claude-question-review.txt'))!
+    expect(questionKey(review, review, review.options[0])).toBe('1')
+  })
+
+  it('goes on to the next question from a question with answers to tick, in a dialog of several', () => {
+    const sizes = readQuestionMenu(screen('claude-question-sizes-ticked.txt'))!
+    expect(questionKey(sizes, sizes, sizes.options[1])).toBe('2')
+    expect(nextQuestionKey(sizes, sizes)).toBe('\x1b[C')
+    const colour = readQuestionMenu(screen('claude-question-colour.txt'))!
+    expect(nextQuestionKey(colour, colour)).toBeUndefined()
+    expect(nextQuestionKey(readQuestionMenu(screen('claude-question-review.txt')), sizes)).toBeUndefined()
   })
 })

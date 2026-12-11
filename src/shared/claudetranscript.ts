@@ -19,8 +19,13 @@
 // - `system` lines end a turn (`turn_duration`), mark a compaction (`compact_boundary`), or carry an
 //   error; the rest are notices.
 // - `isSidechain` lines are a subagent's own, folded into its tool call.
+// - An AskUserQuestion call (a question to the person, with options) has its questions in its
+//   input, and its result the answers by question (`toolUseResult.answers`). Unlike a call waiting
+//   for a permission, its line is written only once the person answered, with its result: while the
+//   question is asked, the transcript holds nothing of it (2.1.332, in manual and auto mode alike),
+//   so the view reads the question off the terminal's screen (src/shared/ptyinput.ts).
 
-import type { ToolEvent, ToolKind, ToolPermission, TranscriptEvent, TranscriptParser } from './transcript'
+import type { ToolEvent, ToolKind, ToolPermission, ToolQuestion, TranscriptEvent, TranscriptParser } from './transcript'
 import { capLines, firstLine, LineSplitter } from './transcript'
 
 /** Calls whose result is still to come that the parser remembers (an interrupted turn leaves some). */
@@ -66,6 +71,7 @@ export function claudeToolKind(name: string): ToolKind {
   if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return 'edit'
   if (name === 'Bash' || name === 'PowerShell') return 'bash'
   if (name.startsWith('mcp__')) return 'mcp'
+  if (name === 'AskUserQuestion') return 'ask'
   return 'other'
 }
 
@@ -83,6 +89,8 @@ function toolTitle(name: string, input: Record<string, unknown>, cwd: string): s
       return `${name} ${str(input.pattern) || rel(input.path)}`.trim()
     case 'edit':
       return rel(input.file_path ?? input.notebook_path)
+    case 'ask':
+      return firstLine(str(obj(questionsOf(input)[0])?.question) || name)
     case 'mcp': {
       const [, server = '', tool = ''] = name.split('__')
       const what = str(input.id) || str(input.card) || str(input.query)
@@ -93,6 +101,32 @@ function toolTitle(name: string, input: Record<string, unknown>, cwd: string): s
       return what ? `${name} ${firstLine(what, 80)}` : name
     }
   }
+}
+
+/** The questions of an AskUserQuestion call's input, as given. */
+const questionsOf = (input: Record<string, unknown>): unknown[] => (Array.isArray(input.questions) ? input.questions : [])
+
+/** An AskUserQuestion call's questions, with the answers its result gives (by question), when it has them. */
+function toolQuestions(input: Record<string, unknown>, answers?: Record<string, unknown>): ToolQuestion[] {
+  return questionsOf(input).flatMap(q => {
+    const it = obj(q)
+    if (!it || !str(it.question)) return []
+    const options = (Array.isArray(it.options) ? it.options : []).flatMap(o => {
+      const option = obj(o)
+      if (!option || !str(option.label)) return []
+      return [{ label: str(option.label), ...(str(option.description) ? { description: str(option.description) } : {}) }]
+    })
+    const answer = answers?.[str(it.question)]
+    return [
+      {
+        question: str(it.question),
+        ...(str(it.header) ? { header: str(it.header) } : {}),
+        ...(it.multiSelect === true ? { multiSelect: true } : {}),
+        options,
+        ...(typeof answer === 'string' ? { answer } : {}),
+      },
+    ]
+  })
 }
 
 /** The text of a tool result's content: a string, or blocks of text (images are left out). */
@@ -193,7 +227,15 @@ export function claudeTranscriptParser(): TranscriptParser {
     if (permission) event.permission = permission
     if (rejected) event.meta = 'Refused'
     else if (failed) event.meta = firstLine(text.replace(/^Error: /, ''), 80)
-    if (event.kind === 'edit') {
+    if (event.kind === 'ask') {
+      // A question: the answers by question, and none of the text Claude Code wrote for the model.
+      const answers = obj(result?.answers)
+      event.questions = toolQuestions(call.input, answers)
+      if (!failed) {
+        const given = event.questions.map(q => q.answer).filter(a => a !== undefined)
+        if (given.length) event.meta = given.join(' · ')
+      }
+    } else if (event.kind === 'edit') {
       const diff = !failed ? editDiff(result, call.input) : undefined
       if (diff) {
         const { lines, cut } = capLines(diff)
@@ -205,8 +247,10 @@ export function claudeTranscriptParser(): TranscriptParser {
     } else if (!rejected) {
       const file = obj(result?.file)
       if (event.name === 'Read' && file) {
-        // A file read: its line count, not its text.
-        if (!failed) event.meta = `${Number(file.numLines) || 0} lines`
+        // A file read: its line count, not its text. An image (or a PDF, a notebook) has no lines:
+        // what it was (`image`), as the result's type says.
+        const sort = str(result?.type)
+        if (!failed) event.meta = sort && sort !== 'text' && file.numLines === undefined ? sort : `${Number(file.numLines) || 0} lines`
       } else {
         const output =
           result && typeof result.stdout === 'string'
@@ -268,6 +312,7 @@ export function claudeTranscriptParser(): TranscriptParser {
           title: toolTitle(name, input, cwd),
           pending: true,
         }
+        if (event.kind === 'ask') event.questions = toolQuestions(input)
         open.set(event.id, { event, input })
         if (open.size > MAX_OPEN) open.delete(open.keys().next().value as string)
         out.push(event)
