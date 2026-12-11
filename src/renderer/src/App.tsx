@@ -81,7 +81,16 @@ export function App() {
       <SearchEverywhere />
       <Modals />
       <ContextMenuHost />
-      {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}
+      {toast && (
+        <div className={`toast ${toast.tone}`}>
+          {toast.text}
+          {toast.action && (
+            <button className="toast-action" onClick={() => actions.toastAction()}>
+              {toast.action.label}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
