@@ -1,7 +1,7 @@
-// The sessions (terminals) as the side panel lists them and the tab bar counts them. Sessions have
-// no tabs: each is listed under the project it was opened for, in the order the side panel shows
-// the projects, and the ones with no project (a shell opened from nowhere, `claude update`) come
-// last. The tab bar's *n waiting for you* walks that same order, so the next one it shows is the
+// The sessions (terminals) as the side panel lists them and the tab bar counts them. Each is
+// listed under the project it was opened for, in the order the side panel shows the projects, and
+// the ones with no project (a shell opened from nowhere, `claude update`) come last (their tabs in
+// the Agents bar go by the order they were opened instead: agenttabs.ts). The tab bar's *n waiting for you* walks that same order, so the next one it shows is the
 // next one down the panel.
 
 import type { PtyInfo, TerminalStatus } from './types'

@@ -181,8 +181,8 @@ function ProjectRow({ project }: { project: ProjectNode }) {
   const folded = useStore(s => s.foldedProjects.includes(project.id)) && hasSessions
   const lastCommit = useStore(s => (s.lastCommit?.projectId === project.id ? s.lastCommit : null))
   const declined = useStore(s => s.noGuide.includes(project.id))
-  // In front: the project's tab is, and no session is.
-  const active = useStore(s => !!s.activeTab && projectIdOf(s.activeTab) === project.id && !sessionInFront(s))
+  // In front: the project's tab is, in Boards.
+  const active = useStore(s => s.mode === 'boards' && !!s.activeTab && projectIdOf(s.activeTab) === project.id)
   const open = useStore(s => s.tabs.some(t => projectIdOf(t.path) === project.id))
   const away = useStore(s => !!s.projectsOut[project.id])
   const drag = useReorderable(project.id)
@@ -262,8 +262,8 @@ function ProjectRow({ project }: { project: ProjectNode }) {
 }
 
 /**
- * A project's sessions, in the order they were opened: the side panel is where sessions are
- * listed, since they have no tabs. A click brings one to the front of the main area.
+ * A project's sessions, in the order they were opened, in both modes: a session whose tab was
+ * closed while a program ran in it is still here. A click brings one to the front, in Agents.
  */
 function SessionList({ project }: { project: string }) {
   const all = useStore(s => s.terminals)
@@ -304,8 +304,10 @@ function OtherSessions({ projects }: { projects: ProjectNode[] }) {
 
 /**
  * A session in the side panel: its status, its agent's mark and its kind, its title, bold when a
- * turn ended out of sight. A click brings it to the front, or brings up its own window; dragged
- * onto the main area, it moves into a window of its own (the main area takes the drop: App).
+ * turn ended out of sight. A click brings it to the front in Agents (its tab back, if it was
+ * closed), or brings up its own window; a middle click ends it, asking first while a program runs
+ * in it; dragged onto the main area, it moves into a window of its own (the main area takes the
+ * drop: App).
  */
 function SessionRow({ info }: { info: PtyInfo }) {
   const status = useStore(s => s.terminalStatus[info.id])
@@ -313,6 +315,7 @@ function SessionRow({ info }: { info: PtyInfo }) {
   const attention = useStore(s => s.attention.includes(info.id))
   const front = useStore(s => sessionInFront(s) === info.id)
   const away = useStore(s => s.poppedOut.includes(info.id))
+  const tabless = useStore(s => s.hiddenSessions.includes(info.id))
   const state = sessionState(status, exitCode, attention)
   const kind = sessionKind(info)
   const menu = (e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void }) =>
@@ -320,9 +323,16 @@ function SessionRow({ info }: { info: PtyInfo }) {
   return (
     <div
       role="treeitem"
-      className={`session-row${front ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}${away ? ' away' : ''}`}
+      className={`session-row${front ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}${away ? ' away' : ''}${tabless ? ' tabless' : ''}`}
       data-session={info.id}
-      title={[nameTooltip(info.title, info.cardIds), kind?.label, state.label, away ? 'In a window of its own' : 'Drag onto the main area for a window of its own', info.worktree ?? info.cwd]
+      title={[
+        nameTooltip(info.title, info.cardIds),
+        kind?.label,
+        state.label,
+        tabless ? 'Its tab is closed: a click brings it back' : undefined,
+        away ? 'In a window of its own' : 'Drag onto the main area for a window of its own',
+        info.worktree ?? info.cwd,
+      ]
         .filter(Boolean)
         .join('\n')}
       draggable={!away}
@@ -331,8 +341,8 @@ function SessionRow({ info }: { info: PtyInfo }) {
         e.dataTransfer.effectAllowed = 'move'
       }}
       onClick={() => actions.showSession(info.id)}
-      // A middle click ends it, as one did a terminal's tab. Otherwise the press would start
-      // autoscroll, and the release on Linux would paste the selection.
+      // A middle click ends it, asking first while a program runs in it. Otherwise the press would
+      // start autoscroll, and the release on Linux would paste the selection.
       onMouseDown={e => e.button === 1 && e.preventDefault()}
       onMouseUp={e => e.button === 1 && e.preventDefault()}
       onAuxClick={e => {

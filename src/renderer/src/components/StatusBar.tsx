@@ -1,6 +1,7 @@
 // The status bar along the bottom of a project's main area, under its board and under a session of
-// it alike, so the repos stay in sight while an agent works in them. It follows the board in front
-// (a session's own board under a session: boards can name different code repos), and holds:
+// it alike, so the repos stay in sight while an agent works in them. It follows the mode: the
+// Boards tab's board, or in Agents the session in front's own board (boards can name different
+// code repos), and holds:
 //
 // - one box per code repo of that board, each with a colour edge taken from its name, its name,
 //   branch, how far it is ahead of (↑) and behind (↓) its upstream, and how many files are changed
@@ -23,11 +24,12 @@ import { useSyncNotice } from '../syncnotice'
 import { Icon } from './Icon'
 
 export function StatusBar() {
-  // The board in front: a session's own board, or the project tab's. A session of no project has none.
+  // The board in front: the project tab's in Boards, the session's own in Agents. A session of no
+  // project, or no session, has none.
   const path = useStore(s => {
+    if (s.mode === 'boards') return s.activeTab
     const front = sessionInFront(s)
-    if (front) return s.terminals.find(t => t.id === front)?.boardKey ?? null
-    return s.activeTab
+    return (front && s.terminals.find(t => t.id === front)?.boardKey) || null
   })
   return path ? <ProjectStatus key={path} path={path} /> : null
 }

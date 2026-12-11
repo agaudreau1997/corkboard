@@ -713,7 +713,7 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   }
   await views.getByRole('tab', { name: 'Terminal' }).click()
   check(!!(await until(async () => (await conv.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)), 'Terminal brings the terminal back')
-  await page.locator('.tab.active').click()
+  await toBoards()
   await until(() => page.locator('.session-view').isHidden())
 }
 
@@ -822,7 +822,7 @@ async function checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey })
   const row = page.locator('.session-row').first()
   check(!!(await until(async () => (await row.locator('.term-title').textContent()) === folded)), `the side panel folds the name (${await row.locator('.term-title').textContent()})`)
   check(((await row.getAttribute('title')) ?? '').includes(`Cards: ${[cardId, ...others].join(' ')}`), 'with every card in its tooltip')
-  check((await page.locator('.tab.active.session .tab-sub').textContent()) === `› ${folded}`, `and so does the tab (${await page.locator('.tab.active.session .tab-sub').textContent()})`)
+  check((await page.locator('.agent-tab.active .tab-title').textContent()) === folded, `and so does its tab (${await page.locator('.agent-tab.active .tab-title').textContent()})`)
   const head = page.locator('.session-view .session-head')
   check((await head.locator('.session-title').textContent()) === folded, `and the header (${await head.locator('.session-title').textContent()})`)
 
@@ -1125,12 +1125,22 @@ const newShell = async (project = mainProject) => {
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'New terminal' }).click()
 }
 
+/** The tab bar's switch between its two modes. */
+const modeSwitch = () => page.locator('.mode-switch')
+/** Whether the tab bar is in that mode (`Boards`, `Agents`). */
+const modeIs = async (p, mode) => (await p.locator('.mode-switch').getByRole('radio', { name: mode }).getAttribute('aria-checked')) === 'true'
+/** The Boards mode, from the switch: the board its tab had in front. */
+const toBoards = async () => {
+  await modeSwitch().getByRole('radio', { name: 'Boards' }).click()
+  await page.locator('.board-pane, .empty-state').first().waitFor()
+}
+
 /**
- * Back from the session in front to the board behind it: a click on the project's lit tab. A
- * session started from the board (a tackle, a discussion) comes to the front in its place.
+ * Back from the session in front to the board: the Boards mode, on its tab. A session started from
+ * the board (a tackle, a discussion) switches to Agents, in front.
  */
 const backToBoard = async () => {
-  if (await page.locator('.session-view').isVisible()) await page.locator('.tab.active').click()
+  if (!(await modeIs(page, 'Boards'))) await toBoards()
   await page.locator('.board-pane').waitFor()
 }
 
@@ -1404,7 +1414,7 @@ try {
   const where = () =>
     page.evaluate(() => ({
       tab: document.querySelector('.tab.active')?.getAttribute('title') ?? '',
-      view: document.querySelector('.segmented .on')?.textContent ?? '',
+      view: document.querySelector('.board-head .segmented .on')?.textContent ?? '',
     }))
   // On Linux the page sees the buttons and steps itself; on Windows they reach the window as app
   // commands instead (the page's own listener is off there, or a press would step twice), so the
@@ -2685,6 +2695,8 @@ try {
   await until(async () => (await trustTab.getAttribute('class'))?.includes('exited'))
   await trustTab.click({ button: 'middle' })
   await until(async () => (await trustTab.count()) === 0)
+  // Its tab took the bar to Agents: the card is back in Boards.
+  await backToBoard()
   // Claude Code saved the answer: the next tackle goes straight ahead.
   writeFileSync(claudeJson, JSON.stringify({ projects: { [root.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } } }))
   await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
@@ -2704,28 +2716,31 @@ try {
     return t?.includes('FAKE CLAUDE') ? t : ''
   }, 15000)
   check(!!termText, 'tackle opened a terminal running claude')
-  // The tackle's session comes to the front, in place of the board, and lights the project's tab.
+  // The tackle's session comes to the front, in Agents, its own tab in front.
   const frontTitle = (await page.locator('.session-row').first().locator('.term-title').textContent()) ?? ''
   check(
-    !!(await until(async () => (await page.locator('.session-view').isVisible()) && (await page.locator('.board-pane').count()) === 0)),
-    'the tackle brings its session to the front, in place of the board',
+    !!(await until(async () => (await page.locator('.session-view').isVisible()) && (await page.locator('.board-pane').count()) === 0)) &&
+      (await modeIs(page, 'Agents')),
+    'the tackle switches to Agents, its session in front in place of the board',
   )
   check(
     (await page.locator('.session-row').first().getAttribute('class')).includes('active') &&
-      (await page.locator('.tab.active.session .tab-sub').textContent()) === `› ${frontTitle}`,
-    `its row is lit, and the project's tab reads Project › session (${await page.locator('.tab.active').textContent()})`,
+      (await page.locator('.agent-tab.active .tab-title').textContent()) === frontTitle &&
+      (await page.locator('.agent-tab.active').getAttribute('data-session')) === (await page.locator('.session-row').first().getAttribute('data-session')),
+    `its row is lit, and its tab is in front, named after it (${await page.locator('.agent-tab.active').textContent()})`,
   )
+  check((await page.locator('.tab').count()) === 0, 'no project tab shows in Agents: a session is never shown in one')
   const sessionBox = await page.locator('.session-view').boundingBox()
   const workspaceBox = await page.locator('.workspace').boundingBox()
   check(Math.abs(sessionBox.height - workspaceBox.height) <= 1, 'the session takes the whole height of the main area')
   await checkChangesView(tackleId)
-  await page.locator('.tab.active').click()
-  check(!!(await until(async () => (await page.locator('.card-modal').count()) === 1 && (await page.locator('.session-view').isHidden()))), "a click on the project's tab goes back to the board, the card still open")
+  await modeSwitch().getByRole('radio', { name: 'Boards' }).click()
+  check(!!(await until(async () => (await page.locator('.card-modal').count()) === 1 && (await page.locator('.session-view').isHidden()))), 'Boards goes back to the board, the card still open')
   check((await page.locator('.xterm-host').count()) >= 1, 'and the session keeps its terminal behind it')
   await page.locator('.session-row').first().click()
   check(!!(await until(() => page.locator('.session-view').isVisible())), 'a click on its row in the side panel brings it back')
   check(((await page.locator('.xterm-host:visible .xterm-rows').textContent()) ?? '').includes('FAKE CLAUDE'), 'with what it printed, on the view it was left on')
-  await page.locator('.tab.active').click()
+  await toBoards()
   await page.locator('.card-modal').waitFor()
   const firstKind = page.locator('.session-row').first().locator('.term-kind')
   check((await firstKind.getAttribute('class'))?.includes('local') && (await firstKind.textContent()) === '▣', 'a terminal tackle\'s tab shows the terminal glyph')
@@ -2966,7 +2981,7 @@ try {
   const boardPrompt = boardTalk?.split('\0').at(-2) ?? ''
   check(boardPrompt.startsWith(`Let's triage the whole "${boardTitle}" board`), `Discuss / triage on a board opens one session for all of ${boardTitle}`)
   check(boardPrompt.includes(`${talkId}: `) && boardPrompt.includes('   List: '), 'its prompt lists every card with its list')
-  check(!!(await until(() => page.locator('.session-view').isVisible())), 'the discussion comes to the front too')
+  check(!!(await until(() => page.locator('.session-view').isVisible())) && (await modeIs(page, 'Agents')), 'the discussion comes to the front too, in Agents')
   await shot('05-terminal')
   await showMain()
 
@@ -3577,7 +3592,7 @@ try {
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Open in its own window' }).click()
   const pop = await popWindow
   check(!!(await until(async () => (await popTab.getAttribute('class')).includes('away'))) && (await page.locator('.session-row').count()) === rowsBeforePop, 'Open in its own window keeps the session in the side panel, marked away')
-  check(!!(await until(async () => (await page.locator('.board-pane').count()) === 1)), 'and the board takes the main area back')
+  check(!!(await until(async () => (await page.locator(`.agent-tab[data-session="${await popTab.getAttribute('data-session')}"]`).count()) === 0)), 'and its tab leaves the Agents bar')
   const popRows = pop.locator('.xterm-rows')
   check(!!(await until(async () => ((await popRows.textContent()) ?? '').includes('example.com/plain'), 10000)), 'its window starts from what the shell printed so far')
   check((await pop.title()) === popTitle, `the window is titled after the session (${await pop.title()})`)
@@ -3589,7 +3604,7 @@ try {
   const windowsBefore = app.windows().length
   await popTab.click()
   await sleep(300)
-  check(app.windows().length === windowsBefore && (await page.locator('.board-pane').count()) === 1, 'a click on its row brings its window up, and nothing more opens')
+  check(app.windows().length === windowsBefore && (await page.locator(`.agent-tab[data-session="${await popTab.getAttribute('data-session')}"]`).count()) === 0, 'a click on its row brings its window up, and nothing more opens')
   await popTab.click({ button: 'right' })
   check((await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Back in the window' }).count()) === 1, "its menu has Back in the window")
   await page.keyboard.press('Escape')
@@ -3724,6 +3739,132 @@ try {
   await page.locator('.session-row').last().click({ button: 'middle' })
   const closedIdle = await until(async () => (await tabCount()) === tabs, 5000)
   check(!!closedIdle && (await page.getByRole('dialog').count()) === 0, 'middle-clicking an idle shell closes it without asking')
+
+  // ---- the tab bar's two modes: Boards, a tab per project, and Agents, a tab per session ----
+  {
+    const agentTabs = page.locator('.agent-tab')
+    const agentIds = () => agentTabs.evaluateAll(els => els.map(el => el.dataset.session))
+    const frontTab = () => page.locator('.agent-tab.active').getAttribute('data-session', { timeout: 2000 }).catch(() => null)
+    const rowOf = id => page.locator(`.session-row[data-session="${id}"]`)
+    const tabOf = id => page.locator(`.agent-tab[data-session="${id}"]`)
+    const rowIds = () => page.locator('.session-row:not(.away)').evaluateAll(els => els.map(el => el.dataset.session))
+    await showMain()
+    check((await modeIs(page, 'Boards')) && (await agentTabs.count()) === 0 && (await page.locator('.tab.active').getAttribute('title')) === mainKey(), 'a click on a project in the side panel goes to Boards, on its tab')
+    await shot('30-mode-boards')
+
+    // A new session gets a tab of its own, at the end, and the bar switches to Agents with it in front.
+    await newShell()
+    const shellA = await until(async () => (await modeIs(page, 'Agents')) && (await frontTab()))
+    check(!!shellA && (await agentIds()).at(-1) === shellA, 'a new terminal switches to Agents, its own tab at the end of the bar, in front')
+    check(
+      JSON.stringify([...(await agentIds())].sort()) === JSON.stringify([...(await rowIds())].sort()),
+      `every running session has a tab (${(await agentIds()).length} tabs, ${(await rowIds()).length} sessions)`,
+    )
+    const aTab = tabOf(shellA)
+    // A shell runs no agent: its tab has no agent's mark, as its row has none.
+    check(
+      (await aTab.locator('.term-status').count()) === 1 &&
+        (await aTab.locator('.agent-mark').count()) === (await rowOf(shellA).locator('.agent-mark').count()) &&
+        (await aTab.locator('.tab-title').textContent()) === (await rowOf(shellA).locator('.term-title').textContent()),
+      `its tab shows its status, its agent and its title (${await aTab.textContent()})`,
+    )
+    await shot('31-mode-agents')
+
+    // The switch and Ctrl+` go between the modes, each on the tab it had in front.
+    await page.keyboard.press('Control+Backquote')
+    check(
+      !!(await until(async () => (await modeIs(page, 'Boards')) && (await page.locator('.board-pane').count()) === 1)) &&
+        (await page.locator('.tab.active').getAttribute('title')) === mainKey(),
+      'Ctrl+` switches to Boards, on the board it had in front',
+    )
+    await page.keyboard.press('Control+Backquote')
+    check(!!(await until(async () => (await modeIs(page, 'Agents')) && (await frontTab()) === shellA)), 'and back to Agents, on the session it had in front')
+    const otherTab = (await agentIds()).find(id => id !== shellA)
+    await tabOf(otherTab).click()
+    check(!!(await until(async () => (await frontTab()) === otherTab && (await rowOf(otherTab).getAttribute('class')).includes('active'))), 'a click on a tab brings its session to the front, its row lit')
+    await modeSwitch().getByRole('radio', { name: 'Boards' }).click()
+    check(!!(await until(async () => (await page.locator('.tab.active').getAttribute('title').catch(() => '')) === mainKey())), "the switch's Boards shows the board left there")
+    await modeSwitch().getByRole('radio', { name: 'Agents' }).click()
+    check(!!(await until(async () => (await frontTab()) === otherTab)), "and its Agents the session left there, not the one opened last")
+    check(
+      !!(await until(async () => {
+        const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('corkboard.ui') ?? '{}'))
+        return saved.mode === 'agents' && saved.activeTerminal === otherTab && saved.activeTab === mainKey()
+      })),
+      'the mode and each mode\'s tab are saved with the layout',
+    )
+
+    // A tab dragged along the bar takes its new place: the second onto the first, both in sight.
+    await page.locator('.tabbar .tab-strip').evaluate(el => (el.scrollLeft = 0))
+    const before = await agentIds()
+    const from = await tabOf(before[1]).boundingBox()
+    const to = await tabOf(before[0]).boundingBox()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(from.x + from.width / 2 - 10, from.y + from.height / 2, { steps: 3 })
+    await page.mouse.move(to.x + 4, to.y + to.height / 2, { steps: 15 })
+    await page.mouse.up()
+    await sleep(150)
+    const dragged = [before[1], before[0], ...before.slice(2)]
+    check(!!(await until(async () => JSON.stringify(await agentIds()) === JSON.stringify(dragged))), `dragging the second session tab onto the first puts it first (${(await agentIds()).length} tabs)`)
+    // The drag clicked nothing: the tab in front is still the one clicked before.
+    check((await frontTab()) === otherTab, 'and the tab in front stays the same')
+
+    // + opens a blank terminal, in the code folder of the project in front.
+    const count = await agentTabs.count()
+    await tabOf(shellA).click()
+    await page.locator('.agent-new').click()
+    const shellB = await until(async () => (await agentTabs.count()) === count + 1 && (await frontTab()) !== shellA && (await frontTab()))
+    const cwdOf = async id => ((await rowOf(id).getAttribute('title')) ?? '').split('\n').at(-1)
+    check(!!shellB && (await rowOf(shellB).locator('.term-status').getAttribute('class')).includes('shell'), 'the bar\'s + opens a new terminal, a shell, in front')
+    check(!!shellB && (await cwdOf(shellB)) === (await cwdOf(shellA)), `in the code folder of the project in front (${await cwdOf(shellB)})`)
+
+    // Closing an idle shell's tab ends it.
+    await sleep(1500)
+    await tabOf(shellB).locator('.tab-close').click()
+    check(
+      !!(await until(async () => (await rowOf(shellB).count()) === 0 && (await tabOf(shellB).count()) === 0)) && (await appDialogs().count()) === 0,
+      "closing an idle shell's tab ends it, without asking",
+    )
+    check((await frontTab()) === shellA, 'and the tab beside it comes to the front')
+
+    if (process.platform !== 'win32') {
+      // With a program running in it, closing the tab hides it: the session runs on in the side panel.
+      await sleep(300)
+      await page.keyboard.type('sleep 60\n')
+      await sleep(800)
+      await tabOf(shellA).locator('.tab-close').click()
+      check(
+        !!(await until(async () => (await tabOf(shellA).count()) === 0)) && (await rowOf(shellA).count()) === 1 && (await appDialogs().count()) === 0,
+        'closing the tab of a terminal running a command hides the tab, and the session stays in the side panel',
+      )
+      check((await rowOf(shellA).getAttribute('class')).includes('tabless'), 'its row says its tab is closed')
+      await rowOf(shellA).click()
+      check(!!(await until(async () => (await tabOf(shellA).count()) === 1 && (await frontTab()) === shellA)), 'a click on its row brings its tab back, in front')
+      // A middle click on the tab does what its × does.
+      await tabOf(shellA).click({ button: 'middle' })
+      check(!!(await until(async () => (await tabOf(shellA).count()) === 0)) && (await rowOf(shellA).count()) === 1, 'a middle click on the tab hides it the same way')
+      // A middle click on its row in the side panel ends it, asking first while the command runs.
+      await rowOf(shellA).click({ button: 'middle' })
+      const endIt = appDialogs().getByRole('button', { name: 'Close terminal' })
+      check(!!(await until(async () => (await endIt.count()) === 1, 5000)), 'a middle click on a busy session in the side panel asks first')
+      await endIt.click()
+      check(!!(await until(async () => (await rowOf(shellA).count()) === 0)), 'and ends it once confirmed')
+    } else {
+      await rowOf(shellA).click({ button: 'middle' })
+      await appDialogs().getByRole('button', { name: 'Close terminal' }).click({ timeout: 1500 }).catch(() => {})
+      await until(async () => (await rowOf(shellA).count()) === 0)
+    }
+
+    // *n waiting for you* in Boards goes to Agents, on the session waiting.
+    await toBoards()
+    const waiting = page.locator('.tabbar .waiting-for-you')
+    if (await waiting.count()) {
+      await waiting.click()
+      check(!!(await until(async () => (await modeIs(page, 'Agents')) && !!(await frontTab()))), 'n waiting for you, from Boards, switches to Agents on the session waiting')
+      await toBoards()
+    }
+  }
 
   // ---- a finished card shows no session badge; an open one does ----
   await showMain()
@@ -4097,11 +4238,17 @@ try {
     }, themedId)
   const themedBg = await terminalBg()
   check(!!themedBg && themedBg !== 'rgb(16, 18, 22)', `the terminal wears its project's background (${themedBg})`)
+  check((await page.locator(`.agent-tab[data-session="${themedId}"] .theme-swatch`).count()) === 1, "its tab in the Agents bar carries its project's swatch")
+  await toBoards()
   await page.locator('.tab', { hasText: SPARE.title }).click()
   check(!!(await until(async () => (await rootToken('--bg')) === '')), 'a board of a project with no theme shows the app colours')
   await sleep(300)
   check((await terminalBg()) === themedBg, `and the terminal keeps its project's (${await terminalBg()})`)
+  await showMain()
   check((await page.locator('.tab .theme-swatch').count()) >= 1, 'tabs of a themed project carry its swatch')
+  await page.locator('.tab', { hasText: SPARE.title }).click()
+  await until(async () => (await rootToken('--bg')) === '')
+  await sleep(400)
   await shot('14-projects')
   const fadesBefore = await fades()
   await showMain()
@@ -4229,6 +4376,21 @@ try {
   await menuItem(page, 'Next up').last().click()
   const backInMain = projectWindow.locator('.column[data-list="next"] .card', { hasText: travellerTitle })
   check(!!(await until(async () => (await backInMain.count()) === 1)), "moved back from the main window, it shows in the project's window")
+  // A session brought to the front from the project's window (its Tackle, its Run) shows in the
+  // main window, in Agents, whichever mode that was in.
+  await newShell('side-project')
+  const fromWindow = await until(() => page.locator('.agent-tab.active').getAttribute('data-session', { timeout: 1000 }).catch(() => null))
+  await toBoards()
+  await projectWindow.evaluate(id => window.corkboard.pty.show(id), fromWindow)
+  check(
+    !!(await until(async () => (await modeIs(page, 'Agents')) && (await page.locator('.agent-tab.active').getAttribute('data-session').catch(() => '')) === fromWindow)),
+    "a session shown from the project's window comes to the front in the main window, in Agents",
+  )
+  await page.locator(`.session-row[data-session="${fromWindow}"]`).click({ button: 'middle' })
+  await appDialogs().getByRole('button', { name: 'Close terminal' }).click({ timeout: 1500 }).catch(() => {})
+  await until(async () => (await page.locator(`.session-row[data-session="${fromWindow}"]`).count()) === 0)
+  await sideRow.click()
+  await until(async () => (await page.locator('.tab.active').getAttribute('title').catch(() => '')) === 'side-project:side-project')
   // A click on the project's row brings its window up; nothing opens in the main window.
   const focusedUrl = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? '')
   await page.locator('.tab.active').click()
@@ -4627,8 +4789,7 @@ try {
   await newShell(workId)
   await page.locator('.session-view').waitFor()
   const searchShell = await page.locator('.session-row.active').getAttribute('data-session')
-  await page.locator('.tab.active').click()
-  await page.locator('.board-pane').waitFor()
+  await toBoards()
   await page.keyboard.press('Control+K')
   // Its title, and its project's name to narrow them down.
   await searchFor(`shell ${WORK.project.split(' ')[0]}`)
@@ -4641,7 +4802,12 @@ try {
   for (let i = 0; i < allResults.indexOf(sessionOptionId); i++) await page.keyboard.press('ArrowDown')
   check((await selectedResult().getAttribute('id')) === sessionOptionId, 'the down arrow moves to it')
   await page.keyboard.press('Enter')
-  check(!!(await until(async () => (await page.locator('.session-row.active').getAttribute('data-session').catch(() => '')) === searchShell && (await page.locator('.session-view').isVisible()))), 'Enter brings the session to the front')
+  check(
+    !!(await until(async () => (await page.locator('.session-row.active').getAttribute('data-session').catch(() => '')) === searchShell && (await page.locator('.session-view').isVisible()))) &&
+      (await modeIs(page, 'Agents')) &&
+      (await page.locator('.agent-tab.active').getAttribute('data-session')) === searchShell,
+    'Enter brings the session to the front, in Agents',
+  )
   // A terminal keeps Ctrl+K for its shell.
   await page.locator('.session-view .xterm >> visible=true').first().click()
   await page.keyboard.press('Control+K')
@@ -4811,8 +4977,8 @@ try {
   check((await reposTab.count()) === 0, 'with the board in front, no session row is lit')
   await reposRow.getByRole('button', { name: 'Show' }).click()
   check(
-    !!(await until(async () => (await reposTab.count()) === 1 && (await page.locator('.session-view').isVisible()))),
-    "a running session's Show brings it to the front",
+    !!(await until(async () => (await reposTab.count()) === 1 && (await page.locator('.session-view').isVisible()))) && (await modeIs(page, 'Agents')),
+    "a running session's Show brings it to the front, in Agents",
   )
   await reposTab.click({ button: 'middle' })
   const closeRunning = appDialogs().getByRole('button', { name: 'Close terminal' })
@@ -4888,6 +5054,9 @@ try {
   // in the side panel.)
   await page.locator('.sidebar-head').getByRole('button', { name: 'Collapse the side panel' }).click()
   await page.locator('.sidebar.rail').waitFor()
+  // Quit in Agents, the Boards tab on MAIN: the restart comes back so.
+  await modeSwitch().getByRole('radio', { name: 'Agents' }).click()
+  await until(() => modeIs(page, 'Agents'))
 
   // A change made just before quitting: the quit commits and pushes it (the same work an update's
   // install waits for).
@@ -4926,6 +5095,17 @@ if (rememberedOrder) {
       return ids.length === rememberedOrder.projects.length && ids
     })
     check(JSON.stringify(railAgain) === JSON.stringify(rememberedOrder.projects), `after a restart the side panel is still folded to its rail, marks in order (${railAgain})`)
+    // Its sessions ended with the app: Agents, as it was left, has none to show.
+    check(
+      !!(await until(async () => (await modeIs(pageAgain, 'Agents')) && (await pageAgain.locator('.workspace .empty-state').count()) === 1)) &&
+        (await pageAgain.locator('.agent-tab').count()) === 0,
+      'after a restart the tab bar is in the mode it was left in, Agents, with no session left',
+    )
+    await pageAgain.locator('.mode-switch').getByRole('radio', { name: 'Boards' }).click()
+    check(
+      !!(await until(async () => ((await pageAgain.locator('.tab.active').getAttribute('title').catch(() => '')) ?? '') === `${mainProject}:${MAIN.path}`)),
+      'and Boards on the tab it had in front',
+    )
     check(
       !!(await until(async () => (await pageAgain.locator('.board-pane').count()) === 1)) &&
         !((await pageAgain.locator('.tab.active').textContent()) ?? '').includes('Archive') &&
