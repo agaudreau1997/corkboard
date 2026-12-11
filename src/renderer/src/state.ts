@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { between, listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
 import { patchMeta } from '@shared/boardmeta'
+import { applyLayoutChange, layoutChange } from '@shared/layout'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { linkSelection, pruneSelection, selectionUnder, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
@@ -272,7 +273,8 @@ const set = useStore.setState
 const get = useStore.getState
 
 useStore.subscribe(state => {
-  // The other windows share the main window's storage, and have none of its layout to keep.
+  // The other windows share the main window's storage, and keep none of the layout: a project
+  // window's boards' layout comes to this one through main, and is saved here (bootProject).
   if (POPOUT || PROJECT) return
   // A project in a window of its own keeps its tab for the next start: the app may quit while it is out.
   const out = Object.values(state.projectsOut)
@@ -531,6 +533,8 @@ export const actions = {
       set(s => ({ projects: s.projects.map(p => (p.id === projectId ? { ...p, sync } : p)) })),
     )
     api.on.updateStatus(update => set({ update }))
+    // A project window's layout: taken in here, and so saved with the rest.
+    api.on.layoutChanged(change => set(s => applyLayoutChange(s, change)))
     api.on.navigate(dir => actions.navigate(dir === 'back' ? -1 : 1))
     if (!navigator.userAgent.includes('Windows')) {
       for (const type of ['mousedown', 'mouseup', 'auxclick']) window.addEventListener(type, navButtons as EventListener, true)
@@ -1518,6 +1522,23 @@ export const actions = {
     }
     report(get())
     useStore.subscribe(report)
+    // Its boards' layout (a list collapsed, a preview folded, a view) goes to main, which the main
+    // window saves: this window doesn't write the layout itself, as it holds none of the tabs.
+    // Another window's change, taken in here, is not sent back.
+    let taking = false
+    api.on.layoutChanged(change => {
+      taking = true
+      try {
+        set(s => applyLayoutChange(s, change))
+      } finally {
+        taking = false
+      }
+    })
+    useStore.subscribe((now, before) => {
+      if (taking) return
+      const change = layoutChange(before, now, path => projectIdOf(path) === id)
+      if (change) api.windows.layout(change)
+    })
   },
 
   /** A pop-out's window: the one terminal it shows, and the projects for that terminal's colours. */

@@ -3269,6 +3269,25 @@ try {
     "and wears the project's colours",
   )
   await projectWindow.screenshot({ path: path.join(shots, '24-project-window.png') })
+  // Its layout, changed here, is kept by the main window, which alone writes it: a list collapsed,
+  // a preview's list folded again.
+  const savedLayout = () => page.evaluate(() => JSON.parse(localStorage.getItem('corkboard.ui') ?? '{}'))
+  const storyKey = `${mainProject}:${STORY.path}`
+  await projectWindow.locator('.column[data-list="doing"] .column-head').click({ button: 'right' })
+  await menuItem(projectWindow, 'Collapse list').click()
+  check((await projectWindow.locator('.column.collapsed[data-list="doing"]').count()) === 1, "a list collapsed in the project's window")
+  await projectWindow.locator(`.board-preview .preview-list[data-list="${STORY.folded}"] .preview-fold`).click()
+  check(
+    !!(await until(async () => (await projectWindow.locator(`.board-preview .preview-list.folded[data-list="${STORY.folded}"]`).count()) === 1)),
+    'and a preview list folded there',
+  )
+  check(
+    !!(await until(async () => {
+      const saved = await savedLayout()
+      return saved.collapsed?.[mainKey()]?.includes('doing') && saved.folds?.[storyKey]?.[STORY.folded] === true
+    })),
+    `are saved with the layout, through the main window (${JSON.stringify((await savedLayout()).collapsed?.[mainKey()])})`,
+  )
   // A card moved in the project's window shows in the main window at once, and the reverse.
   await sideRow.click()
   await until(async () => (await page.locator('.tab.active').getAttribute('title')) === 'side-project:side-project')
@@ -3312,6 +3331,20 @@ try {
   check(!!(await until(async () => (await page.locator('.board-head .segmented [aria-selected="true"]').textContent()) === 'Map')), 'on the view the window was left on')
   await page.locator('.board-head .segmented').getByRole('tab', { name: 'Board' }).click()
   check(!!(await until(async () => (await page.locator('.column[data-list="next"] .card', { hasText: travellerTitle }).count()) === 1)), 'the main window kept up with the cards moved meanwhile')
+  check(
+    (await page.locator('.column.collapsed[data-list="doing"]').count()) === 1 &&
+      (await page.locator(`.board-preview .preview-list.folded[data-list="${STORY.folded}"]`).count()) === 1,
+    "and the tab back shows the list collapsed and the preview's list folded in the project's window",
+  )
+  await page.locator('.column.collapsed[data-list="doing"]').click()
+  await page.locator(`.board-preview .preview-list[data-list="${STORY.folded}"] .preview-fold`).click()
+  check(
+    !!(await until(async () => {
+      const saved = await savedLayout()
+      return !saved.collapsed?.[mainKey()]?.includes('doing') && saved.folds?.[storyKey]?.[STORY.folded] === false
+    })),
+    'undone in the main window, both are saved undone',
+  )
   // The tab's own button, then its row's menu, which brings it back.
   const buttonOut = app.waitForEvent('window')
   await mainTab.hover()

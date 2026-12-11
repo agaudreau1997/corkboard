@@ -31,6 +31,7 @@ import type {
   UpdateStatus,
 } from './types'
 import type { ProjectArchive } from './archive'
+import type { LayoutChange } from './layout'
 
 /** A card as the card index lists it (`boards.index`). */
 export type CardIndexEntry = {
@@ -227,6 +228,11 @@ export type CorkboardApi = {
      * brought to the front.
      */
     show(boardPath: string, opts?: BoardShow): Promise<void>
+    /**
+     * A project window changed its boards' layout (a list collapsed, a preview folded, a view):
+     * main passes it on to the other windows, and the main window saves it.
+     */
+    layout(change: LayoutChange): void
   }
   run: {
     /**
@@ -290,6 +296,8 @@ export type CorkboardApi = {
     updateStatus(cb: (status: UpdateStatus) => void): () => void
     /** Mouse 4 or 5 on Windows, which reaches main as an app command rather than the page. */
     navigate(cb: (dir: 'back' | 'forward') => void): () => void
+    /** Another window changed its boards' layout (`windows.layout`). */
+    layoutChanged(cb: (change: LayoutChange) => void): () => void
     /** The watched code repo changed (a commit, a checkout, a fetch). */
     repoStatus(cb: (boardPath: string, statuses: RepoStatus[]) => void): () => void
   }
