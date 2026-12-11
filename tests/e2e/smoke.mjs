@@ -622,6 +622,44 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   appendFileSync(file, line(19, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Back again.' }] } }))
   check(!!(await until(async () => (await conv.locator('.ev-text', { hasText: 'Back again.' }).count()) === 1)), 'which follows the transcript again')
 
+  // A subagent in the background: listed in the right gutter's floater from its call to the
+  // notification of its end (queued, as one is while a turn runs), a click showing its call.
+  const agents = conv.locator('.conv-agents')
+  check((await agents.count()) === 0, 'no subagents floater for a session that started none')
+  appendFileSync(
+    file,
+    call(40, 'toolu_agent', 'Agent', { description: 'Survey the drills', subagent_type: 'Explore', run_in_background: true, prompt: 'Look around.' }) +
+      answer(41, 'toolu_agent', 'Async agent launched successfully.\nagentId: a1b2c3', {
+        isAsync: true,
+        status: 'async_launched',
+        agentId: 'a1b2c3',
+        description: 'Survey the drills',
+        resolvedModel: 'claude-opus-5-5',
+      }),
+  )
+  const agentsSum = agents.locator('.conv-agents-sum')
+  check(!!(await until(async () => ((await agentsSum.textContent()) ?? '').includes('1 running'))), `a subagent shows in the floater, running (${await agentsSum.textContent()})`)
+  check(
+    ((await conv.locator('.ev-tool[data-call="toolu_agent"] .tm').textContent()) ?? '').includes('In the background'),
+    "its call's line says it went to the background",
+  )
+  appendFileSync(
+    file,
+    JSON.stringify({
+      type: 'queue-operation',
+      operation: 'enqueue',
+      timestamp: new Date().toISOString(),
+      sessionId,
+      content: '<task-notification>\n<task-id>a1b2c3</task-id>\n<status>completed</status>\n<summary>Agent "Survey the drills" finished</summary>\n<usage><tool_uses>6</tool_uses><duration_ms>65000</duration_ms></usage>\n</task-notification>',
+    }) + '\n',
+  )
+  check(!!(await until(async () => ((await agentsSum.textContent()) ?? '').includes('1 done'))), `and done once its notification comes (${await agentsSum.textContent()})`)
+  if ((await agents.locator('.conv-agents-head').getAttribute('aria-expanded')) !== 'true') await agents.locator('.conv-agents-head').click()
+  const agentRow = agents.locator('.conv-agent[data-call="toolu_agent"]')
+  check(((await agentRow.textContent()) ?? '').includes('1m 05s · Explore · 6 tools'), `its line says how long, its type and its calls (${await agentRow.textContent()})`)
+  await agentRow.click()
+  check(!!(await until(async () => ((await conv.locator('.ev-tool[data-call="toolu_agent"]').getAttribute('class')) ?? '').includes('revealed'))), 'a click on it shows its call')
+
   // The composer at the foot: off while the terminal is at its shell, as far as the status says.
   const composer = conv.locator('.composer')
   const box = composer.getByRole('textbox')

@@ -245,6 +245,17 @@ export function recentItems<T>(items: T[], shown: number): { items: T[]; hidden:
 }
 
 /**
+ * Where a tool call is among the items: the place of its line, and the run that folds it, if one
+ * does (to open, so the call shows). None for a call the items don't hold (the cap let it go).
+ */
+export function callItem(items: ConversationItem[], call: string): { index: number; run?: string } | undefined {
+  const index = items.findIndex(it => (it.t === 'tools' ? it.tools.some(t => t.id === call) : it.t === 'event' && it.event.id === call))
+  if (index < 0) return undefined
+  const item = items[index]
+  return item.t === 'tools' ? { index, run: item.id } : { index }
+}
+
+/**
  * The tool call waiting for the person's answer: the last one still pending while the tab's status
  * says a permission is asked. None otherwise (a pending call is then running).
  */

@@ -4646,6 +4646,165 @@ select.quiet {
   }
 }
 
+/* The session's subagents (ConversationAgents.tsx): the cards' dropdown's twin, under it at the
+   top of the column on a narrow window, and in the conversation's top right corner where the room
+   right of the column fits it, standing open there (the component opens it by default when wide). */
+.conv-agents {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  align-self: center;
+  width: min(760px, calc(100% - 2 * max(24px, 6%)));
+  margin-top: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--sheen), transparent), var(--bg);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.conv-agents-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 10px;
+  color: var(--muted);
+  text-align: left;
+}
+
+.conv-agents-sum {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-agents-sum .t {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.conv-agents-head .caret {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+
+.conv-agents.open .conv-agents-head .caret {
+  transform: rotate(180deg);
+}
+
+/* The list drops over the conversation, as the cards' does, scrolling within itself. */
+.conv-agents-list {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: -1px;
+  right: -1px;
+  max-height: 45cqh;
+  overflow: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--term-bg) 60%, transparent);
+}
+
+.conv-agents.open .conv-agents-list {
+  display: flex;
+}
+
+/* An opened dropdown over the other: the cards' list drops over the subagents' header under it. */
+.conv-cards.open,
+.conv-agents.open {
+  z-index: 4;
+}
+
+/* A subagent: its state's mark, what it was asked, and under it its time, type and tool calls. */
+.conv-agent {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  flex: none;
+  padding: 4px 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  text-align: left;
+}
+
+.conv-agent .d {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.conv-agent[data-state='done'] .d,
+.conv-agent[data-state='stopped'] .d,
+.conv-agent[data-state='unfinished'] .d {
+  color: var(--text-2);
+}
+
+.conv-agent .f {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.conv-agent[data-state='failed'] .f {
+  color: var(--red);
+}
+
+/* A wide window: the conversation's top right corner, mirroring the cards' in the top left. */
+@container conversation (min-width: 1300px) {
+  .conv-agents {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    width: min(260px, calc((100cqw - 760px) / 2 - 40px));
+    margin: 0;
+  }
+
+  .conv-agents-list {
+    max-height: calc(100cqh - 80px);
+  }
+}
+
+/* A call shown from the subagents' list: lit for a moment where the scroll stopped. */
+.ev-tool.revealed {
+  animation: revealed 1.6s ease-out;
+}
+
+@keyframes revealed {
+  from {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  to {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ev-tool.revealed {
+    animation: none;
+  }
+}
+
 .conv-card {
   display: block;
   flex: none;
