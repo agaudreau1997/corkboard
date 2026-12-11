@@ -14,10 +14,20 @@ export type MenuItem =
       items?: MenuItem[]
     }
 
-export function openContextMenu(e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void }, items: MenuItem[]) {
+export function openContextMenu(
+  e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void },
+  items: MenuItem[],
+  opts: { above?: boolean } = {},
+) {
   e.preventDefault()
   e.stopPropagation()
-  useStore.setState({ contextMenu: { x: e.clientX, y: e.clientY, items } })
+  useStore.setState({ contextMenu: { x: e.clientX, y: e.clientY, items, above: opts.above } })
+}
+
+/** Opens a menu from a button: under it, or above it for one at the foot of the window. */
+export function openMenuFrom(button: HTMLElement, items: MenuItem[], above = false) {
+  const r = button.getBoundingClientRect()
+  openContextMenu({ clientX: r.left, clientY: above ? r.top - 4 : r.bottom + 4, preventDefault() {}, stopPropagation() {} }, items, { above })
 }
 
 export function closeContextMenu() {
@@ -45,10 +55,10 @@ export function ContextMenuHost() {
     }
   }, [menu])
   if (!menu) return null
-  return <MenuPanel items={menu.items} x={menu.x} y={menu.y} />
+  return <MenuPanel items={menu.items} x={menu.x} y={menu.y} above={menu.above} />
 }
 
-function MenuPanel({ items, x, y, flipFrom }: { items: MenuItem[]; x: number; y: number; flipFrom?: number }) {
+function MenuPanel({ items, x, y, flipFrom, above }: { items: MenuItem[]; x: number; y: number; flipFrom?: number; above?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
   const [open, setOpen] = useState<{ index: number; x: number; y: number; flip: number } | null>(null)
@@ -60,9 +70,9 @@ function MenuPanel({ items, x, y, flipFrom }: { items: MenuItem[]; x: number; y:
     const { width, height } = el.getBoundingClientRect()
     let left = x
     if (left + width > window.innerWidth - 6) left = flipFrom !== undefined ? flipFrom - width : window.innerWidth - width - 6
-    const top = Math.max(6, Math.min(y, window.innerHeight - height - 6))
+    const top = Math.max(6, Math.min(above ? y - height : y, window.innerHeight - height - 6))
     setPos({ left: Math.max(6, left), top })
-  }, [x, y, flipFrom, items])
+  }, [x, y, flipFrom, above, items])
 
   return (
     <>

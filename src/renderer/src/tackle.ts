@@ -3,7 +3,7 @@ import { isDivider, listSort, orderList, sortCards } from '@shared/cardfile'
 import { findCycle, tackleGroups, unmetPrerequisites } from '@shared/tackleorder'
 import type { AppConfig, Card, SessionRef, TackleMode, TackleRequest } from '@shared/types'
 import { agentOf } from '@shared/agents'
-import { actions, api, boardAgent, errorText, isWork, useStore } from './state'
+import { actions, api, boardAgent, errorText, isWork, type TackleAsk, useStore } from './state'
 
 /**
  * Says why a session didn't start. One the main process refused because the work account's folder
@@ -56,16 +56,74 @@ export async function trustFirst(boardPath: string, untrusted: () => Promise<str
     'Start anyway',
   )
   if (choice === 'alt') return true
-  if (choice === 'confirm') {
-    for (const dir of dirs) {
-      try {
-        await api.tackle.trust(boardPath, dir, sessionId)
-      } catch (error) {
-        actions.toast(errorText(error), 'error')
-      }
+  if (choice === 'confirm') await trustFolders(boardPath, dirs, sessionId)
+  return false
+}
+
+/** Opens Claude in each folder, in a terminal tab, for its trust question to be answered and kept. */
+async function trustFolders(boardPath: string, dirs: string[], sessionId?: string): Promise<void> {
+  for (const dir of dirs) {
+    try {
+      await api.tackle.trust(boardPath, dir, sessionId)
+    } catch (error) {
+      actions.toast(errorText(error), 'error')
     }
   }
-  return false
+}
+
+const CLOUD_NOTE =
+  'A cloud session clones the code repo from GitHub at your current branch, so it only sees pushed commits. ' +
+  'It runs on claude.ai and is billed like any session.'
+
+/**
+ * The confirmation of a tackle of several cards, as `askTackle` shows it. Together, one session
+ * works them all in their do-after order; one each, the cards an order joins still share one.
+ */
+export function tackleAsk(
+  boardPath: string,
+  groups: Card[][],
+  waits: { id: string; needs: string[] }[],
+  mode: TackleMode,
+  split: 'together' | 'each' | undefined,
+  agent: string,
+  untrusted: string[],
+): TackleAsk {
+  const count = groups.reduce((n, g) => n + g.length, 0)
+  const each = split === 'each'
+  const n = groups.length
+  const places: Record<TackleMode, string> = {
+    local: 'in a terminal',
+    'local-worktree': each ? 'in terminals, in parallel' : 'in a terminal, in a worktree',
+    desktop: 'in Claude desktop',
+    cloud: 'in Claude Cloud',
+  }
+  const chained = groups.some(g => g.length > 1)
+  const notes: Partial<Record<TackleMode, string>> = {
+    'local-worktree': each
+      ? `Each session runs in its own git worktree (.claude/worktrees/${isWork(boardPath) ? '<Jira key>' : 'card-<id>'}), in a terminal tab.`
+      : undefined,
+    desktop: each ? 'Each session is a new Code session in the desktop app, its prompt filled in.' : undefined,
+    cloud: CLOUD_NOTE + ' The cards get the session link once it prints one.',
+  }
+  const start = n === 1 ? 'Start the session' : mode === 'cloud' ? `Start ${n} cloud sessions` : mode === 'desktop' ? `Open ${n} sessions` : `Start ${n} sessions`
+  return {
+    title: `Tackle ${count} cards`,
+    sub: `${agent}, ${places[mode]}${each ? ', one session per card' : n === 1 ? ', one session' : ''}`,
+    lead: !each
+      ? 'One session works them all, in this order:'
+      : chained
+        ? 'One session per card, side by side. Cards that wait on each other share a session, in their order:'
+        : 'One session per card, side by side:',
+    sessions: groups.map((g, i) => ({
+      label: each ? `Session ${i + 1}` : 'In order',
+      cards: g.map(c => ({ id: c.id, title: c.title })),
+    })),
+    waits,
+    note: notes[mode],
+    untrusted,
+    account: isWork(boardPath) ? 'the work Claude account' : 'your Claude account',
+    start,
+  }
 }
 
 /** Starts a request once its folders' trust has been looked at (local sessions only). */
@@ -88,7 +146,10 @@ export async function resumeSession(boardPath: string, ref: SessionRef): Promise
   }
 }
 
-/** Starts Claude on cards; a cloud run asks first, since it works from GitHub's copy and is billed. */
+/**
+ * Starts Claude on cards. Several ask first, in one confirmation (`tackleAsk`); one card asks only
+ * for a cloud run, since it works from GitHub's copy and is billed, or when it waits on another.
+ */
 export async function tackleCards(
   boardPath: string,
   cardIds: string[],
@@ -112,52 +173,50 @@ export async function tackleCards(
   }
   const count = live.length
   const groups = tackleGroups(live, opts.split)
-  const sessions = groups.length
-  // What the dialog says of the sessions that hold several cards, and of the cards waited on that
-  // the tackle leaves out: it goes ahead all the same, once you say so.
-  const chains = groups.filter(g => g.length > 1).map(g => g.map(c => c.id).join(' → '))
-  const together = chains.length ? ` Cards ordered by "after" share a session, in that order: ${chains.join('; ')}.` : ''
   const unmet = unmetPrerequisites(live, board.cards, board.meta.flow?.done)
+  const agent = opts.agent ? agentOf(opts.agent) : boardAgent(boardPath)
+  const req: TackleRequest = { boardPath, cardIds: live.map(c => c.id), mode, ...opts }
+  const local = mode === 'local' || mode === 'local-worktree'
+  if (count > 1) {
+    // Several cards: one confirmation says it all, the sessions in their order, the cards left
+    // waiting, and the folders to trust, before anything starts.
+    let untrusted: string[] = []
+    if (local) untrusted = await api.tackle.untrusted(req).catch(() => [])
+    const answer = await actions.askTackle(tackleAsk(boardPath, groups, unmet, mode, opts.split, agent.name, untrusted))
+    if (answer === 'trust') {
+      await trustFolders(boardPath, untrusted)
+      return
+    }
+    if (answer !== 'start') return
+    try {
+      await api.tackle.start(req)
+      actions.clearSelection(boardPath)
+      if (mode === 'desktop') actions.toast('Opened in Claude desktop; each card links to its session once its prompt is sent.')
+    } catch (error) {
+      await sessionFailed(error)
+    }
+    return
+  }
   const warning = unmet
     .map(u => ` ${u.id} waits on ${u.needs.join(', ')}, not done yet and not in this tackle.`)
     .join('')
-  const perCard = chains.length ? 'one per card or ordered run' : 'one per card'
   if (mode === 'cloud') {
     const ok = await actions.confirm(
-      sessions > 1
-        ? `Start ${sessions} Claude Cloud sessions, ${perCard}?`
-        : `Tackle ${count === 1 ? live[0].id : `${count} cards`} in Claude Cloud?`,
-      'A cloud session clones the code repo from GitHub at your current branch, so it only sees pushed commits. ' +
-        'It runs on claude.ai and is billed like any session. The card gets the session link once it prints one.' +
-        together +
-        warning,
-      sessions > 1 ? `Start ${sessions} cloud sessions` : 'Start cloud session',
-    )
-    if (!ok) return
-  } else if (mode === 'desktop' && opts.split === 'each' && sessions > 1) {
-    const ok = await actions.confirm(
-      `Open ${sessions} sessions in Claude desktop?`,
-      `Each card gets its own new Code session in the desktop app, its prompt filled in.${together}${warning}`,
-      `Open ${sessions} sessions`,
-    )
-    if (!ok) return
-  } else if (opts.split === 'each' && sessions > 1) {
-    const ok = await actions.confirm(
-      `Start ${sessions} parallel sessions?`,
-      `Each card gets its own ${(opts.agent ? agentOf(opts.agent) : boardAgent(boardPath)).name} session in its own git worktree (.claude/worktrees/${isWork(boardPath) ? '<Jira key>' : 'card-<id>'}), each in a terminal tab.${together}${warning}`,
-      `Start ${sessions} sessions`,
+      `Tackle ${live[0].id} in Claude Cloud?`,
+      CLOUD_NOTE + ' The card gets the session link once it prints one.' + warning,
+      'Start cloud session',
     )
     if (!ok) return
   } else if (warning) {
     const ok = await actions.confirm(
-      `Tackle ${count === 1 ? live[0].id : `${count} cards`} before what they wait on?`,
+      `Tackle ${live[0].id} before what it waits on?`,
       `${warning.trim()} The session starts all the same if you go ahead.`,
       'Tackle anyway',
     )
     if (!ok) return
   }
   try {
-    if (!(await startTrusted({ boardPath, cardIds: live.map(c => c.id), mode, ...opts }))) return
+    if (!(await startTrusted(req))) return
     actions.clearSelection(boardPath)
     if (mode === 'desktop') {
       actions.toast('Opened in Claude desktop; the card links to the session once its prompt is sent.')

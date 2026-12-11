@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boardColumns, boardOrder, linkSelection, pruneSelection, selectRange, UNLISTED, unlinkSelection } from '@shared/selection'
+import { boardColumns, boardOrder, inBoardOrder, linkSelection, pruneSelection, selectionUnder, selectRange, UNLISTED, unlinkSelection } from '@shared/selection'
 import type { BoardMeta, Card } from '@shared/types'
 
 const card = (id: string, over: Partial<Card> = {}): Card => ({
@@ -159,5 +159,42 @@ describe('unlinking the selection', () => {
       { id: 'A-1', links: [] },
       { id: 'A-2', links: [] },
     ])
+  })
+})
+
+describe('the selection a board shows', () => {
+  it('is its own, then the boards under it, and none of a board beside it', () => {
+    const selected = {
+      'p:main': ['A-1'],
+      'p:main/story': ['S-1', 'S-2'],
+      'p:main/story/lore': ['L-1'],
+      'p:main/empty': [],
+      'p:mainline': ['M-1'],
+      'p:other': ['O-1'],
+    }
+    expect(selectionUnder(selected, 'p:main')).toEqual([
+      { path: 'p:main', ids: ['A-1'] },
+      { path: 'p:main/story', ids: ['S-1', 'S-2'] },
+      { path: 'p:main/story/lore', ids: ['L-1'] },
+    ])
+  })
+
+  it("counts a child board's selection when the board itself has none", () => {
+    expect(selectionUnder({ 'p:main/story': ['S-1'] }, 'p:main')).toEqual([{ path: 'p:main/story', ids: ['S-1'] }])
+    expect(selectionUnder({ 'p:main': [] }, 'p:main')).toEqual([])
+  })
+})
+
+describe('a selection in board order', () => {
+  it('runs through the ideas, then each list top to bottom, whatever order the cards were picked in', () => {
+    const meta = { title: 'B', key: 'A', lists: [{ id: 'todo', title: 'To do' }, { id: 'done', title: 'Done' }] } as BoardMeta
+    const cards = [
+      card('A-1', { list: 'done', pos: 1 }),
+      card('A-2', { list: 'todo', pos: 2 }),
+      card('A-3', { list: 'todo', pos: 1 }),
+      card('A-4', { list: null, pos: 1 }),
+      card('A-5', { list: 'todo', pos: 3, archived: true }),
+    ]
+    expect(inBoardOrder({ meta, cards }, ['A-5', 'A-1', 'A-2', 'A-4', 'A-3'])).toEqual(['A-4', 'A-3', 'A-2', 'A-1', 'A-5'])
   })
 })

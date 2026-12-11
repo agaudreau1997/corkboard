@@ -114,7 +114,7 @@ export function TableView({
         </label>
       </div>
       {/* A click below the rows clears the selection. */}
-      <div className="table-scroll" onClick={e => (e.target as Element).closest('tr') || actions.clearSelection(board.path)}>
+      <div className="table-scroll" onClick={e => (e.target as Element).closest('tr') || actions.clearSelectionUnder(board.path)}>
         <table>
           <thead>
             <tr>
