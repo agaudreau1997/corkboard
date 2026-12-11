@@ -1,6 +1,6 @@
 // The settings: one window for the three scopes a setting can belong to. Corkboard's own (this
 // machine's app config: General, Agents, Notifications), the project's (its board repo and this
-// machine's entry for it: General, Colours, Agent, Work mode) and the board's (its board.json and
+// machine's entry for it: General, Colours, Agent, Work mode, and its Archive) and the board's (its board.json and
 // this machine's paths: General, Code repos, Run, Lists, Flow and prompts). The nav on the left
 // lists the sections; every entry point (the gear, the board header's Project and Board buttons,
 // the menus' Settings…) opens the window on its own section.
@@ -17,6 +17,7 @@ import { agentCapabilities, AGENTS, agentOf, instructionsFiles, type AgentDefini
 import { AGENTS_GUIDE_FILE, BOARD_GUIDE_FILE } from '@shared/boardguide'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
+import type { IconName } from '@shared/icons'
 import { isTicketUrl } from '@shared/project'
 import { localRepoKey, repoDefs, repoMeta, rowName, savedRun } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
@@ -33,6 +34,8 @@ import type {
   ProjectTheme,
 } from '@shared/types'
 import { actions, api, flatten, useStore, type SettingsSection } from '../state'
+import { Icon } from './Icon'
+import { ArchiveSection } from './ArchiveSection'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
 import { ThemeColors, ThemeTiles } from './ThemeEditor'
@@ -296,25 +299,27 @@ function OverridesWarning({ names }: { names: string[] }) {
 
 /* ---- the window ---------------------------------------------------------------------------- */
 
-export type NavItem = { section: SettingsSection; label: string }
+/** A section in the nav: its name, and the icon before it. */
+export type NavItem = { section: SettingsSection; label: string; icon: IconName }
 
 export const APP_NAV: NavItem[] = [
-  { section: 'general', label: 'General' },
-  { section: 'agents', label: 'Agents' },
-  { section: 'notifications', label: 'Notifications' },
+  { section: 'general', label: 'General', icon: 'gear' },
+  { section: 'agents', label: 'Agents', icon: 'prompt' },
+  { section: 'notifications', label: 'Notifications', icon: 'bell' },
 ]
 export const PROJECT_NAV: NavItem[] = [
-  { section: 'project', label: 'General' },
-  { section: 'colours', label: 'Colours' },
-  { section: 'agent', label: 'Agent' },
-  { section: 'work', label: 'Work mode' },
+  { section: 'project', label: 'General', icon: 'briefcase' },
+  { section: 'colours', label: 'Colours', icon: 'palette' },
+  { section: 'agent', label: 'Agent', icon: 'prompt' },
+  { section: 'work', label: 'Work mode', icon: 'briefcase' },
+  { section: 'archive', label: 'Archive', icon: 'archive' },
 ]
 export const BOARD_NAV: NavItem[] = [
-  { section: 'board', label: 'General' },
-  { section: 'repos', label: 'Code repos' },
-  { section: 'run', label: 'Run' },
-  { section: 'lists', label: 'Lists' },
-  { section: 'flow', label: 'Flow and prompts' },
+  { section: 'board', label: 'General', icon: 'board' },
+  { section: 'repos', label: 'Code repos', icon: 'branch' },
+  { section: 'run', label: 'Run', icon: 'play' },
+  { section: 'lists', label: 'Lists', icon: 'lists' },
+  { section: 'flow', label: 'Flow and prompts', icon: 'arrow-right' },
 ]
 
 export function SettingsWindow({ section: opened, project: projectId, board: boardPath }: { section: SettingsSection; project?: string; board?: string }) {
@@ -376,6 +381,7 @@ export function SettingsWindow({ section: opened, project: projectId, board: boa
             setSection(item.section)
           }}
         >
+          <Icon name={item.icon} />
           {item.label}
         </button>
       ))}
@@ -476,6 +482,12 @@ function pageOf(section: SettingsSection, p: PageProps): { title: string; sub?: 
         title: 'Work mode',
         sub: "For a project whose code repos are shared with teammates or clients: no card id goes into the code repo.",
         body: <WorkMode project={p.project} />,
+      }
+    case 'archive':
+      return {
+        title: 'Archive',
+        sub: `What ${name} has archived, from every one of its boards, each with Restore.`,
+        body: <ArchiveSection project={p.project.project!.id} />,
       }
     case 'board':
       return { title: boardTitle, sub: `A board of ${name}.`, body: <BoardGeneral board={p.board} project={p.project.project} setSection={p.setSection} /> }

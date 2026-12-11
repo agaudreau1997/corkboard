@@ -425,7 +425,7 @@ export function listMenu(board: LoadedBoard, list: ListDef, hooks: ListMenuHooks
       onSelect: async () => {
         const ok = await actions.confirm(
           `Archive the ${cards.length} cards in “${list.title}”?`,
-          "They disappear from the board and stay in the repo with archived: true: the project's Archive page lists them and restores them.",
+          "They disappear from the board and stay in the repo with archived: true: the project's archive, in its settings, lists them and restores them.",
           'Archive cards',
         )
         if (ok) await api.cards.updateMany(board.path, cards.map(c => ({ id: c.id, patch: { archived: true } })))
@@ -437,7 +437,7 @@ export function listMenu(board: LoadedBoard, list: ListDef, hooks: ListMenuHooks
       onSelect: async () => {
         const ok = await actions.confirm(
           `Archive the list “${list.title}”?`,
-          "The list is hidden from the board; its cards keep their list. Restore it from the project's Archive page or the board settings.",
+          "The list is hidden from the board; its cards keep their list. Restore it from the project's archive, in its settings, or from the board's Lists.",
           'Archive list',
         )
         if (ok) setLists(board.meta.lists.map(l => (l.id === list.id ? { ...l, archived: true } : l)))

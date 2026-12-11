@@ -1,9 +1,9 @@
-// What a project has archived, for its Archive page: its boards, lists and cards, each a thing a
-// Restore brings back. Every board of the project counts, child boards included. An archived thing
-// inside another one (a card of an archived list, a list or card of an archived board, a child
-// board archived with its parent) isn't listed on its own: it goes with the thing around it, whose
-// entry counts it, and stays archived when that one is restored, to be listed here on its own then.
-// Restoring it alone would change nothing anyone sees, since what holds it is still archived.
+// What a project has archived, for the Archive section of its settings: its boards, lists and
+// cards, each a thing a Restore brings back. Every board of the project counts, child boards
+// included. An archived thing inside another one (a card of an archived list, a list or card of an
+// archived board, a child board archived with its parent) isn't listed on its own: it goes with
+// the thing around it, whose entry counts it, and stays archived when that one is restored, to be
+// listed here on its own then. Restoring it alone would change nothing anyone sees, since what holds it is still archived.
 
 import { isDivider } from './cardfile'
 import type { BoardMeta, Card } from './types'

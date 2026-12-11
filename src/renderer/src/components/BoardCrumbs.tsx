@@ -22,10 +22,10 @@ export function BoardCrumbs({ path, title }: { path: string; title: string }) {
   }
   return (
     <nav className="board-crumbs" aria-label="Where you are">
-      {/* An archived board is reached from its project's Archive page, and goes back to it. */}
+      {/* An archived board is reached from its project's archive, in its settings, and goes back to it. */}
       {node?.archived && (
         <>
-          <button className="crumb" onClick={() => void actions.showArchive(projectIdOf(path))}>
+          <button className="crumb" title="The project's archive, in its settings" onClick={() => void actions.showArchive(projectIdOf(path))}>
             Archive
           </button>
           <span className="crumb-sep" aria-hidden>

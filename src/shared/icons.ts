@@ -68,6 +68,22 @@ export const ICONS = {
   pencil: { shapes: [{ d: 'M10.5 2.5l3 3L6 13H3v-3z' }] },
   /** A speech bubble: a question the agent asks the person, in a session's conversation. */
   question: { shapes: [{ d: 'M2.5 3h11v7.5H7.5L4.5 13v-2.5h-2z' }] },
+  /** A prompt, with no window round it: the agent CLIs, in the settings' nav. */
+  prompt: { shapes: [{ d: 'M3 4.5 6.5 8 3 11.5M8.5 12H13' }] },
+  /** A bell: the notifications. */
+  bell: { shapes: [{ d: 'M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM6.5 14h3' }] },
+  /** A painter's palette: a project's colours. Its dots are circles small enough to read as filled. */
+  palette: { shapes: [{ circle: [8, 8, 5.5] }, { circle: [6, 6.3, 0.5] }, { circle: [10, 6.3, 0.5] }, { circle: [6.2, 10, 0.5] }] },
+  /** A board's lists, outlined: the settings of its lists. */
+  lists: { shapes: [{ rect: [2, 3, 3, 10, 1] }, { rect: [6.5, 3, 3, 7, 1] }, { rect: [11, 3, 3, 9, 1] }] },
+  /** A briefcase: a project, and its work mode. */
+  briefcase: { shapes: [{ rect: [2, 5, 12, 8, 1.5] }, { d: 'M6 5V3.5h4V5' }] },
+  /** A branch off a line of commits: a code repo. */
+  branch: {
+    shapes: [{ circle: [5, 4, 1.6] }, { circle: [5, 12, 1.6] }, { circle: [11, 6, 1.6] }, { d: 'M5 5.6v4.8M11 7.6c0 2-6 1.5-6 2.8' }],
+  },
+  /** An arrow on its way: where cards flow, and what the prompts add. */
+  'arrow-right': { shapes: [{ d: 'M2.5 8h9M9 5l3 3-3 3' }] },
   /** A menu of more actions. */
   more: { filled: true, shapes: [{ circle: [3.5, 8, 1.3] }, { circle: [8, 8, 1.3] }, { circle: [12.5, 8, 1.3] }] },
 } as const satisfies Record<string, IconDef>
