@@ -17,6 +17,7 @@ import { BOARD_GUIDE_FILE } from '@shared/boardguide'
 import { isDivider, slugify } from '@shared/cardfile'
 import { discussPrompt, type PromptRepo, type Purpose, sessionName, tacklePrompt, untanglePrompt } from '@shared/prompts'
 import { sessionRepos } from '@shared/repos'
+import { foldIds } from '@shared/sessioncards'
 import { findCycle, tackleGroups } from '@shared/tackleorder'
 import type { Card, PtyInfo, SessionRef, TackleRequest } from '@shared/types'
 import {
@@ -437,7 +438,7 @@ export async function resume(
   }
   const cwd = ref.cwd && existsSync(ref.cwd) ? ref.cwd : sessionDir(store, boardPath)
   const cards = ref.cards ?? []
-  const tab = { title: cards.join(' ') || 'session', cwd, cardIds: ref.cards, kind: ref.kind, resumed: true, boardKey, ...(ref.agent ? { agent: agent.id } : {}) }
+  const tab = { title: foldIds(cards) || 'session', cwd, cardIds: ref.cards, kind: ref.kind, resumed: true, boardKey, ...(ref.agent ? { agent: agent.id } : {}) }
   if (ref.kind === 'cloud') {
     const target = ref.id ?? ref.url
     if (!target) throw new Error('This cloud session never printed its id or URL.')

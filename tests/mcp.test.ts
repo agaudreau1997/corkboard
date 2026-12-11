@@ -235,7 +235,7 @@ describe('the board tools', () => {
       expect(Date.parse(adopted.updated!)).toBeGreaterThanOrEqual(before - 1000)
       expect(entry(store, game, 'G-3')).toMatchObject({ kind: 'local', cwd: '/code', name: 'Game (2 cards)', cards: ['G-1', 'G-2', 'G-3'] })
       for (const id of ['G-1', 'G-2']) expect(entry(store, game, id)?.cards).toEqual(['G-1', 'G-2', 'G-3'])
-      expect(tabs.s1).toEqual({ cardIds: ['G-1', 'G-2', 'G-3'], title: 'G-1 G-2 G-3' })
+      expect(tabs.s1).toEqual({ cardIds: ['G-1', 'G-2', 'G-3'], title: 'G-1 +2' })
       // Adopting it again changes nothing.
       expect((await tools.adoptCard({ session: 's1', id: 'G-3' })).cards).toEqual(['G-1', 'G-2', 'G-3'])
       expect(fileOf(store, game, 'G-3').sessions).toHaveLength(1)

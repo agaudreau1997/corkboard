@@ -17,13 +17,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentOf } from '@shared/agents'
 import { changeCount } from '@shared/changes'
 import { hasConversation } from '@shared/conversation'
+import { foldName, headChips, nameTooltip } from '@shared/sessioncards'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
 import { type ProjectNode, type ProjectTheme, type PtyInfo, type SessionRef, TERMINAL_SIZE, type TerminalStatus } from '@shared/types'
 import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, useStore } from '../state'
 import { addScreen } from '../screens'
 import { repaint, useProjectTheme } from '../theme'
 import { ChangesView } from './ChangesView'
-import { openContextMenu, type MenuItem } from './ContextMenu'
+import { openContextMenu, openMenuFrom, type MenuItem } from './ContextMenu'
 import { ConversationView } from './ConversationView'
 import { ProjectMark } from './ProjectMark'
 
@@ -56,7 +57,7 @@ export function SessionStage() {
   useFollowChanges(shown)
 
   return (
-    <section className="session-view" hidden={!shown} aria-label={shown ? `Session: ${shown.title}` : undefined}>
+    <section className="session-view" hidden={!shown} aria-label={shown ? `Session: ${foldName(shown.title)}` : undefined}>
       {shown && <SessionHead info={shown} view={view} onView={onView} />}
       {shown && <SessionPage info={shown} view={view} onView={onView} />}
       <div className="terminal-body" ref={body} hidden={view !== 'terminal'}>
@@ -152,17 +153,11 @@ function SessionHead({ info, view, onView }: { info: PtyInfo; view: SessionViewI
           {kind.glyph}
         </i>
       )}
-      <span className="session-title" title={info.worktree ?? info.cwd}>
-        {info.title}
+      <span className="session-title" title={`${nameTooltip(info.title, info.cardIds)}\n${info.worktree ?? info.cwd}`}>
+        {foldName(info.title)}
       </span>
       <span className="session-state">{state.label}</span>
-      {info.boardKey &&
-        (info.cardIds ?? []).map(id => (
-          <button key={id} className="session-card" title="Open the card" onClick={() => void openSessionCard(info.boardKey!, id)}>
-            <ProjectMark project={project} />
-            {id}
-          </button>
-        ))}
+      {info.boardKey && <SessionChips boardKey={info.boardKey} ids={info.cardIds ?? []} project={project} />}
       <div className="spacer" />
       <ViewSwitch info={info} view={view} onView={onView} />
       {ref && desktop && agentOf(info.agent).desktop && (
@@ -185,6 +180,41 @@ function SessionHead({ info, view, onView }: { info: PtyInfo; view: SessionViewI
         ⋯
       </button>
     </header>
+  )
+}
+
+/**
+ * The cards a session works on, in its header: the first as a chip, and the rest behind a `+n`
+ * that opens them in a menu, so a session holding many cards keeps the header on one line.
+ */
+function SessionChips({ boardKey, ids, project }: { boardKey: string; ids: string[]; project: ProjectNode | undefined }) {
+  const board = useStore(s => s.boards[boardKey])
+  const { shown, more } = headChips(ids)
+  const titleOf = (id: string) => board?.cards.find(c => c.id === id)?.title
+  return (
+    <>
+      {shown.map(id => (
+        <button key={id} className="session-card" title={titleOf(id) ?? 'Open the card'} onClick={() => void openSessionCard(boardKey, id)}>
+          <ProjectMark project={project} />
+          {id}
+        </button>
+      ))}
+      {more.length > 0 && (
+        <button
+          className="session-card session-more"
+          aria-label={`${more.length} more cards`}
+          title={more.join(' ')}
+          onClick={e =>
+            openMenuFrom(
+              e.currentTarget,
+              more.map(id => ({ label: id, hint: titleOf(id), onSelect: () => void openSessionCard(boardKey, id) })),
+            )
+          }
+        >
+          +{more.length}
+        </button>
+      )}
+    </>
   )
 }
 
@@ -284,7 +314,9 @@ export function TerminalPopout() {
           </i>
         )}
         <ProjectMark project={project} />
-        <span className="session-title">{info.title}</span>
+        <span className="session-title" title={nameTooltip(info.title, info.cardIds)}>
+          {foldName(info.title)}
+        </span>
         <div className="spacer" />
         <ViewSwitch info={info} view={view} onView={setPicked} />
         <button className="ghost small popout-dock" onClick={() => window.close()} title="Puts this session back in the main window">
