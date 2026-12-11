@@ -3,8 +3,10 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  boardFlow,
   describeBoardChange,
   metaText,
+  moveInFlow,
   moveListDefs,
   newListId,
   parseMetaText,
@@ -187,5 +189,97 @@ describe('board.json', () => {
     expect(describeBoardChange('cork', meta, { ...meta, lists: [...frozen, { id: 'later', title: 'Later', color: '#d9645b' }] })).toEqual([
       'Add list Later on cork',
     ])
+  })
+})
+
+describe('a board’s flow (children)', () => {
+  const flowMeta: BoardMeta = { ...meta, children: [{ list: 'todo' }, { board: 'qa' }, { list: 'doing' }, { list: 'done' }] }
+
+  it('round-trips children, keeping the keys and entries it doesn’t know', () => {
+    const text =
+      '{\n  "key": "CORK",\n  "title": "Cork",\n  "lists": [\n    {\n      "id": "todo",\n      "title": "To do"\n    },\n    {\n      "id": "done",\n      "title": "Done"\n    }\n  ],\n  "children": [\n    {\n      "list": "todo",\n      "mood": "kept"\n    },\n    {\n      "board": "qa"\n    },\n    {\n      "list": "done"\n    }\n  ],\n  "mood": "kept"\n}\n'
+    const read = parseMetaText(text)!
+    expect(metaText(read)).toBe(text)
+    expect(metaText(patchMeta(read, { title: 'Cork' }))).toBe(text)
+    expect(metaText(patchMeta(read, { lists: read.lists.map(l => ({ ...l })) }))).toBe(text)
+    expect(boardFlow(read, ['qa'])).toEqual([{ list: 'todo', mood: 'kept' }, { board: 'qa' }, { list: 'done' }])
+  })
+
+  it('without children, lays out the lists, then the child boards', () => {
+    expect(boardFlow(meta, ['qa', 'art'])).toEqual([{ list: 'todo' }, { list: 'doing' }, { list: 'done' }, { board: 'qa' }, { board: 'art' }])
+  })
+
+  it('puts a list an older build added after the list before it in lists', () => {
+    const lists = [meta.lists[0], { id: 'review', title: 'Review' }, ...meta.lists.slice(1), { id: 'later', title: 'Later' }]
+    expect(boardFlow({ ...flowMeta, lists }, ['qa'])).toEqual([
+      { list: 'todo' },
+      { list: 'review' },
+      { board: 'qa' },
+      { list: 'doing' },
+      { list: 'done' },
+      { list: 'later' },
+    ])
+    // A new first list goes first.
+    expect(boardFlow({ ...flowMeta, children: [{ board: 'qa' }, { list: 'todo' }], lists: [{ id: 'new', title: 'New' }, meta.lists[0]] }, ['qa'])).toEqual([
+      { list: 'new' },
+      { board: 'qa' },
+      { list: 'todo' },
+    ])
+  })
+
+  it('drops an entry for a list an older build removed, and one for a board that is gone', () => {
+    expect(boardFlow({ ...flowMeta, lists: meta.lists.filter(l => l.id !== 'doing') }, [])).toEqual([{ list: 'todo' }, { list: 'done' }])
+  })
+
+  it('puts a child board folder the flow doesn’t name at the end', () => {
+    expect(boardFlow(flowMeta, ['art', 'qa'])).toEqual([{ list: 'todo' }, { board: 'qa' }, { list: 'doing' }, { list: 'done' }, { board: 'art' }])
+  })
+
+  it('reads a malformed children key as no flow, and a repeated entry once', () => {
+    expect(boardFlow({ ...meta, children: 'nope' as unknown as BoardMeta['children'] }, ['qa'])).toEqual(boardFlow(meta, ['qa']))
+    const twice = { ...meta, children: [{ board: 'qa' }, { list: 'done' }, { board: 'qa' }, { list: 'done' }, 7] as BoardMeta['children'] }
+    expect(boardFlow(twice, ['qa'])).toEqual([{ list: 'todo' }, { list: 'doing' }, { board: 'qa' }, { list: 'done' }])
+  })
+
+  it('writes lists in the flow’s order, their colours written down when that moves one', () => {
+    const moved = patchMeta(meta, { children: [{ list: 'done' }, { board: 'qa' }, { list: 'todo' }, { list: 'doing' }] })
+    expect(moved.lists.map(l => l.id)).toEqual(['done', 'todo', 'doing'])
+    expect(moved.lists.map(l => l.color)).toEqual(['#4cb782', '#5b8def', '#e0a93b'])
+    expect(moved.children).toEqual([{ list: 'done' }, { board: 'qa' }, { list: 'todo' }, { list: 'doing' }])
+    // Only a board moving leaves the lists, and their colours, as they were.
+    const board = patchMeta(meta, { children: [{ board: 'qa' }, { list: 'todo' }, { list: 'doing' }, { list: 'done' }] })
+    expect(board.lists).toEqual(meta.lists)
+    expect(describeBoardChange('cork', flowMeta, board)).toEqual(['Reorder the lists and boards on cork'])
+    expect(describeBoardChange('cork', meta, board)).toEqual(['Reorder the lists and boards on cork'])
+    expect(describeBoardChange('cork', meta, patchMeta(meta, { children: [...flowMeta.children!.filter(e => !('board' in e)), { board: 'qa' }] }))).toEqual([
+      'Edit board cork',
+    ])
+  })
+
+  it('keeps the flow in step when the lists alone are written', () => {
+    // A new list goes after the list before it, a removed one leaves.
+    const added = patchMeta(flowMeta, { lists: [...meta.lists.slice(0, 1), { id: 'review', title: 'Review' }, ...meta.lists.slice(2)] })
+    expect(added.children).toEqual([{ list: 'todo' }, { list: 'review' }, { board: 'qa' }, { list: 'done' }])
+    expect(added.lists.map(l => l.id)).toEqual(['todo', 'review', 'done'])
+    // A reorder of the lists moves them through the list places, the board keeping its place.
+    const swapped = patchMeta(flowMeta, { lists: [meta.lists[1], meta.lists[0], meta.lists[2]] })
+    expect(swapped.children).toEqual([{ list: 'doing' }, { board: 'qa' }, { list: 'todo' }, { list: 'done' }])
+    expect(swapped.lists.map(l => l.id)).toEqual(['doing', 'todo', 'done'])
+    // A rename leaves a flow whose list order differs from lists' (a hand edit) as it was.
+    const hand = { ...meta, children: [{ list: 'done' }, { list: 'todo' }, { list: 'doing' }] }
+    const renamed = patchMeta(hand, { lists: meta.lists.map(l => (l.id === 'todo' ? { ...l, title: 'Next' } : l)) })
+    expect(renamed.children).toEqual(hand.children)
+    expect(renamed.lists.map(l => l.id)).toEqual(['done', 'todo', 'doing'])
+    // A board with no flow gets none.
+    expect('children' in patchMeta(meta, { lists: meta.lists.slice(1) })).toBe(false)
+  })
+
+  it('moves an entry to another’s place, hidden ones keeping theirs', () => {
+    const flow = boardFlow(flowMeta, ['qa', 'old'])
+    expect(moveInFlow(flow, 'board:qa', 'list:done')).toEqual([{ list: 'todo' }, { list: 'doing' }, { list: 'done' }, { board: 'qa' }, { board: 'old' }])
+    const hidden = (e: (typeof flow)[number]) => 'board' in e && e.board === 'old'
+    expect(moveInFlow(flow, 'list:todo', 'list:done', hidden)).toEqual([{ board: 'qa' }, { list: 'doing' }, { list: 'done' }, { list: 'todo' }, { board: 'old' }])
+    expect(moveInFlow(flow, 'list:todo', 'list:todo')).toBeNull()
+    expect(moveInFlow(flow, 'board:old', 'list:todo', hidden)).toBeNull()
   })
 })

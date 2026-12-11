@@ -39,6 +39,13 @@ export type BoardMeta = {
    * frontend), the main one first: sessions start there. Inherited by child boards, whole.
    */
   repos?: RepoDef[]
+  /**
+   * The board's lists and child boards in the order the board view lays them out, left to right
+   * (`src/shared/boardmeta.ts`, `boardFlow`). `lists` keeps each list's definition, written in the
+   * order this gives, so an older build, which keeps this as a key it doesn't know, shows the same
+   * order without the boards. Unset: the lists in their order, then the child boards.
+   */
+  children?: FlowEntry[]
   /** Lists the tackle buttons move cards to; unset means "leave the card where it is". */
   flow?: { doing?: string; done?: string }
   /** Extra instructions appended to every prompt a tackle button sends. */
@@ -54,6 +61,9 @@ export type BoardMeta = {
   created?: string
   trello?: { url: string; id?: string }
 }
+
+/** One place in a board's flow: a list by its id, or a child board by its folder (relative to the board's). */
+export type FlowEntry = { list: string } | { board: string }
 
 /**
  * The command that starts a board's project, or a preview of it (`npm run dev`, a Godot run): the
