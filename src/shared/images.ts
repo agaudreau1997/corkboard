@@ -68,6 +68,27 @@ export function cardImages(body: string): string[] {
   return out
 }
 
+/**
+ * Every image of a card from the board repo, in the order the lightbox steps through them: the
+ * description's, as it shows them, then the cover when the description doesn't name it (one picked
+ * with *Add…*). The cover picker offers the same list.
+ */
+export function cardGallery(body: string, cover?: string): string[] {
+  const images = cardImages(body)
+  if (cover && isRelativeImage(cover) && !images.includes(cover)) images.push(cover)
+  return images
+}
+
+/** The file name of an image source, for the lightbox to show (`MB-12/3f2a.png` -> `3f2a.png`). */
+export function imageName(src: string): string {
+  const file = src.split(/[?#]/)[0].split(/[/\\]/).filter(Boolean).at(-1) ?? src
+  try {
+    return decodeURIComponent(file)
+  } catch {
+    return file
+  }
+}
+
 /** The Markdown that shows an image saved for a card. */
 export function imageMarkdown(src: string): string {
   return `![](${/[\s()<>]/.test(src) ? `<${src}>` : src})`
