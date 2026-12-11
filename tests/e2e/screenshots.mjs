@@ -190,6 +190,8 @@ const app = await electron.launch({
     CORKBOARD_OPEN_URL_LOG: path.join(scratch, 'opened-urls.txt'),
     CORKBOARD_DESKTOP_SESSIONS_DIR: path.join(scratch, 'desktop-sessions'),
     CORKBOARD_CLAUDE_PROJECTS_DIR: path.join(scratch, 'claude-projects'),
+    // The Conversation view's transcripts: a scratch folder, never this machine's own sessions.
+    CORKBOARD_TRANSCRIPTS_DIR: path.join(scratch, 'transcripts'),
     CORKBOARD_UPDATES: '0',
     ...gitIdentity,
   },

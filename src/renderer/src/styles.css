@@ -3642,7 +3642,8 @@ select.quiet {
   z-index: 1;
 }
 
-.ch-diff .ln {
+/* A diff's lines (DiffLines.tsx), in the Changes view and in an edit opened in the conversation. */
+.diff-lines .ln {
   display: flex;
   gap: 10px;
   padding-right: 14px;
@@ -3651,7 +3652,7 @@ select.quiet {
   min-width: 100%;
 }
 
-.ch-diff .ln .no {
+.diff-lines .ln .no {
   width: 36px;
   flex: none;
   text-align: right;
@@ -3659,20 +3660,20 @@ select.quiet {
   user-select: none;
 }
 
-.ch-diff .ln.d-add {
+.diff-lines .ln.d-add {
   background: var(--diff-add);
 }
 
-.ch-diff .ln.d-del {
+.diff-lines .ln.d-del {
   background: var(--diff-del);
 }
 
-.ch-diff .ln.d-hunk {
+.diff-lines .ln.d-hunk {
   background: var(--diff-hunk);
   color: var(--cyan);
 }
 
-.ch-diff .ln.d-note {
+.diff-lines .ln.d-note {
   color: var(--muted);
   font-style: italic;
 }
@@ -3687,6 +3688,383 @@ select.quiet {
 .ch-empty {
   padding: 30px;
   text-align: center;
+}
+
+/* ---- a session's Conversation view (ConversationView.tsx) -------------------------------- */
+
+/* On the terminal's background, lit faintly from above in the accent: the same place as the
+   terminal it stands in for. The column scrolls; the foot under it stays. */
+.conversation {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(1000px 300px at 50% 0, color-mix(in srgb, var(--accent) 4%, transparent), transparent 70%),
+    var(--term-bg);
+}
+
+.conv-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 22px max(24px, 6%) 30px;
+}
+
+.conv-col {
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.conv-empty {
+  padding: 30px 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+.conv-earlier {
+  align-self: center;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* Where the composer comes; until then, where to answer. */
+.conv-foot {
+  flex: none;
+  padding: 10px max(24px, 6%) 16px;
+}
+
+.conv-compose {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border: 1px dashed var(--line-2);
+  border-radius: 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* The person's words, on the right; the first prompt folded to its first line. */
+.ev-user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 14px 14px 4px 14px;
+  padding: 8px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ev-prompt {
+  align-self: flex-end;
+  max-width: 85%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ev-prompt > button {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 14px 14px 4px 14px;
+  padding: 8px 14px;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+}
+
+.ev-prompt .pt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ev-prompt pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.6 var(--mono);
+  color: var(--text-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+/* The agent's prose: Markdown, as text to read rather than a card's description box. */
+.ev-text {
+  overflow-wrap: anywhere;
+}
+
+.ev-text > :first-child {
+  margin-top: 0;
+}
+
+.ev-text > :last-child {
+  margin-bottom: 0;
+}
+
+.ev-text p,
+.ev-text ul,
+.ev-text ol,
+.ev-text pre,
+.ev-text blockquote,
+.ev-text table {
+  margin: 0 0 8px;
+}
+
+.ev-text ul,
+.ev-text ol {
+  padding-left: 22px;
+}
+
+.ev-text h1,
+.ev-text h2,
+.ev-text h3,
+.ev-text h4 {
+  margin: 14px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ev-text h1 {
+  font-size: 17px;
+}
+
+.ev-text code {
+  font: 12.5px var(--mono);
+  background: var(--bg-3);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.ev-text pre {
+  overflow-x: auto;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ev-text pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+}
+
+.ev-text blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line-2);
+  color: var(--text-2);
+}
+
+.ev-text a {
+  color: var(--blue);
+}
+
+.ev-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ev-text th,
+.ev-text td {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.ev-text th {
+  background: var(--bg-2);
+}
+
+/* A tool call folded to one line, which opens into its output or its diff. */
+.ev-tool {
+  display: flex;
+  flex-direction: column;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  min-width: 0;
+}
+
+.ev-tool > button,
+.ev-tool > .ev-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border: none;
+  background: none;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: left;
+  width: 100%;
+  border-radius: 9px;
+}
+
+.ev-tool > button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.ev-tool .ic {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.4;
+  color: var(--muted);
+}
+
+.ev-tool .tt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.ev-tool .tm {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ev-tool .tm .add,
+.ev-tool .tm .ok {
+  color: var(--green);
+}
+
+.ev-tool .tm .del,
+.ev-tool .tm .fail {
+  color: var(--red);
+}
+
+.ev-tool .cv,
+.ev-prompt .cv {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.6;
+  color: var(--muted);
+  transition: transform 0.15s;
+  transform: rotate(-90deg);
+}
+
+.ev-tool.open .cv,
+.ev-prompt.open .cv {
+  transform: none;
+}
+
+.ev-tool.open > button {
+  border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+}
+
+.ev-tool.failed {
+  border-color: color-mix(in srgb, var(--red) 40%, var(--line));
+}
+
+/* A call that waits for the person's answer, as the tab's status says. */
+.ev-tool.asking {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent), var(--bg);
+}
+
+.ev-asking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 8px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.ev-detail {
+  max-height: 420px;
+  overflow: auto;
+  padding: 6px 0;
+  font: 12px/1.6 var(--mono);
+  color: var(--text-2);
+}
+
+.ev-detail .diff-lines .ln {
+  color: var(--text);
+}
+
+.ev-detail .diff-lines .ln .no {
+  width: 30px;
+}
+
+.ev-detail .ln.d-out,
+.ev-detail .ln.d-cut {
+  display: flex;
+  gap: 12px;
+  padding: 0 12px;
+  white-space: pre;
+  width: max-content;
+  min-width: 100%;
+}
+
+.ev-detail .ln .lm,
+.ev-detail .ln.d-cut {
+  color: var(--muted);
+}
+
+/* An error that ended a turn, and what happened to the conversation rather than in it. */
+.ev-err {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--red) 50%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.ev-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ev-note::before,
+.ev-note::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.ev-work {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font-size: 13px;
 }
 
 /* A session in a window of its own: its header, then the terminal filling the rest. */

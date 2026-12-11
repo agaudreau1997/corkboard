@@ -2,7 +2,7 @@
 // so it shows the same for every agent. A bar picks the scope (uncommitted, one commit since the
 // session's base, or the whole branch against the base), the files of that scope are listed on the
 // left with their status and lines added and removed, and the picked file's diff is on the right,
-// with its line numbers in the old file and the new. A session over several repos picks the folder
+// with its line numbers in the old file and the new (DiffLines.tsx, shared with the Conversation view). A session over several repos picks the folder
 // first. The main process watches the folders and sends the changes again as they change, so the
 // view follows the session as it works; the diff shown is read again with them.
 
@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react'
 import { type ChangedFile, type ChangesScope, type FileDiff, filesOf, type FolderChanges, pickScope, totals } from '@shared/changes'
 import type { PtyInfo } from '@shared/types'
 import { api, errorText, useStore } from '../state'
+import { DiffLines } from './DiffLines'
 
 export function ChangesView({ info }: { info: PtyInfo }) {
   const data = useStore(s => (s.changes?.id === info.id ? s.changes.data : undefined))
@@ -184,16 +185,7 @@ function Diff({ info, folder, scope, file }: { info: PtyInfo; folder: FolderChan
       {shown?.error && <div className="ch-note">{shown.error}</div>}
       {shown?.diff?.binary && <div className="ch-note">A binary file: no lines to show.</div>}
       {shown?.diff && !shown.diff.binary && !shown.diff.lines.length && <div className="ch-note">No lines changed.</div>}
-      {shown?.diff?.lines.map((l, i) => (
-        <div key={i} className={`ln d-${l.kind}`}>
-          <span className="no">{l.old ?? ''}</span>
-          <span className="no">{l.new ?? ''}</span>
-          <span className="tx">
-            {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : l.kind === 'ctx' ? ' ' : ''}
-            {l.text}
-          </span>
-        </div>
-      ))}
+      {shown?.diff && <DiffLines lines={shown.diff.lines} />}
       {shown?.diff?.truncated && <div className="ch-note">Only the first lines are shown.</div>}
     </div>
   )
