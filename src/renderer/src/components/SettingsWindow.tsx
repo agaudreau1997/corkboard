@@ -32,7 +32,9 @@ import type {
   ProjectSettingsPatch,
   ProjectTheme,
 } from '@shared/types'
-import { actions, api, flatten, useStore, type SettingsSection } from '../state'
+import { moveWithinItems } from '../boardmenu'
+import { actions, api, findNode, flatten, useStore, type SettingsSection } from '../state'
+import { openMenuFrom } from './ContextMenu'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
 import { ThemeColors, ThemeTiles } from './ThemeEditor'
@@ -1082,6 +1084,7 @@ function BoardGeneral({
       <Row name="Card key" kept="repo" help="The prefix of its card ids, unique in the board repo. Fixed: its cards are numbered by it.">
         <code className="board-key">{meta.key}</code>
       </Row>
+      <BoardPlace path={b.board?.path} />
       {project && (
         <Row
           name="Colours"
@@ -1096,6 +1099,28 @@ function BoardGeneral({
         </Row>
       )}
     </Group>
+  )
+}
+
+/**
+ * Where the board is in its project: in which board, or at the top level, and *Move…*, the board
+ * menu's *Move into board…* and *Move out to the top level*.
+ */
+function BoardPlace({ path }: { path: string | undefined }) {
+  const tree = useStore(s => s.tree)
+  const node = path ? findNode(tree, path) : undefined
+  if (!node) return null
+  const parent = path!.includes('/') ? flatten(tree).find(n => n.children.some(c => c.path === path)) : undefined
+  const items = moveWithinItems(node)
+  return (
+    <Row name="Place" help="Its folder in the board repo, child boards and all, moves with it; its cards and ids stay as they are.">
+      <span className="theme-pointer">
+        <span>{parent ? `In “${parent.title}”` : 'At the top level'}</span>
+        <button type="button" className="small" disabled={!items.length} onClick={e => openMenuFrom(e.currentTarget, items)}>
+          Move…
+        </button>
+      </span>
+    </Row>
   )
 }
 

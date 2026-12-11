@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, promises as fs, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
 import { metaText, moveListDefs, patchMeta, uniqueListId } from '@shared/boardmeta'
+import { flowWith, flowWithout, isUnder, movedPath, planBoardMove } from '@shared/boardmove'
 import {
   between,
   cardNumber,
@@ -49,6 +50,8 @@ const DEFAULT_LISTS = [
 export type StoreEvents = {
   onDelta: (delta: BoardDelta) => void
   onTreeChanged: () => void
+  /** A board's folder moved within the repo (`moveBoard`), its child boards with it. */
+  onMoved?: (from: string, to: string) => void
 }
 
 export class BoardStore {
@@ -403,6 +406,77 @@ export class BoardStore {
     for (const p of [boardPath, ...children]) this.boards.delete(p)
     this.resolveInheritance()
     this.events?.onTreeChanged()
+  }
+
+  /**
+   * Moves a board's folder, child boards and all, into another board of this repo (`into`; null:
+   * out to the top level), and returns where it went (see `planBoardMove` for what is refused).
+   * Its entry leaves the flow of the board it was in and goes at the end of the new one's.
+   *
+   * The folder is renamed in one step, so git sees every file renamed, and the boards are moved in
+   * memory before the watch reports it: the folders it reports then hold the boards already known,
+   * and nothing is read as a board deleted and another made. `onMoved` hears the move before the
+   * tree changes, so a window can carry what it keeps under the board's key over first.
+   */
+  async moveBoard(from: string, into: string | null, main?: string): Promise<string> {
+    const plan = planBoardMove(from, into, {
+      boards: [...this.boards.keys()],
+      titleOf: p => this.boards.get(p)?.meta.title ?? p,
+      main,
+      taken: p => existsSync(path.join(this.root, p)),
+    })
+    const { to } = plan
+    // A watched folder can't be renamed on Windows: the watches under the board go first.
+    for (const [rel, watcher] of this.watchers) {
+      if (!isUnder(rel, from)) continue
+      watcher.close()
+      this.watchers.delete(rel)
+    }
+    try {
+      await renameOver(path.join(this.root, from), path.join(this.root, to))
+    } catch (error) {
+      this.rewatch()
+      throw error
+    }
+    const fromAbs = path.join(this.root, from)
+    const toAbs = path.join(this.root, to)
+    for (const [p, board] of [...this.boards]) {
+      if (!isUnder(p, from)) continue
+      this.boards.delete(p)
+      const moved = movedPath(p, from, to)
+      board.path = moved
+      this.boards.set(moved, board)
+    }
+    for (const [abs, text] of [...this.texts]) {
+      if (abs !== fromAbs && !abs.startsWith(fromAbs + path.sep)) continue
+      this.texts.delete(abs)
+      this.texts.set(toAbs + abs.slice(fromAbs.length), text)
+    }
+    this.localRepos = Object.fromEntries(Object.entries(this.localRepos).map(([k, v]) => [movedPath(k, from, to), v]))
+    this.rewatch()
+    if (plan.oldParent) {
+      const parent = this.board(plan.oldParent.path)
+      const children = flowWithout(parent.meta, plan.oldParent.folder)
+      if (children) await this.writeMeta(parent.path, patchMeta(parent.meta, { children }))
+    }
+    if (plan.newParent) {
+      const parent = this.board(plan.newParent.path)
+      // Its other child boards, in the order its board view lays them out (by title).
+      const node = findTreeNode(this.tree(), parent.path)
+      const folders = (node?.children ?? []).map(n => n.path.slice(parent.path.length + 1))
+      const children = flowWith(parent.meta, plan.newParent.folder, folders)
+      if (children) await this.writeMeta(parent.path, patchMeta(parent.meta, { children }))
+    }
+    this.resolveInheritance()
+    this.events?.onMoved?.(from, to)
+    this.events?.onTreeChanged()
+    return to
+  }
+
+  /** Writes a board's meta as it stands, with no event: the caller says what changed. */
+  private async writeMeta(boardPath: string, meta: BoardMeta): Promise<void> {
+    this.board(boardPath).meta = meta
+    await this.writeText(this.metaFile(boardPath), metaText(meta))
   }
 
   /** Card keys a board folder (its children included) uses, for a move between repos. */
@@ -912,6 +986,16 @@ export async function moveListBetween(from: BoardStore, fromPath: string, listId
   }
   await from.updateMeta(fromPath, { lists: lists.from })
   return id
+}
+
+/** A board's node in a tree of them. */
+function findTreeNode(nodes: BoardNode[], p: string): BoardNode | undefined {
+  for (const node of nodes) {
+    if (node.path === p) return node
+    const found = isUnder(p, node.path) ? findTreeNode(node.children, p) : undefined
+    if (found) return found
+  }
+  return undefined
 }
 
 export function parentPath(p: string): string | undefined {

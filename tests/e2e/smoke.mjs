@@ -3716,6 +3716,7 @@ try {
   const mainMove = page.getByRole('menuitem', { name: /Move to project/ })
   check(await mainDelete.isDisabled(), "the main board's Delete board… is disabled")
   check(await mainMove.isDisabled(), 'and so is its Move to project')
+  check(await page.getByRole('menuitem', { name: /Move into board/ }).isDisabled(), 'and its Move into board…')
   check((await mainDelete.textContent()).includes('the main board'), `with a hint saying why (${await mainDelete.textContent()})`)
   await page.keyboard.press('Escape')
   const firstProject = await page.locator('.project').first().getAttribute('data-project')
@@ -3735,6 +3736,66 @@ try {
   await page.locator('.tab.active .tab-close').click()
   await pickMain(MAIN.title)
   check((await until(async () => namedMain() === MAIN.path)) === true, `picking ${MAIN.title} again`)
+  // ---- a top-level board moved into another board of its project, and back out ----
+  const spareKey = `${mainProject}:${SPARE.path}`
+  const spareInside = `${MAIN.path}/${SPARE.path}`
+  const mainChildren = () => JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8')).children ?? []
+  await openBoard(SPARE.title)
+  await page.locator('.column[data-list="wants"] .column-head').click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Collapse list' }).click()
+  await page.locator('.column.collapsed[data-list="wants"]').waitFor()
+  await boardMenuOf(SPARE.title)
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Move into board…' }).hover()
+  check(
+    (await page.locator('.ctx-menu').getByRole('menuitem', { name: SPARE.title }).count()) === 0,
+    'Move into board… offers the other boards of the project, not the board itself',
+  )
+  await itemNamed(MAIN.title).click()
+  check((await page.getByRole('dialog').locator('h2').textContent()) === `Move “${SPARE.title}” into “${MAIN.title}”?`, 'and asks first')
+  await page.getByRole('button', { name: 'Move board' }).click()
+  check(
+    await until(() => existsSync(path.join(root, spareInside, 'board.json')) && !existsSync(path.join(root, SPARE.path))),
+    `${SPARE.title}'s folder moved under ${MAIN.title}'s (${spareInside})`,
+  )
+  check(cardFiles(path.join(root, spareInside, 'cards')).length === SPARE.files, `with its ${SPARE.files} cards`)
+  check(JSON.stringify(mainChildren().at(-1)) === JSON.stringify({ board: SPARE.path }), `at the end of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`)
+  check(
+    !!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === `${mainProject}:${spareInside}`)),
+    'its tab follows it to its new key',
+  )
+  check(!!(await until(async () => (await page.locator('.column.collapsed[data-list="wants"]').count()) === 1)), 'with the list collapsed on it still collapsed')
+  check((await page.locator('.board-crumbs .crumb', { hasText: MAIN.title }).count()) === 1, `and ${MAIN.title} in its breadcrumbs`)
+  await page.locator('.column[data-list="maybe"] .card').first().click()
+  await page.locator('.card-modal').waitFor()
+  check((await page.locator('.card-modal .card-id').textContent()).trim() === `${SPARE.key}-1`, 'its cards still open, ids as they were')
+  await closeCard()
+  await showMain()
+  check(
+    !!(await until(async () => ((await page.locator('.kanban > .board-preview').last().textContent().catch(() => '')) ?? '').includes(SPARE.title))),
+    `it shows last in ${MAIN.title}'s flow`,
+  )
+  check(!!(await until(() => execFileSync('git', ['log', '-5', '--format=%B'], { cwd: root }).toString().includes(`Move board ${SPARE.path} → ${spareInside}`), 12000)), 'the board repo commits it as a move')
+  const renamed = execFileSync('git', ['show', '-M', '--name-status', '--format=', 'HEAD'], { cwd: root }).toString()
+  check(renamed.includes(`R100\t${SPARE.path}/cards/${SPARE.key}-1.md\t${spareInside}/cards/${SPARE.key}-1.md`), 'its files renamed, not removed and added')
+  await boardMenuOf(SPARE.title)
+  check(
+    await page.locator('.ctx-menu').getByRole('menuitem', { name: /Move into board/ }).hover().then(() => itemNamed(MAIN.title).isDisabled()),
+    'the board it is in is not offered again',
+  )
+  await page.keyboard.press('Escape')
+  await boardMenuOf(SPARE.title)
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: /Move out to the top level/ }).click()
+  await page.getByRole('button', { name: 'Move board' }).click()
+  check(
+    await until(() => existsSync(path.join(root, SPARE.path, 'board.json')) && !existsSync(path.join(root, spareInside))),
+    'Move out to the top level takes it back to the top of the repo',
+  )
+  check(!mainChildren().some(e => e.board === SPARE.path), `and out of ${MAIN.title}'s flow`)
+  check(!!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === spareKey)), 'its tab back on its first key')
+  check((await page.locator('.column.collapsed[data-list="wants"]').count()) === 1, 'the collapsed list still collapsed')
+  await page.locator('.column.collapsed[data-list="wants"]').click()
+  await page.locator('.tab.active .tab-close').click()
+
   await showMain()
   await boardMenuOf(SPARE.title)
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Move to project' }).hover()

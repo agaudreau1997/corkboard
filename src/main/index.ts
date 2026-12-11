@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, promises as fs }
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { movedPath } from '@shared/boardmove'
 import { patchSettings } from '@shared/project'
 import { patchOrder } from '@shared/sideorder'
 import type {
@@ -387,6 +388,11 @@ async function openProject(pc: ProjectConfig, config: AppConfig): Promise<Projec
     {
       delta: delta => broadcast('board:delta', delta),
       treeChanged: () => broadcast('boards:treeChanged'),
+      // Before the tree that no longer has the old key: the windows carry their state over first.
+      boardMoved: (from, to) => {
+        projectWindows.rekey(from, to)
+        broadcast('boards:moved', from, to)
+      },
       committed: (id, summary) => broadcast('git:boardCommitted', id, summary),
       syncStatus: (id, status) => broadcast('sync:status', id, status),
     },
@@ -484,6 +490,31 @@ async function moveBoardToProject(key: string, targetId: string): Promise<string
   from.project.committer.touch()
   target.committer.touch()
   return target.key(dest)
+}
+
+/**
+ * Moves a board into another board of its project (`intoKey`; null: out to the top level), its
+ * child boards with it, and answers its new key. The code repos this machine set for it, kept in
+ * the app config by board key, follow it.
+ */
+async function moveBoardWithin(key: string, intoKey: string | null): Promise<string> {
+  const { project, rel } = projectOf(key)
+  const into = intoKey === null ? null : projectOf(intoKey)
+  if (into && into.project !== project) throw new Error('A board moves into a board of its own project: use Move to project for another.')
+  const to = project.key(await project.store.moveBoard(rel, into ? into.rel : null, project.mainBoard()))
+  const config = await writeConfig(c => {
+    if (!c.codeRepos) return c
+    const codeRepos = Object.fromEntries(
+      Object.entries(c.codeRepos).map(([k, v]) => {
+        const at = k.indexOf('#')
+        return [at < 0 ? movedPath(k, key, to) : movedPath(k.slice(0, at), key, to) + k.slice(at), v]
+      }),
+    )
+    return { ...c, codeRepos }
+  })
+  project.setCodeRepo(project.codeRepo, localReposFor(config, project.id))
+  commitCache.clear()
+  return to
 }
 
 // ---- IPC -------------------------------------------------------------------------------------
@@ -686,6 +717,7 @@ function registerIpc(): void {
     return s.store.deleteBoard(s.rel, !!force)
   })
   ipcMain.handle('boards:moveToProject', (_e, key: string, targetId: string) => moveBoardToProject(key, targetId))
+  ipcMain.handle('boards:moveInto', (_e, key: string, intoKey: string | null) => moveBoardWithin(key, intoKey))
   ipcMain.handle('boards:index', () =>
     [...projects.values()].flatMap(project =>
       project.store.allBoards().flatMap(b =>

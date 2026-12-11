@@ -125,6 +125,11 @@ export type CorkboardApi = {
     /** Moves a board (its children with it) to the top of another project; answers its new key. */
     moveToProject(path: string, projectId: string): Promise<string>
     /**
+     * Moves a board (its children with it) into another board of its project, at the end of that
+     * board's flow; `into` null takes a child board out to the top level. Answers its new key.
+     */
+    moveInto(path: string, into: string | null): Promise<string>
+    /**
      * Every card id of every project with its title and board, for link pickers and search
      * everywhere; `archived` for an archived card or one of an archived board, which a link shows
      * and a picker leaves out.
@@ -294,6 +299,8 @@ export type CorkboardApi = {
   on: {
     delta(cb: (delta: BoardDelta) => void): () => void
     treeChanged(cb: () => void): () => void
+    /** A board moved within its project (`boards.moveInto`): its key, and those under it, changed. */
+    boardMoved(cb: (from: string, to: string) => void): () => void
     boardCommitted(cb: (projectId: string, summary: string) => void): () => void
     syncStatus(cb: (projectId: string, status: SyncStatus) => void): () => void
     ptyCreated(cb: (info: PtyInfo) => void): () => void

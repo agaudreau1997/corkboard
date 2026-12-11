@@ -458,7 +458,9 @@ export class AutoCommitter {
   private async describe(): Promise<string[]> {
     const out = await git(this.root, ['diff', '--cached', '--name-status', '--no-renames', '-z'])
     const parts = out.split('\0').filter(Boolean)
-    const lines: string[] = []
+    // A board folder moved within the repo is one line, not a removal and an addition per file.
+    const moves = movedBoards(await git(this.root, ['diff', '--cached', '--name-status', '-M', '--diff-filter=R', '-z']))
+    const lines: string[] = moves.boards.map(([from, to]) => `Move board ${from} → ${to}`)
     const hasHead = await git(this.root, ['rev-parse', '--verify', '-q', 'HEAD']).then(
       () => true,
       () => false,
@@ -466,6 +468,7 @@ export class AutoCommitter {
     for (let i = 0; i + 1 < parts.length; i += 2) {
       const status = parts[i]
       const file = parts[i + 1]
+      if (moves.files.has(file)) continue
       const name = path.posix.basename(file)
       const dir = path.posix.dirname(file)
       const imageOf = cardImageOf(file)
@@ -494,7 +497,10 @@ export class AutoCommitter {
         // Say what changed: a list added, renamed, archived, sorted; the title; the flow.
         const before = parseMetaText(await git(this.root, ['show', `HEAD:${file}`]).catch(() => ''))
         const now = parseMetaText(await fs.readFile(path.join(this.root, file), 'utf8').catch(() => ''))
-        lines.push(...describeBoardChange(dir, before, now))
+        const said = describeBoardChange(dir, before, now)
+        // The flow of a board a moved board left or joined: the move's line says it.
+        const flowOfMove = moves.boards.some(([from, to]) => [from, to].some(d => d.startsWith(`${dir}/`)))
+        if (!(flowOfMove && said.length === 1 && said[0] === `Edit board ${dir}`)) lines.push(...said)
       } else if (name === 'map.json') {
         lines.push(`Arrange map of ${dir}`)
       } else if (file === THEME_FILE) {
@@ -516,4 +522,28 @@ export class AutoCommitter {
     }
     return lines
   }
+}
+
+/**
+ * The board folders a staged diff moved (`git diff --name-status -M --diff-filter=R -z`), each as
+ * its old and new folder, outermost only (a child board moves with its parent), and the files
+ * moved unchanged with them, whose own lines the move's says. A file changed as it moved is left
+ * to say its change.
+ */
+export function movedBoards(out: string): { boards: [string, string][]; files: Set<string> } {
+  const parts = out.split('\0').filter(Boolean)
+  const renames: { score: number; from: string; to: string }[] = []
+  for (let i = 0; i + 2 < parts.length; i += 3) renames.push({ score: Number(parts[i].slice(1)), from: parts[i + 1], to: parts[i + 2] })
+  const dirs = renames
+    .filter(r => path.posix.basename(r.from) === 'board.json' && path.posix.basename(r.to) === 'board.json')
+    .map(r => [path.posix.dirname(r.from), path.posix.dirname(r.to)] as [string, string])
+  const under = (p: string, dir: string) => p === dir || p.startsWith(`${dir}/`)
+  const boards = dirs.filter(([from]) => !dirs.some(([other]) => other !== from && under(from, other)))
+  const files = new Set<string>()
+  for (const r of renames) {
+    if (r.score !== 100) continue
+    const board = boards.find(([from, to]) => under(r.from, from) && r.to === to + r.from.slice(from.length))
+    if (board) files.add(r.from).add(r.to)
+  }
+  return { boards, files }
 }

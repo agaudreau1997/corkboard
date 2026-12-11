@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { between, listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
 import { patchMeta } from '@shared/boardmeta'
+import { isUnder, movedPath, rekeyRecord } from '@shared/boardmove'
 import { applyLayoutChange, layoutChange } from '@shared/layout'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { linkSelection, pruneSelection, selectionUnder, selectRange as withRange, unlinkSelection } from '@shared/selection'
@@ -493,6 +494,7 @@ export function errorText(error: unknown): string {
 export const actions = {
   async boot() {
     api.on.delta(applyDelta)
+    api.on.boardMoved(carryBoardOver)
     api.on.treeChanged(() => void actions.refreshTree())
     api.on.boardCommitted((projectId, summary) => set({ lastCommit: { projectId, summary, at: Date.now() } }))
     api.on.ptyCreated(info => {
@@ -702,6 +704,23 @@ export const actions = {
     set(s => shown(s, path, view))
     if (!get().boards[path]) await actions.loadBoard(path)
     else void actions.loadCommits(path)
+  },
+
+  /**
+   * Moves a board, its child boards with it, into another board of its project, at the end of
+   * that board's flow (`into` null: out to the top level), and shows it there. What this window
+   * kept under its key has followed it by then (`carryBoardOver`).
+   */
+  async moveBoardInto(path: string, into: string | null) {
+    try {
+      const key = await api.boards.moveInto(path, into)
+      await actions.refreshTree()
+      await actions.openBoard(key)
+      const where = into ? `into “${findNode(get().tree, into)?.title ?? into}”` : 'out to the top level'
+      actions.toast(`Moved “${findNode(get().tree, key)?.title ?? key}” ${where}`)
+    } catch (e) {
+      actions.toast(errorText(e), 'error')
+    }
   },
 
   /**
@@ -1558,6 +1577,7 @@ export const actions = {
    */
   async bootProject(id: string, board: string, view: ViewMode) {
     api.on.delta(applyDelta)
+    api.on.boardMoved(carryBoardOver)
     api.on.treeChanged(() => void actions.refreshTree())
     api.on.boardCommitted((projectId, summary) => set({ lastCommit: { projectId, summary, at: Date.now() } }))
     api.on.syncStatus((projectId, sync) =>
@@ -1704,6 +1724,47 @@ const archiveTickets = new Map<string, number>()
  * delta from main, a change applied ahead of its write) lands through here, so a card archived or
  * moved away from anywhere (a menu, the drag tray, a session) leaves the selection with it.
  */
+/**
+ * A board moved within its project (`moveBoardInto`, from this window or another), its child
+ * boards with it: everything this window keeps under their keys follows them to the new ones (the
+ * tab and its history, the views, folds and collapsed lists, the recent boards, the selection and
+ * filters, the open card, a dialog on it), so the board is where it was left, under its new key.
+ * It comes before the tree that no longer has the old keys, which would otherwise close the tab.
+ * The sessions started on it keep the key they were started with, as after a move to another
+ * project. The boards are read again, as their code repos may come from their new parent.
+ */
+function carryBoardOver(from: string, to: string) {
+  const move = (p: string) => movedPath(p, from, to)
+  const modal = (m: Modal | null): Modal | null => {
+    if (m?.kind === 'newBoard') return { ...m, parent: move(m.parent) }
+    if (m?.kind === 'deleteBoard') return { ...m, path: move(m.path) }
+    if (m?.kind === 'settings' && m.board) return { ...m, board: move(m.board) }
+    return m
+  }
+  set(s => ({
+    tabs: s.tabs.map(t => (isUnder(t.path, from) ? { ...t, path: move(t.path) } : t)),
+    activeTab: s.activeTab && move(s.activeTab),
+    projectsOut: Object.fromEntries(
+      Object.entries(s.projectsOut).map(([id, out]) => [id, out.tab ? { ...out, tab: { ...out.tab, path: move(out.tab.path) } } : out]),
+    ),
+    views: rekeyRecord(s.views, from, to),
+    recent: s.recent.map(move),
+    expanded: s.expanded.map(move),
+    collapsed: rekeyRecord(s.collapsed, from, to),
+    folds: rekeyRecord(s.folds, from, to),
+    boards: Object.fromEntries(Object.entries(s.boards).map(([k, b]) => (isUnder(k, from) ? [move(k), { ...b, path: move(k) }] : [k, b]))),
+    commits: rekeyRecord(s.commits, from, to),
+    selected: rekeyRecord(s.selected, from, to),
+    filters: rekeyRecord(s.filters, from, to),
+    anchor: rekeyRecord(s.anchor, from, to),
+    openCard: s.openCard && { ...s.openCard, boardPath: move(s.openCard.boardPath) },
+    modal: modal(s.modal),
+    repo: s.repo && { ...s.repo, path: move(s.repo.path) },
+  }))
+  history = { ...history, places: history.places.map(p => ({ ...p, path: move(p.path) })) }
+  for (const path of Object.keys(get().boards)) if (isUnder(path, to)) void actions.loadBoard(path).catch(() => {})
+}
+
 function withBoards(
   s: State,
   boards: Record<string, LoadedBoard>,

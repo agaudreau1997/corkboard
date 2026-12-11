@@ -3,6 +3,7 @@
 // usual calls, so it is a change like any other: stamped, committed and synced. The merge rules,
 // what is put back and what is left alone, are in `@shared/mapundo`.
 
+import { isUnder, movedPath } from '@shared/boardmove'
 import { isEmptyStep, replayCard, replayMap, same, type MapStep } from '@shared/mapundo'
 import { actions, api, useStore } from './state'
 
@@ -10,6 +11,16 @@ import { actions, api, useStore } from './state'
 const LIMIT = 200
 
 const stacks = new Map<string, { undo: MapStep[]; redo: MapStep[] }>()
+
+// A board moved within its project keeps its stacks, and those of the boards under it, under the
+// new keys.
+api.on.boardMoved((from, to) => {
+  for (const [path, stack] of [...stacks]) {
+    if (!isUnder(path, from)) continue
+    stacks.delete(path)
+    stacks.set(movedPath(path, from, to), stack)
+  }
+})
 
 function stackOf(boardPath: string) {
   let stack = stacks.get(boardPath)

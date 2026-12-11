@@ -18,6 +18,7 @@
 // nothing.
 
 import type { BrowserWindow, WebContents } from 'electron'
+import { movedPath } from '@shared/boardmove'
 import type { ProjectPlace } from '@shared/types'
 
 export type ProjectWindowHost = {
@@ -54,6 +55,11 @@ export class ProjectWindows {
   moved(sender: WebContents, place: ProjectPlace): void {
     const entry = this.windows.get(place.project)
     if (entry && !entry.win.isDestroyed() && entry.win.webContents === sender) entry.place = place
+  }
+
+  /** A board moved within its project: a window on it (or a board under it) comes back to it there. */
+  rekey(from: string, to: string): void {
+    for (const entry of this.windows.values()) entry.place = { ...entry.place, board: movedPath(entry.place.board, from, to) }
   }
 
   /** Brings a project's window to the front; false when it has none. */
