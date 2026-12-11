@@ -14,33 +14,12 @@ export function App() {
   const activeTab = useStore(s => s.activeTab)
   const session = useStore(sessionInFront)
   const [dropping, setDropping] = useState(false)
+  const tabOver = useStore(s => s.tabDragOut)
   const toast = useStore(s => s.toast)
   const sidebarWidth = useStore(s => (s.sidebarCollapsed ? RAIL_WIDTH : s.sidebarWidth))
   useProjectTheme()
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === '`') {
-        e.preventDefault()
-        actions.toggleSession()
-      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
-        // A field of the open card is left first, which saves it; the next Escape closes the card.
-        const field = modalField()
-        if (field) {
-          field.blur()
-          return
-        }
-        actions.closeCard()
-        // A text field (a rename, the terminal) keeps Escape for itself.
-        const target = e.target as HTMLElement | null
-        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
-        const { activeTab } = useStore.getState()
-        if (activeTab) actions.clearSelection(activeTab)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  useBoardKeys(true)
 
   if (config === undefined) return <div className="splash">Loading…</div>
   if (!config.projects.length) {
@@ -63,7 +42,7 @@ export function App() {
         <TabBar />
         {/* The board and the sessions take turns here: a session in front fills it all. */}
         <div
-          className={`workspace${dropping ? ' drop-session' : ''}`}
+          className={`workspace${dropping ? ' drop-session' : ''}${tabOver ? ' drop-tab' : ''}`}
           // A session's row dropped here moves the session into a window of its own.
           onDragOver={e => {
             if (!e.dataTransfer.types.includes(SESSION_DRAG)) return
@@ -90,6 +69,36 @@ export function App() {
       {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}
     </div>
   )
+}
+
+/**
+ * The keys of a window showing boards: Escape leaves the open card's field, then closes the card,
+ * then clears the selection; and in the main window, Ctrl+` goes between a board and a session.
+ */
+export function useBoardKeys(sessions: boolean) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (sessions && e.ctrlKey && e.key === '`') {
+        e.preventDefault()
+        actions.toggleSession()
+      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
+        // A field of the open card is left first, which saves it; the next Escape closes the card.
+        const field = modalField()
+        if (field) {
+          field.blur()
+          return
+        }
+        actions.closeCard()
+        // A text field (a rename, the terminal) keeps Escape for itself.
+        const target = e.target as HTMLElement | null
+        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
+        const { activeTab } = useStore.getState()
+        if (activeTab) actions.clearSelection(activeTab)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sessions])
 }
 
 function EmptyState() {

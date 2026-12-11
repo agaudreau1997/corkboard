@@ -572,3 +572,9 @@ export type UpdateStatus = {
   /** This copy can't update itself (the portable exe): a newer version is only announced. */
   notifyOnly?: boolean
 }
+
+/**
+ * A project in a window of its own: its id, the board that window shows and the board's view (a
+ * `ViewMode` of the renderer). Where its tab comes back to in the main window.
+ */
+export type ProjectPlace = { project: string; board: string; view: string }

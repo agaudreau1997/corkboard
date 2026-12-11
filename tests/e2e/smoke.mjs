@@ -2515,6 +2515,14 @@ try {
   await itemNamed('Back in the window').click()
   check(!!(await until(async () => !(await popTab.getAttribute('class')).includes('away'))), "its row's Back in the window brings it back")
   await until(() => xtermFocused(page), 10000)
+  // *Own window*, in the header of the session in front, does the same.
+  const headWindow = app.waitForEvent('window')
+  await page.locator('.session-head').getByRole('button', { name: 'Own window' }).click()
+  const headed = await headWindow.then(w => w, () => null)
+  check(!!headed && !!(await until(async () => (await popTab.getAttribute('class')).includes('away'))), "the session header's Own window opens it in a window of its own")
+  await headed.getByRole('button', { name: 'Back in the window' }).click()
+  check(!!(await until(async () => !(await popTab.getAttribute('class')).includes('away'))), 'and that window gives it back')
+  await until(() => xtermFocused(page), 10000)
 
 
   // Each tab's icon follows the title Claude Code sets; a turn that ends out of sight stands out.
@@ -2836,10 +2844,10 @@ try {
   check(existsSync(path.join(second, 'CLAUDE.md')) && existsSync(path.join(second, 'README.md')), 'with a README and a CLAUDE.md')
   check((await page.locator('.guide-offer').count()) === 0, 'so neither project offers a CLAUDE.md')
   check((await page.locator('.project-row').count()) === 2, 'the side panel shows both projects')
-  // ---- the project tabs reorder by dragging them; leaving the bar cancels ----
+  // ---- the project tabs reorder by dragging them; leaving the bar cancels (but onto the main area) ----
   // Drags a tab sideways to the left edge of another and drops it there; with `leave`, it goes on
-  // out of its bar by that many pixels down (up when negative) before the drop.
-  const dragTab = async (from, to, leave = 0) => {
+  // out of its bar to that point of the window before the drop.
+  const dragTab = async (from, to, leave) => {
     const fb = await from.boundingBox()
     const tb = await to.boundingBox()
     const y = fb.y + fb.height / 2
@@ -2847,17 +2855,20 @@ try {
     await page.mouse.down()
     await page.mouse.move(fb.x + fb.width / 2 - 10, y, { steps: 3 })
     await page.mouse.move(tb.x + 4, y, { steps: 15 })
-    if (leave) await page.mouse.move(tb.x + 4, y + leave, { steps: 6 })
+    if (leave) await page.mouse.move(leave.x, leave.y, { steps: 6 })
     await page.mouse.up()
     // dnd-kit swallows clicks for 50 ms after a drop (the one a drop would otherwise make).
     await sleep(150)
   }
   const boardTabOrder = () => page.locator('.tab').evaluateAll(els => els.map(el => el.getAttribute('title')))
   const boardTabsBefore = await boardTabOrder()
+  const windowsAtReorder = app.windows().length
   check(boardTabsBefore.length >= 2, `two board tabs to reorder (${boardTabsBefore.join(', ')})`)
   const boardActive = await page.locator('.tab.active').getAttribute('title')
-  await dragTab(page.locator('.tab').last(), page.locator('.tab').first(), 120)
-  check(JSON.stringify(await boardTabOrder()) === JSON.stringify(boardTabsBefore), 'a board tab dragged out of the bar goes back to its place')
+  const sideBox = await page.locator('.sidebar').boundingBox()
+  await dragTab(page.locator('.tab').last(), page.locator('.tab').first(), { x: sideBox.x + sideBox.width / 2, y: sideBox.y + sideBox.height / 2 })
+  check(JSON.stringify(await boardTabOrder()) === JSON.stringify(boardTabsBefore), 'a board tab dragged out of the bar onto the side panel goes back to its place')
+  check(app.windows().length === windowsAtReorder, 'and opens no window')
   await dragTab(page.locator('.tab').last(), page.locator('.tab').first())
   const boardTabsAfter = [boardTabsBefore.at(-1), ...boardTabsBefore.slice(0, -1)]
   check(!!(await until(async () => JSON.stringify(await boardTabOrder()) === JSON.stringify(boardTabsAfter))), `dragging the last board tab onto the first puts it first (${(await boardTabOrder()).join(', ')})`)
@@ -2974,6 +2985,98 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
   check(await until(() => !existsSync(retired)), 'a board with only archived cards deletes on a plain confirm')
   check((await page.locator('.toast.error').count()) === 0, 'without an error')
+
+  // ---- a project in a window of its own: its tab dragged out, the same cards live in both ----
+  await showMain()
+  const mainTab = page.locator(`.tab[data-project="${mainProject}"]`)
+  const mainRow = page.locator(`.project[data-project="${mainProject}"] .project-row`)
+  const mainName = await mainRow.locator('.project-name').textContent()
+  const sideRow = page.locator('.project[data-project="side-project"] .project-row')
+  const menuItem = (p, label) =>
+    p.locator('.ctx-menu [role="menuitem"]').filter({ has: p.locator('.ctx-label', { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) })
+  const tabOut = app.waitForEvent('window')
+  const tabBox = await mainTab.boundingBox()
+  const stageBox = await page.locator('.workspace').boundingBox()
+  await page.mouse.move(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2 + 10, { steps: 3 })
+  await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2, { steps: 15 })
+  check((await page.locator('.workspace.drop-tab').count()) === 1, 'a project tab dragged over the main area shows a drop there gives it a window')
+  await page.mouse.up()
+  const projectWindow = await tabOut.then(w => w, () => null)
+  check(!!projectWindow, 'dropped there, the project opens in a window of its own')
+  projectWindow.on('pageerror', e => {
+    console.log('PROJECT WINDOW ERROR', e.message)
+    failures++
+  })
+  await projectWindow.locator('.board-pane').waitFor()
+  check(!!(await until(async () => (await projectWindow.locator('.board-crumbs h2').textContent()) === MAIN.title)), 'on the board its tab showed')
+  check(!!(await until(async () => (await mainTab.count()) === 0)), "its tab leaves the main window's bar")
+  check((await page.locator('.workspace.drop-tab').count()) === 0, 'and the drop hint goes')
+  check((await mainRow.getAttribute('class')).includes('away'), 'its row in the side panel says it is in a window of its own')
+  check(!!(await until(async () => (await projectWindow.title()) === mainName)), `the window is titled after the project (${await projectWindow.title()})`)
+  check(
+    !!(await until(async () => (await projectWindow.evaluate(() => document.documentElement.style.getPropertyValue('--bg'))) === '#1f1610')),
+    "and wears the project's colours",
+  )
+  await projectWindow.screenshot({ path: path.join(shots, '24-project-window.png') })
+  // A card moved in the project's window shows in the main window at once, and the reverse.
+  await sideRow.click()
+  await until(async () => (await page.locator('.tab.active').getAttribute('title')) === 'side-project:side-project')
+  const traveller = projectWindow.locator('.column[data-list="todo"] .card').first()
+  const travellerTitle = (await traveller.locator('.card-title').textContent()).trim()
+  await traveller.click({ button: 'right' })
+  await menuItem(projectWindow, 'Move to board').hover()
+  await menuItem(projectWindow, 'Side project › Side project').hover()
+  await menuItem(projectWindow, 'To do').last().click()
+  const inSide = page.locator('.column[data-list="todo"] .card', { hasText: travellerTitle })
+  check(!!(await until(async () => (await inSide.count()) === 1)), `a card moved to the other project from the project's window (${travellerTitle}) shows in the main window`)
+  check(!!(await until(async () => (await projectWindow.locator('.card', { hasText: travellerTitle }).count()) === 0)), 'and leaves the window it was moved from')
+  await inSide.click({ button: 'right' })
+  await menuItem(page, 'Move to board').hover()
+  await menuItem(page, `${mainName} › ${MAIN.title}`).hover()
+  await menuItem(page, 'Next up').last().click()
+  const backInMain = projectWindow.locator('.column[data-list="next"] .card', { hasText: travellerTitle })
+  check(!!(await until(async () => (await backInMain.count()) === 1)), "moved back from the main window, it shows in the project's window")
+  // A click on the project's row brings its window up; nothing opens in the main window.
+  const focusedUrl = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? '')
+  await page.locator('.tab.active').click()
+  const windowsOut = app.windows().length
+  await mainRow.click()
+  check(!!(await until(async () => (await focusedUrl()).includes('project='))), 'a click on its row brings its window to the front')
+  check(app.windows().length === windowsOut && (await mainTab.count()) === 0, 'and opens nothing in the main window')
+  // The window goes to the map; its Back in the window gives the tab back on the map.
+  await projectWindow.locator('.board-head .segmented').getByRole('tab', { name: 'Map' }).click()
+  await projectWindow.locator('.react-flow').waitFor()
+  await sleep(200)
+  const closing = projectWindow.waitForEvent('close')
+  await projectWindow.getByRole('button', { name: 'Back in the window' }).click()
+  await closing
+  check(!!(await until(async () => (await mainTab.count()) === 1 && (await mainTab.getAttribute('class')).includes('active'))), "the window's Back in the window brings its tab back, in front")
+  check(!(await mainRow.getAttribute('class')).includes('away'), 'its row is no longer marked')
+  check(!!(await until(async () => (await page.locator('.board-head .segmented [aria-selected="true"]').textContent()) === 'Map')), 'on the view the window was left on')
+  await page.locator('.board-head .segmented').getByRole('tab', { name: 'Board' }).click()
+  check(!!(await until(async () => (await page.locator('.column[data-list="next"] .card', { hasText: travellerTitle }).count()) === 1)), 'the main window kept up with the cards moved meanwhile')
+  // The tab's own button, then its row's menu, which brings it back.
+  const buttonOut = app.waitForEvent('window')
+  await mainTab.hover()
+  await mainTab.locator('.tab-popout').click()
+  const fromButton = await buttonOut.then(w => w, () => null)
+  check(!!fromButton && !!(await until(async () => (await mainTab.count()) === 0)), "the tab's window button pops the project out")
+  await fromButton.locator('.board-pane').waitFor()
+  await mainRow.click({ button: 'right' })
+  await menuItem(page, 'Back in the window').click()
+  check(!!(await until(async () => (await mainTab.count()) === 1)), "its row's Back in the window brings it back")
+  // The tab's menu, then the window closed by its own close button: that too brings it back.
+  await mainTab.click({ button: 'right' })
+  const menuOut = app.waitForEvent('window')
+  await menuItem(page, 'Open in its own window').click()
+  const fromMenu = await menuOut.then(w => w, () => null)
+  check(!!fromMenu && !!(await until(async () => (await mainTab.count()) === 0)), "the tab's menu pops the project out")
+  await fromMenu.locator('.board-pane').waitFor()
+  await fromMenu.close()
+  check(!!(await until(async () => (await mainTab.count()) === 1)), 'and closing its window brings it back')
+  await showMain()
 
   // ---- archive a board: out of the side panel, into its own row, the table only, restored ----
   const qaDir = path.join(second, 'qa')

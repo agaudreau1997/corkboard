@@ -6,6 +6,7 @@ import {
   useSensors,
   type CollisionDetection,
   type DragEndEvent,
+  type DragMoveEvent,
 } from '@dnd-kit/core'
 import { arrayMove, horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -14,34 +15,63 @@ import { useRef, type CSSProperties, type ReactNode, type RefObject } from 'reac
 // The project tabs of the tab bar, reordered by dragging them sideways. The drag
 // starts only past a few pixels, so a click, a middle click and a right click stay what they were;
 // and only the primary button drags. While the pointer is out of the bar nothing is under it: the
-// other tabs go back to their places, and a drop there puts the tab back where it was.
+// other tabs go back to their places, and a drop there puts the tab back where it was, unless it
+// lands on the main area, which gives the project a window of its own.
 
-/** The tabs of a bar, in the order given; `onReorder` gets their ids in the order dropped. */
+/**
+ * The tabs of a bar, in the order given; `onReorder` gets their ids in the order dropped. A tab
+ * dragged out of the bar onto `outside` (the main area) is `onDropOut`'s, and `onOverOutside` says
+ * while the pointer is over it, for the drop to show where it lands.
+ */
 export function TabStrip({
   ids,
   bar,
   onReorder,
+  outside,
+  onOverOutside,
+  onDropOut,
   children,
 }: {
   ids: string[]
   bar: RefObject<HTMLElement | null>
   onReorder: (ids: string[]) => void
+  outside?: () => HTMLElement | null
+  onOverOutside?: (over: boolean) => void
+  onDropOut?: (id: string) => void
   children: ReactNode
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const within = (box: DOMRect | undefined, at: { x: number; y: number } | null | undefined) =>
+    !!box && !!at && at.x >= box.left && at.x <= box.right && at.y >= box.top && at.y <= box.bottom
   const collision: CollisionDetection = args => {
-    const box = bar.current?.getBoundingClientRect()
-    const at = args.pointerCoordinates
-    if (!box || !at || at.x < box.left || at.x > box.right || at.y < box.top || at.y > box.bottom) return []
+    if (!within(bar.current?.getBoundingClientRect(), args.pointerCoordinates)) return []
     return closestCenter(args)
   }
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    const from = ids.indexOf(String(active.id))
-    const to = over ? ids.indexOf(String(over.id)) : -1
+  // Where the pointer is: where the drag started, moved by the drag's delta.
+  const pointer = (e: DragMoveEvent | DragEndEvent) => {
+    const start = e.activatorEvent as PointerEvent | null
+    return start && 'clientX' in start ? { x: start.clientX + e.delta.x, y: start.clientY + e.delta.y } : null
+  }
+  const overOutside = (e: DragMoveEvent | DragEndEvent) =>
+    !within(bar.current?.getBoundingClientRect(), pointer(e)) && within(outside?.()?.getBoundingClientRect(), pointer(e))
+  const onDragEnd = (e: DragEndEvent) => {
+    onOverOutside?.(false)
+    if (onDropOut && overOutside(e)) {
+      onDropOut(String(e.active.id))
+      return
+    }
+    const from = ids.indexOf(String(e.active.id))
+    const to = e.over ? ids.indexOf(String(e.over.id)) : -1
     if (from >= 0 && to >= 0 && from !== to) onReorder(arrayMove(ids, from, to))
   }
   return (
-    <DndContext sensors={sensors} collisionDetection={collision} onDragEnd={onDragEnd}>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={collision}
+      onDragMove={e => onOverOutside?.(overOutside(e))}
+      onDragEnd={onDragEnd}
+      onDragCancel={() => onOverOutside?.(false)}
+    >
       <SortableContext items={ids} strategy={horizontalListSortingStrategy}>
         {children}
       </SortableContext>
