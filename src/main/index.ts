@@ -192,6 +192,8 @@ async function readSavedConfig(): Promise<AppConfig> {
     ...(saved.order ? { order: saved.order } : {}),
     ...(saved.oneTabPerProject === false ? { oneTabPerProject: false } : {}),
     ...(saved.workClaudeDir ? { workClaudeDir: saved.workClaudeDir } : {}),
+    ...(typeof saved.defaultAgent === 'string' ? { defaultAgent: saved.defaultAgent } : {}),
+    ...(saved.projectAgents && typeof saved.projectAgents === 'object' ? { projectAgents: saved.projectAgents } : {}),
   }
 }
 
