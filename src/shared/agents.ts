@@ -11,7 +11,7 @@
 
 import { claudeTranscriptParser } from './claudetranscript'
 import { codexTranscriptParser } from './codextranscript'
-import { readClaudeMode } from './ptyinput'
+import { pasteText, readClaudeMode } from './ptyinput'
 import type { TranscriptSource } from './transcript'
 import type { AppConfig, TerminalStatus } from './types'
 
@@ -113,6 +113,12 @@ export type AgentDefinition = {
    * or undefined when it can't be read. None: the rich view shows the transcript's mode alone.
    */
   modeOnScreen?: (rows: string[]) => string | undefined
+  /**
+   * What its TUI is typed to take a message with images: the text and the images' paths, as the
+   * paste or pastes it turns into the message's attachments, with no Enter after them. None: no
+   * images from the rich view.
+   */
+  imagePaste?: (text: string, paths: string[]) => string
 }
 
 /**
@@ -174,6 +180,10 @@ export const CLAUDE_CODE: AgentDefinition = {
     parser: claudeTranscriptParser,
   },
   modeOnScreen: readClaudeMode,
+  // Claude Code (2.1.332) takes each line of a paste that is an image file's path, spaces and all,
+  // as an image of the message. A path pasted on its own, then the text, comes out the same, but
+  // an Enter in the same write as the paste is lost while it reads the files (`Pasting…`).
+  imagePaste: (text, paths) => pasteText([text, ...paths].filter(Boolean).join('\n')),
 }
 
 /** Each folder as its own `--add-dir`, for a CLI whose flag takes one folder and repeats. */
@@ -270,6 +280,9 @@ export const CODEX: AgentDefinition = {
   },
   headless: prompt => ['exec', prompt],
   instructions: 'AGENTS.md',
+  // Codex (0.176.0) takes a paste that is one image file's path as an image of the message, quoted
+  // when it has a space; a path among other lines of a paste stays text.
+  imagePaste: (text, paths) => [...paths.map(p => pasteText(/\s/.test(p) ? `"${p}"` : p)), text ? pasteText(text) : ''].join(''),
   // The rollout is the session's transcript: `<CODEX_HOME>/sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl`,
   // the id being the one the app found it by.
   transcript: {

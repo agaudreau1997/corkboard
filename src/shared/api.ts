@@ -235,6 +235,11 @@ export type CorkboardApi = {
     /** This window stops showing it; the file is no longer followed once no window shows it. */
     unwatch(sessionId: string): Promise<void>
   }
+  /** Images attached to a message to a session (src/main/attachments.ts). */
+  attachments: {
+    /** Writes an image (PNG, JPEG, GIF or WebP, at most 1 MB) where agents can read it; answers its path. */
+    save(bytes: Uint8Array): Promise<string>
+  }
   windows: {
     /** Moves a project into a window of its own, at a place; one already out has its window brought up. */
     popOutProject(place: ProjectPlace): Promise<void>

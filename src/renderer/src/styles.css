@@ -3802,6 +3802,50 @@ select.quiet {
   color: var(--text-2);
 }
 
+/* The images attached to the message, above it: a thumbnail each, with its × to take it off. */
+.composer .attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.composer .thumb {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-3);
+}
+
+.composer .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.composer .thumb button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.composer .thumb button svg {
+  width: 10px;
+  height: 10px;
+}
+
 /* The session's permission mode, in the footer's words: a click switches it, as Shift+Tab does. */
 .composer .mode {
   flex: none;

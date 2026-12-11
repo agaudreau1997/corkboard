@@ -12,6 +12,7 @@
 // e.g. dist/linux-unpacked/corkboard after `npm run dist:linux`.
 
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -155,6 +156,8 @@ writeFileSync(
 writeFileSync(path.join(standInMod, 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./hooks.ts'] }, null, 2))
 writeFileSync(path.join(standInMod, 'hooks', 'hooks.ts'), 'export function register() {}\n')
 const transcriptsDir = path.join(scratch, 'transcripts')
+// Where images attached to a message in the Conversation view are written for the agent.
+const attachDir = path.join(scratch, 'attachments')
 const fakeScript = path.join(scratch, 'fake-claude.mjs')
 writeFileSync(
   fakeScript,
@@ -609,6 +612,33 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     check(!!(await until(async () => (await model.textContent()) === 'Sonnet 4.5 · medium effort')), `the model and its effort show once a reply names them (${await model.textContent()})`)
     appendFileSync(file, reply(31, 'claude-opus-5-5', 'high'))
     check(!!(await until(async () => (await model.textContent()) === 'Opus 5.5 · high effort')), `and follow a /model and an /effort (${await model.textContent()})`)
+    // An image pasted: written where the agent reads it, shown as a thumbnail, and sent as its
+    // path on a line of the message's paste, which Claude Code turns into an image of the message.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')
+    const pasteImage = () =>
+      box.evaluate((el, b64) => {
+        const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+        const data = new DataTransfer()
+        data.items.add(new File([bytes], 'shot.png', { type: 'image/png' }))
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }, png.toString('base64'))
+    const thumbs = composer.locator('.attached .thumb')
+    await pasteImage()
+    check(!!(await until(async () => (await thumbs.count()) === 1)), 'a pasted image shows as a thumbnail in the composer')
+    await thumbs.getByRole('button', { name: 'Remove the image' }).click()
+    check(!!(await until(async () => (await thumbs.count()) === 0)), 'and its × takes it off before sending')
+    await pasteImage()
+    check(!!(await until(async () => (await thumbs.count()) === 1)), 'pasted again')
+    const attachedFile = path.join(attachDir, createHash('sha256').update(png).digest('hex').slice(0, 16) + '.png')
+    check(existsSync(attachedFile) && readFileSync(attachedFile).equals(png), `the image is written for the agent (${attachedFile})`)
+    const before2 = sent()
+    await box.click()
+    await page.keyboard.type('what is this')
+    await page.keyboard.press('Enter')
+    check(
+      !!(await until(() => sent().slice(before2.length) === `\x1b[200~what is this\n${attachedFile}\x1b[201~\r`)) && (await thumbs.count()) === 0,
+      `Enter sends the text and the image's path as one paste, then Enter (${JSON.stringify(sent().slice(before2.length))})`,
+    )
     await box.click()
     await page.keyboard.press('/')
     check(
@@ -852,6 +882,7 @@ const launchApp = () => electron.launch({
     CORKBOARD_CLAUDE_PROJECTS_DIR: path.join(scratch, 'claude-projects'),
     // Where the rich view looks for a session's transcript, which the stand-in `claude` writes.
     CORKBOARD_TRANSCRIPTS_DIR: transcriptsDir,
+    CORKBOARD_ATTACH_DIR: attachDir,
     CORKBOARD_CLAUDE_JSON: claudeJson,
     CORKBOARD_DESKTOP_POLL_MS: '300',
     // Never looks for Corkboard updates, even as a packaged app.

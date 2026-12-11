@@ -112,6 +112,9 @@ const api: CorkboardApi = {
     watch: (sessionId, agent) => invoke('transcript:watch', sessionId, agent),
     unwatch: sessionId => invoke('transcript:unwatch', sessionId),
   },
+  attachments: {
+    save: bytes => invoke('attachments:save', bytes),
+  },
   windows: {
     popOutProject: place => invoke('windows:popOutProject', place),
     dockProject: id => invoke('windows:dockProject', id),

@@ -41,9 +41,11 @@ import {
 import { agentOf } from '@shared/agents'
 import type { IconName } from '@shared/icons'
 import { answerKey, askEvidence, type AskMenu, type AskOption, KEYS, pasteInput, readAskMenu } from '@shared/ptyinput'
+import { IMAGE_TYPES, sniffImage } from '@shared/images'
 import { modeName, modelLine } from '@shared/sessionsettings'
 import { EventLog, type SessionSettings, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
+import { imageFiles, prepareImage } from '../images'
 import { onScreen, screenRows } from '../screens'
 import { api, useStore } from '../state'
 import { MoveLine, SessionCardsBar } from './ConversationCards'
@@ -326,10 +328,29 @@ function useScreenMode(id: string, read: ((rows: string[]) => string | undefined
 /** A message typed and not sent yet, per session: kept while another view shows. */
 const drafts = new Map<string, string>()
 
+/** An image attached to a message: the file the agent is given, and its thumbnail. */
+type Attached = { path: string; url: string }
+
+/** The images attached to a message not sent yet, per session, as `drafts` keeps its text. */
+const attachedDrafts = new Map<string, Attached[]>()
+
+/** How long a TUI gets to take a message's images before the Enter that sends it, at most. */
+const PASTING_MS = 3000
+
 /**
- * The foot of the column: a message box that types into the session's terminal, with the agent and
- * how it stands. Off, saying why, once the session ended or while its terminal is at its shell.
+ * Sends the Enter of a message whose images were just pasted, once the agent has read them: Claude
+ * Code says `Pasting…` while it does, and loses an Enter that comes then. Read off the screen, with
+ * a moment's wait first and a limit; an Enter lost all the same leaves the message in the TUI's box.
  */
+async function enterWhenPasted(id: string): Promise<void> {
+  const until = Date.now() + PASTING_MS
+  await new Promise(r => setTimeout(r, 250))
+  while (Date.now() < until && (screenRows(id) ?? []).slice(-12).some(r => r.includes('Pasting…'))) {
+    await new Promise(r => setTimeout(r, 100))
+  }
+  api.pty.write(id, KEYS.enter)
+}
+
 type ComposerProps = {
   info: PtyInfo
   status: TerminalStatus | undefined
@@ -338,10 +359,39 @@ type ComposerProps = {
   onTerminal: () => void
 }
 
+/**
+ * The foot of the column: a message box that types into the session's terminal, with the agent and
+ * how it stands. Off, saying why, once the session ended or while its terminal is at its shell.
+ * Images pasted or dropped into it go with the message, for an agent that can be given them.
+ */
 function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) {
   const agent = agentOf(info.agent)
   const [text, setText] = useState(() => drafts.get(info.id) ?? '')
+  const [attached, setAttached] = useState<Attached[]>(() => attachedDrafts.get(info.id) ?? [])
+  const [note, setNote] = useState<string>()
   const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (attached.length) attachedDrafts.set(info.id, attached)
+    else attachedDrafts.delete(info.id)
+  }, [info.id, attached])
+  /** Writes pasted or dropped images where the agent can read them, and attaches them. */
+  const addImages = async (files: File[]) => {
+    if (!agent.imagePaste) {
+      setNote(`${agent.name} can't be given images from here: paste them in its Terminal.`)
+      return
+    }
+    setNote(undefined)
+    try {
+      for (const file of files) {
+        const { bytes } = await prepareImage(file)
+        const path = await api.attachments.save(bytes)
+        const url = `data:${IMAGE_TYPES[sniffImage(bytes) ?? 'png']};base64,${toBase64(bytes)}`
+        setAttached(now => (now.some(a => a.path === path) ? now : [...now, { path, url }]))
+      }
+    } catch (error) {
+      setNote((error as Error).message)
+    }
+  }
   const box = useRef<HTMLTextAreaElement>(null)
   const runs = !ended && agentRuns(status)
   // The screen's mode, which a Shift+Tab reaches at once; else the transcript's, a turn behind.
@@ -355,13 +405,18 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
   }
   const key = (data: string) => runs && api.pty.write(info.id, data)
   const send = () => {
-    if (!runs || !text.trim()) return
+    if (!runs || (!text.trim() && !attached.length)) return
     // An ask's menu takes what is typed as its answer: the message waits until it is answered.
     if (status === 'permission' || readAskMenu(screenRows(info.id) ?? [])) {
       setHeld(true)
       return
     }
-    api.pty.write(info.id, pasteInput(text))
+    if (attached.length && agent.imagePaste) {
+      api.pty.write(info.id, agent.imagePaste(text.trim() ? text : '', attached.map(a => a.path)))
+      void enterWhenPasted(info.id)
+      setAttached([])
+    } else api.pty.write(info.id, pasteInput(text))
+    setNote(undefined)
     edit('')
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -402,7 +457,26 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
           send()
           box.current?.focus()
         }}
+        onDragOver={e => runs && e.dataTransfer.types.includes('Files') && e.preventDefault()}
+        onDrop={e => {
+          const files = imageFiles(e.dataTransfer)
+          if (!runs || !files.length) return
+          e.preventDefault()
+          void addImages(files)
+        }}
       >
+        {attached.length > 0 && (
+          <div className="attached" role="list" aria-label="Images to send">
+            {attached.map(a => (
+              <span key={a.path} className="thumb" role="listitem" title={a.path}>
+                <img src={a.url} alt="" />
+                <button type="button" aria-label="Remove the image" title="Remove the image" onClick={() => setAttached(now => now.filter(b => b.path !== a.path))}>
+                  <Icon name="close" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           ref={box}
           aria-label={`Message to ${agent.name}`}
@@ -412,6 +486,12 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
           disabled={!runs}
           onChange={e => edit(e.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={e => {
+            const files = imageFiles(e.clipboardData)
+            if (!files.length) return
+            e.preventDefault()
+            void addImages(files)
+          }}
         />
         <div className="row">
           <i className={`term-status ${ended ? 'exited' : runs ? status : 'shell'}`} aria-hidden />
@@ -427,6 +507,10 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
           {held ? (
             <span className="why" role="status">
               Answer the ask first: the message waits here.
+            </span>
+          ) : note && runs ? (
+            <span className="why" role="status">
+              {note}
             </span>
           ) : ended ? (
             <span className="why">The session ended: nothing more goes to it.</span>
@@ -454,7 +538,7 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
               {modeName(mode)}
             </button>
           )}
-          <button type="submit" className="send" aria-label="Send" title="Send (Enter); Shift+Enter for a new line" disabled={!runs || !text.trim()}>
+          <button type="submit" className="send" aria-label="Send" title="Send (Enter); Shift+Enter for a new line" disabled={!runs || (!text.trim() && !attached.length)}>
             <Icon name="arrow-up" />
           </button>
         </div>
@@ -675,4 +759,11 @@ const MARKDOWN_PARTS: Components = {
       {children}
     </a>
   ),
+}
+
+/** Bytes as base64, for an image's thumbnail (the page shows `data:` images, not `blob:` ones). */
+function toBase64(bytes: Uint8Array): string {
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(text)
 }

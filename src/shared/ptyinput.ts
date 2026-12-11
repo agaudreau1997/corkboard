@@ -30,8 +30,13 @@ export const KEYS = {
  * character, so nothing in it can end the paste early or act as a key; line ends become `\n`.
  */
 export function pasteInput(text: string): string {
+  return pasteText(text) + KEYS.enter
+}
+
+/** Text as one bracketed paste, with no Enter after it (`pasteInput` says what is taken out). */
+export function pasteText(text: string): string {
   const clean = text.replace(/\r\n?/g, '\n').replace(/\x1b/g, '')
-  return `\x1b[200~${clean}\x1b[201~${KEYS.enter}`
+  return `\x1b[200~${clean}\x1b[201~`
 }
 
 /** One option of a permission menu, as the screen shows it. */
