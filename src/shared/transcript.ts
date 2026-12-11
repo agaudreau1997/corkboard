@@ -220,6 +220,10 @@ export type SessionSettings = {
    * `plan`, `auto`, ...; Codex's collaboration mode, `default` or `plan`.
    */
   mode?: string
+  /** The model's id, as the agent sends it (`claude-opus-5-5`, `gpt-6-luna`). */
+  model?: string
+  /** How hard the model thinks, in the agent's words (`medium`, `high`, `xhigh`). */
+  effort?: string
 }
 
 /** The session's settings: one event, its id always `settings`, the latest replacing the one before. */

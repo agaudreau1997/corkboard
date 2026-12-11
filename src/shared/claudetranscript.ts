@@ -23,6 +23,9 @@
 //   "auto"}`, written as the session starts and again with each turn's bookkeeping) and on the
 //   person's lines (`permissionMode`). A switch with Shift+Tab writes nothing until the next turn
 //   (tried with 2.1.332): the view reads the TUI's footer for it (`readClaudeMode`).
+// - The model and the thinking effort are on each of the main thread's assistant lines
+//   (`message.model`, and `effort` beside it), so `/model` and `/effort` show with the next reply.
+//   An API error's line names a `<synthetic>` model, which isn't one.
 
 import type { ToolEvent, ToolKind, ToolPermission, TranscriptEvent, TranscriptParser } from './transcript'
 import { capLines, firstLine, LineSplitter, SettingsTracker } from './transcript'
@@ -45,8 +48,9 @@ type Line = {
   isCompactSummary?: unknown
   isVisibleInTranscriptOnly?: unknown
   isApiErrorMessage?: unknown
+  effort?: unknown
   origin?: { kind?: unknown }
-  message?: { content?: unknown }
+  message?: { content?: unknown; model?: unknown }
   toolUseResult?: unknown
   permissionDecision?: { decision?: unknown; source?: unknown }
   permissionMode?: unknown
@@ -259,6 +263,9 @@ export function claudeTranscriptParser(): TranscriptParser {
       out.push({ id: idOf(line, 0), ...atOf(line), t: 'error', text: firstLine(text, 300) })
       return
     }
+    const model = str(line.message?.model)
+    const changed = settings.set({ model: model.startsWith('<') ? undefined : model, effort: str(line.effort) })
+    if (changed) out.push(changed)
     content.forEach((block, i) => {
       if (block.type === 'text' && str(block.text).trim()) {
         out.push({ id: idOf(line, i), ...atOf(line), t: 'text', text: str(block.text) })

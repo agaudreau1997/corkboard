@@ -41,7 +41,7 @@ import {
 import { agentOf } from '@shared/agents'
 import type { IconName } from '@shared/icons'
 import { answerKey, askEvidence, type AskMenu, type AskOption, KEYS, pasteInput, readAskMenu } from '@shared/ptyinput'
-import { modeName } from '@shared/sessionsettings'
+import { modeName, modelLine } from '@shared/sessionsettings'
 import { EventLog, type SessionSettings, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { onScreen, screenRows } from '../screens'
@@ -346,6 +346,7 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
   const runs = !ended && agentRuns(status)
   // The screen's mode, which a Shift+Tab reaches at once; else the transcript's, a turn behind.
   const mode = useScreenMode(info.id, agent.modeOnScreen, runs) ?? settings?.mode
+  const model = modelLine(settings)
   const edit = (value: string) => {
     setText(value)
     setHeld(false)
@@ -417,6 +418,11 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
           <span className="who">
             {agent.name} · {ended ? 'ended' : STATUS_TEXT[runs ? status! : 'shell']}
           </span>
+          {model && (
+            <span className="model" title="The model and its thinking effort, as the session's last reply was made">
+              {model}
+            </span>
+          )}
           <span className="gap" />
           {held ? (
             <span className="why" role="status">

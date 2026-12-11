@@ -601,6 +601,14 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     check(!!(await until(async () => (await mode.textContent()) === 'accept edits')), `and the new mode shows as the footer changes (${await mode.textContent()})`)
     await mode.click()
     check(!!(await until(() => sent().endsWith('\x1b[Z\x1b[Z\x1b[Z'))), 'a click on the mode switches it too')
+    // The model and its effort, from the replies: none until one names them, then the latest.
+    const model = composer.locator('.model')
+    check((await model.count()) === 0, 'no model shows before a reply names one')
+    const reply = (n, m, effort) => line(n, { type: 'assistant', message: { role: 'assistant', model: m, content: [{ type: 'text', text: `Reply ${n}.` }] }, effort })
+    appendFileSync(file, reply(30, 'claude-sonnet-4-5-20250929', 'medium'))
+    check(!!(await until(async () => (await model.textContent()) === 'Sonnet 4.5 · medium effort')), `the model and its effort show once a reply names them (${await model.textContent()})`)
+    appendFileSync(file, reply(31, 'claude-opus-5-5', 'high'))
+    check(!!(await until(async () => (await model.textContent()) === 'Opus 5.5 · high effort')), `and follow a /model and an /effort (${await model.textContent()})`)
     await box.click()
     await page.keyboard.press('/')
     check(

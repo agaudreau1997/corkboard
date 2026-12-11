@@ -22,8 +22,9 @@
 //   read as an interrupt note, carefully, and nothing else is assumed of it.
 // - The session's folder, for paths shown from it, is the first line's `cwd`.
 // - `thread_settings_applied` (as the session starts, and when a turn's settings change) holds the
-//   collaboration mode (`default` or `plan`, which Shift+Tab switches) as the session's mode. A
-//   switch is written with the next turn, not as it is made.
+//   collaboration mode (`default` or `plan`, which Shift+Tab switches) as the session's mode, the
+//   model, and its reasoning effort (none when it is the model's default). A switch is written with
+//   the next turn, not as it is made.
 
 import type { ToolEvent, TranscriptEvent, TranscriptParser } from './transcript'
 import { capLines, firstLine, LineSplitter, SettingsTracker } from './transcript'
@@ -188,7 +189,13 @@ export function codexTranscriptParser(): TranscriptParser {
         const thread = obj(p.thread_settings)
         const dir = str(thread?.cwd)
         if (dir) cwd = dir
-        const changed = settings.set({ mode: str(obj(thread?.collaboration_mode)?.mode) })
+        const collaboration = obj(thread?.collaboration_mode)
+        const chosen = obj(collaboration?.settings)
+        const changed = settings.set({
+          mode: str(collaboration?.mode),
+          model: str(thread?.model) || str(chosen?.model),
+          effort: str(chosen?.reasoning_effort) || str(thread?.reasoning_effort),
+        })
         if (changed) out.push(changed)
         return
       }

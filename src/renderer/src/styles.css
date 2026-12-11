@@ -3789,6 +3789,15 @@ select.quiet {
   flex: 1;
 }
 
+/* The model and its effort, after the agent and its status. */
+.composer .row .model {
+  white-space: nowrap;
+}
+
+.composer .row .model::before {
+  content: '· ';
+}
+
 .composer .row .why {
   color: var(--text-2);
 }

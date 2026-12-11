@@ -11,7 +11,7 @@ import { CLAUDE_CODE, CODEX } from '../src/shared/agents'
 import { claudeTranscriptParser } from '../src/shared/claudetranscript'
 import { codexTranscriptParser } from '../src/shared/codextranscript'
 import { readClaudeMode } from '../src/shared/ptyinput'
-import { modeName } from '../src/shared/sessionsettings'
+import { modeName, modelLine, modelName } from '../src/shared/sessionsettings'
 import { EventLog, type TranscriptEvent } from '../src/shared/transcript'
 
 const screen = (name: string) => readFileSync(path.join(__dirname, 'fixtures', name), 'utf8').split('\n')
@@ -77,7 +77,7 @@ describe("Claude Code's permission mode", () => {
 describe("Codex's mode", () => {
   it("is its collaboration mode, from the thread's settings", () => {
     const fixture = readFileSync(path.join(__dirname, 'fixtures', 'codex-rollout.jsonl'), 'utf8')
-    expect(settingsOf(codexTranscriptParser().push(fixture))).toEqual([{ id: 'settings', t: 'settings', mode: 'default' }])
+    expect(settingsOf(codexTranscriptParser().push(fixture)).map(e => e.mode)).toEqual(['default'])
     const plan = {
       timestamp: '2026-12-11T04:08:33.725Z',
       ordinal: 10,
@@ -86,8 +86,86 @@ describe("Codex's mode", () => {
     }
     const parser = codexTranscriptParser()
     parser.push(fixture)
-    expect(settingsOf(parser.push(lines(plan)))).toEqual([{ id: 'settings', t: 'settings', mode: 'plan' }])
+    expect(settingsOf(parser.push(lines(plan)))).toEqual([{ id: 'settings', t: 'settings', mode: 'plan', model: 'gpt-6-luna' }])
     expect(CODEX.modeOnScreen).toBeUndefined()
+  })
+})
+
+/** An assistant line of the main thread, as 2.1.332 writes one (the fields that matter here). */
+const REPLY = (model: string, effort: string, n: number, more: object = {}) => ({
+  parentUuid: `u${n}`,
+  isSidechain: false,
+  message: { model, id: `msg_${n}`, type: 'message', role: 'assistant', content: [{ type: 'text', text: 'hi' }], stop_reason: null },
+  requestId: `req_${n}`,
+  type: 'assistant',
+  uuid: `a${n}`,
+  timestamp: '2026-12-11T17:19:21.788Z',
+  effort,
+  perTurnEffort: effort,
+  requestedModel: model,
+  userType: 'external',
+  entrypoint: 'cli',
+  sessionId: SID,
+  version: '2.1.332',
+  ...more,
+})
+
+describe("Claude Code's model and effort", () => {
+  it("are read from the main thread's replies, and follow /model and /effort", () => {
+    const parser = claudeTranscriptParser()
+    expect(settingsOf(parser.push(lines(MODE_LINE, REPLY('claude-haiku-5-5', 'medium', 1))))).toEqual([
+      { id: 'settings', t: 'settings', mode: 'auto' },
+      { id: 'settings', t: 'settings', mode: 'auto', model: 'claude-haiku-5-5', effort: 'medium' },
+    ])
+    expect(settingsOf(parser.push(lines(REPLY('claude-haiku-5-5', 'medium', 2))))).toEqual([])
+    expect(settingsOf(parser.push(lines(REPLY('claude-opus-5-5', 'xhigh', 3))))).toEqual([
+      { id: 'settings', t: 'settings', mode: 'auto', model: 'claude-opus-5-5', effort: 'xhigh' },
+    ])
+  })
+
+  it("leave out a subagent's model and an API error's", () => {
+    const parser = claudeTranscriptParser()
+    parser.push(lines(REPLY('claude-opus-5-5', 'high', 1)))
+    expect(settingsOf(parser.push(lines(REPLY('claude-haiku-5-5', 'low', 2, { isSidechain: true }))))).toEqual([])
+    const error = REPLY('<synthetic>', '', 3, { isApiErrorMessage: true })
+    expect(settingsOf(parser.push(lines(error)))).toEqual([])
+  })
+})
+
+describe("Codex's model and effort", () => {
+  it("are the thread's settings: its model, and an effort only when one was chosen", () => {
+    const fixture = readFileSync(path.join(__dirname, 'fixtures', 'codex-rollout.jsonl'), 'utf8')
+    expect(settingsOf(codexTranscriptParser().push(fixture)).at(-1)).toEqual({ id: 'settings', t: 'settings', mode: 'default', model: 'gpt-6-luna' })
+    const high = {
+      timestamp: '2026-12-11T04:08:33.725Z',
+      ordinal: 30,
+      type: 'event_msg',
+      payload: { type: 'thread_settings_applied', thread_settings: { model: 'gpt-6-luna', collaboration_mode: { mode: 'default', settings: { model: 'gpt-6-luna', reasoning_effort: 'high' } } } },
+    }
+    expect(settingsOf(codexTranscriptParser().push(lines(high)))).toEqual([{ id: 'settings', t: 'settings', mode: 'default', model: 'gpt-6-luna', effort: 'high' }])
+  })
+})
+
+describe('modelName', () => {
+  it('names a model as people do', () => {
+    expect(modelName('claude-opus-5-5')).toBe('Opus 5.5')
+    expect(modelName('claude-haiku-5-5')).toBe('Haiku 5.5')
+    expect(modelName('claude-sonnet-4-5-20250929')).toBe('Sonnet 4.5')
+    expect(modelName('claude-opus-4-20250514')).toBe('Opus 4')
+    expect(modelName('claude-3-5-haiku-20241022')).toBe('Haiku 3.5')
+    expect(modelName('claude-3-opus-20240229')).toBe('Opus 3')
+    expect(modelName('claude-opus-5-5[1m]')).toBe('Opus 5.5')
+    expect(modelName('us.anthropic.claude-sonnet-4-5-20250929-v1:0')).toBe('Sonnet 4.5')
+    expect(modelName('claude-sonnet-4-5@20250929')).toBe('Sonnet 4.5')
+    expect(modelName('gpt-6-luna')).toBe('GPT-6-Luna')
+    expect(modelName('some-model')).toBe('some-model')
+  })
+
+  it('goes with the effort in the row', () => {
+    expect(modelLine({ model: 'claude-opus-5-5', effort: 'high' })).toBe('Opus 5.5 · high effort')
+    expect(modelLine({ model: 'gpt-6-luna' })).toBe('GPT-6-Luna')
+    expect(modelLine({ mode: 'plan' } as object)).toBe('')
+    expect(modelLine(undefined)).toBe('')
   })
 })
 
