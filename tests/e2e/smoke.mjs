@@ -1629,8 +1629,10 @@ try {
   await storyItem.hover()
   await itemNamed('Crew').click()
   check(
-    !!(await until(() => selIds.slice(0, 2).every(id => existsSync(selFile(id, STORY)) && readFileSync(selFile(id, STORY), 'utf8').includes('list: crew')))) &&
-      selIds.slice(0, 2).every(id => !existsSync(selFile(id))),
+    // A move writes the card on its new board before it deletes the old file: wait for both.
+    !!(await until(() =>
+      selIds.slice(0, 2).every(id => existsSync(selFile(id, STORY)) && readFileSync(selFile(id, STORY), 'utf8').includes('list: crew') && !existsSync(selFile(id))),
+    )),
     `Move ▾ › Another board moves every selected card to that board's list (${STORY.title} › Crew)`,
   )
   // A selection in a child board's preview: the bar counts it with the board's, Escape clears both.
