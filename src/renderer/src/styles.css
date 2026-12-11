@@ -4391,6 +4391,9 @@ select.quiet {
 }
 
 .set-nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   padding: 6px 10px;
   border: 0;
   border-radius: 7px;
@@ -4398,6 +4401,13 @@ select.quiet {
   color: var(--text-2);
   font-size: 13px;
   text-align: left;
+}
+
+.set-nav button svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
 }
 
 .set-nav button:hover {

@@ -17,6 +17,7 @@ import { agentCapabilities, AGENTS, agentOf, instructionsFiles, type AgentDefini
 import { AGENTS_GUIDE_FILE, BOARD_GUIDE_FILE } from '@shared/boardguide'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
+import type { IconName } from '@shared/icons'
 import { isTicketUrl } from '@shared/project'
 import { localRepoKey, repoDefs, repoMeta, rowName, savedRun } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
@@ -33,6 +34,7 @@ import type {
   ProjectTheme,
 } from '@shared/types'
 import { actions, api, flatten, useStore, type SettingsSection } from '../state'
+import { Icon } from './Icon'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
 import { ThemeColors, ThemeTiles } from './ThemeEditor'
@@ -296,25 +298,26 @@ function OverridesWarning({ names }: { names: string[] }) {
 
 /* ---- the window ---------------------------------------------------------------------------- */
 
-export type NavItem = { section: SettingsSection; label: string }
+/** A section in the nav: its name, and the icon before it. */
+export type NavItem = { section: SettingsSection; label: string; icon: IconName }
 
 export const APP_NAV: NavItem[] = [
-  { section: 'general', label: 'General' },
-  { section: 'agents', label: 'Agents' },
-  { section: 'notifications', label: 'Notifications' },
+  { section: 'general', label: 'General', icon: 'gear' },
+  { section: 'agents', label: 'Agents', icon: 'prompt' },
+  { section: 'notifications', label: 'Notifications', icon: 'bell' },
 ]
 export const PROJECT_NAV: NavItem[] = [
-  { section: 'project', label: 'General' },
-  { section: 'colours', label: 'Colours' },
-  { section: 'agent', label: 'Agent' },
-  { section: 'work', label: 'Work mode' },
+  { section: 'project', label: 'General', icon: 'briefcase' },
+  { section: 'colours', label: 'Colours', icon: 'palette' },
+  { section: 'agent', label: 'Agent', icon: 'prompt' },
+  { section: 'work', label: 'Work mode', icon: 'briefcase' },
 ]
 export const BOARD_NAV: NavItem[] = [
-  { section: 'board', label: 'General' },
-  { section: 'repos', label: 'Code repos' },
-  { section: 'run', label: 'Run' },
-  { section: 'lists', label: 'Lists' },
-  { section: 'flow', label: 'Flow and prompts' },
+  { section: 'board', label: 'General', icon: 'board' },
+  { section: 'repos', label: 'Code repos', icon: 'branch' },
+  { section: 'run', label: 'Run', icon: 'play' },
+  { section: 'lists', label: 'Lists', icon: 'lists' },
+  { section: 'flow', label: 'Flow and prompts', icon: 'arrow-right' },
 ]
 
 export function SettingsWindow({ section: opened, project: projectId, board: boardPath }: { section: SettingsSection; project?: string; board?: string }) {
@@ -376,6 +379,7 @@ export function SettingsWindow({ section: opened, project: projectId, board: boa
             setSection(item.section)
           }}
         >
+          <Icon name={item.icon} />
           {item.label}
         </button>
       ))}
