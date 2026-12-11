@@ -11,7 +11,7 @@
 
 import type { AppConfig, TerminalStatus } from './types'
 
-export type AgentId = 'claude'
+export type AgentId = 'claude' | 'agy'
 
 /** The app's MCP server, as a session is handed it: a config file, or its URL and token. */
 export type SessionMcp = {
@@ -139,7 +139,34 @@ export const CLAUDE_CODE: AgentDefinition = {
   instructions: 'CLAUDE.md',
 }
 
-export const AGENTS: AgentDefinition[] = [CLAUDE_CODE]
+/** Each folder as its own `--add-dir`, for a CLI whose flag takes one folder and repeats. */
+function eachDir(dirs: (string | undefined)[]): string[] {
+  return dirs.flatMap(d => (d ? ['--add-dir', d] : []))
+}
+
+/**
+ * Antigravity's CLI (`agy`, read from 1.5.28). It takes the prompt with `-i` (an interactive session
+ * that starts with it) and each folder with its own `--add-dir`. It can't be given a session id or
+ * a name: it writes `conversations/<uuid>.db` as it starts, which the app watches for
+ * (src/main/sessionfind.ts), and `--conversation <uuid>` opens it again. No MCP server for one
+ * session: `--settings` refuses `mcpServers`, and `agy mcp add` writes the user's own config, so its
+ * prompt gives the file rules. It sets no terminal title, keeps one login in `~/.gemini` (no folder
+ * to point elsewhere), asks its own trust question for the folder it starts in, and reads
+ * `AGENTS.md` (and `GEMINI.md`).
+ */
+export const ANTIGRAVITY: AgentDefinition = {
+  id: 'agy',
+  name: 'Antigravity',
+  bin: 'agy',
+  binVar: 'CORKBOARD_AGY_BIN',
+  start: o => [o.bin, ...eachDir([o.boardDir, ...(o.dirs ?? [])]), '-i', o.prompt],
+  sessionId: 'found',
+  resume: o => [o.bin, ...eachDir(o.dirs ?? []), '--conversation', o.sessionId],
+  headless: prompt => ['-p', prompt],
+  instructions: 'AGENTS.md',
+}
+
+export const AGENTS: AgentDefinition[] = [CLAUDE_CODE, ANTIGRAVITY]
 
 /** An agent by id; an unknown one, or none (a session an older build recorded), is Claude Code. */
 export function agentOf(id?: string): AgentDefinition {

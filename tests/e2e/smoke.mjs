@@ -12,7 +12,7 @@
 // e.g. dist/linux-unpacked/corkboard after `npm run dist:linux`.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -207,6 +207,46 @@ writeFileSync(
     : `#!/bin/bash\nexec ${shQuote(process.execPath)} ${shQuote(fakeScript)} "$@"\n`,
 )
 chmodSync(fakeClaude, 0o755)
+// A stand-in for another agent's CLI (Antigravity's `agy`, Codex's `codex`): it records its argv,
+// answers `--version`, and writes the session file the real one writes as it starts, under the
+// folder its seam names, which the app reads the session's id from. It isn't there to begin with,
+// so the app finds Claude Code alone: `installOtherAgent` puts it in place for the checks that
+// want a second agent, and `removeOtherAgent` takes it away again.
+const agentLog = path.join(scratch, 'agent-calls.txt')
+const agentCalls = name => (existsSync(agentLog) ? readFileSync(agentLog, 'utf8').split('\n--\n').filter(Boolean) : [])
+  .map(c => c.split('\0').slice(0, -1))
+  .filter(c => c[0] === name && c[1] !== '--version')
+  .map(c => c.slice(1))
+const agyHome = path.join(scratch, 'agy-home')
+const fakeAgentScript = path.join(scratch, 'fake-agent.mjs')
+writeFileSync(
+  fakeAgentScript,
+  [
+    "import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'",
+    "import { randomUUID } from 'node:crypto'",
+    "import nodePath from 'node:path'",
+    'const [name, ...argv] = process.argv.slice(2)',
+    `appendFileSync(${JSON.stringify(agentLog)}, [name, ...argv].map(a => a + '\\0').join('') + '\\n--\\n')`,
+    "if (argv[0] === '--version') { console.log(name === 'agy' ? '1.5.28' : 'codex-cli 0.176.0'); process.exit(0) }",
+    "if (name === 'agy' && !argv.includes('--conversation')) {",
+    "  const dir = nodePath.join(process.env.CORKBOARD_AGY_HOME, 'conversations')",
+    '  mkdirSync(dir, { recursive: true })',
+    "  writeFileSync(nodePath.join(dir, randomUUID() + '.db'), '')",
+    '}',
+    "console.log(`FAKE ${name} in ${process.cwd()}`)",
+  ].join('\n'),
+)
+const fakeAgentBin = name => path.join(scratch, process.platform === 'win32' ? `fake-${name}.ps1` : `fake-${name}`)
+const installOtherAgent = name => {
+  writeFileSync(
+    fakeAgentBin(name),
+    process.platform === 'win32'
+      ? `& ${psQuote(process.execPath)} ${psQuote(fakeAgentScript)} ${name} @args\r\nexit $LASTEXITCODE\r\n`
+      : `#!/bin/bash\nexec ${shQuote(process.execPath)} ${shQuote(fakeAgentScript)} ${name} "$@"\n`,
+  )
+  chmodSync(fakeAgentBin(name), 0o755)
+}
+const removeOtherAgent = name => rmSync(fakeAgentBin(name), { force: true })
 // One Claude turn as the terminal sees it: Claude Code's titles (✳ at its prompt, ◐/◑ flipping
 // while it works), then its prompt until Enter, then the cleared title it leaves on exit.
 const fakeTurn = path.join(scratch, 'fake-turn.mjs')
@@ -339,6 +379,9 @@ const launchApp = () => electron.launch({
     CORKBOARD_COMMIT_DELAY_MS: '600',
     CORKBOARD_SYNC_INTERVAL_MS: '0',
     CORKBOARD_CLAUDE_BIN: fakeClaude,
+    CORKBOARD_AGY_BIN: fakeAgentBin('agy'),
+    CORKBOARD_AGY_HOME: agyHome,
+    CORKBOARD_SESSION_POLL_MS: '200',
     CORKBOARD_MOD_DIR: standInMod,
     CORKBOARD_MCP_PORT: String(mcpPort),
     // The settings' Browse… for the notification program answers the stand-in.
@@ -1658,6 +1701,66 @@ try {
     openPanel.height > 100 && !!fullList && Math.abs(fullList.y + fullList.height - openPanel.y) <= 1,
     'with the terminal panel open, a long list still meets its top edge',
   )
+
+  // ---- a second agent: Antigravity, once this machine has it ----
+  installOtherAgent('agy')
+  const gear = page.locator('.sidebar-head').getByRole('button', { name: "Corkboard settings: this machine's, for every project" })
+  await gear.click()
+  const agyOption = page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).locator('option[value="agy"]')
+  check(!!(await until(async () => (await agyOption.textContent()) === 'Antigravity 1.5.28')), `the settings find agy once it is installed, with its version (${await agyOption.textContent()})`)
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await todoCard.click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
+  const agentMenu = page.locator('.ctx-menu').last()
+  const agentItems = await agentMenu.getByRole('menuitem').allTextContents()
+  check(
+    (await agentMenu.locator('.ctx-heading').textContent()) === 'Claude Code · default' && agentItems.some(t => t.startsWith('With Antigravity')) && agentItems.some(t => t.startsWith('Agents…')),
+    `with a second agent, the menu names the default first, then offers the other and the settings (${agentItems.join(' / ')})`,
+  )
+  check(agentItems[0].startsWith('In a terminal'), "the default agent's places keep their place at the top")
+  await agentMenu.getByRole('menuitem', { name: /^With Antigravity/ }).hover()
+  const agyPlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
+  check(agyPlaces.join(' / ') === 'In a terminal', `Antigravity discusses in a terminal only: Claude desktop is Claude Code's (${agyPlaces.join(' / ')})`)
+  await page.locator('.ctx-menu').last().getByRole('menuitem', { name: 'In a terminal' }).click()
+  const agyTalk = await until(() => agentCalls('agy')[0], 15000)
+  check(!!agyTalk && agyTalk[0] === '--add-dir' && agyTalk[1] === path.join(root, MAIN.path) && agyTalk.at(-2) === '-i', `agy starts with the board's folder and its prompt after -i (${agyTalk?.slice(0, 2).join(' ')} … ${agyTalk?.at(-2)})`)
+  const agyPrompt = agyTalk?.at(-1) ?? ''
+  check(agyPrompt.startsWith(`Let's discuss card ${talkId}`) && !agyPrompt.includes('corkboard tools'), 'its prompt is the discussion, with the file rules: agy gets no MCP server')
+  check(!agyTalk?.some(a => ['--mcp-config', '--plugin-dir', '-n', '--session-id'].includes(a)), "and none of Claude Code's options")
+  check(!!(await until(() => /agent: agy/.test(readFileSync(cardFileOf(talkId), 'utf8')))), 'the card records the session as an Antigravity one')
+  // The session's entry on the card (`sessions:`, one `- ` item each), once it has an id.
+  const sessionIdOf = (id, agent) =>
+    readFileSync(cardFileOf(id), 'utf8')
+      .split(/\n {2}- /)
+      .filter(block => block.includes(`agent: ${agent}`))
+      .map(block => /(?:^|\n\s*)id: ([0-9a-f-]{36})/.exec(block)?.[1])
+      .find(Boolean)
+  const agyId = await until(() => sessionIdOf(talkId, 'agy'), 8000)
+  check(!!agyId && existsSync(path.join(agyHome, 'conversations', `${agyId}.db`)), `and gets the id of the conversation agy wrote as it started (${agyId})`)
+  await page.locator(`.card[data-card="${talkId}"]`).click()
+  const agyRow = page.locator('.drawer .session', { has: page.locator('.k-agent', { hasText: 'Antigravity' }) })
+  check(!!(await until(async () => (await agyRow.count()) === 1)), "the drawer's session row names its agent")
+  await agyRow.getByRole('button', { name: 'Resume' }).click()
+  const agyResume = await until(() => agentCalls('agy')[1], 15000)
+  check(agyResume?.slice(-2).join(' ') === `--conversation ${agyId}` && agyResume[0] === '--add-dir', `Resume opens the conversation again in agy (${agyResume?.join(' ')})`)
+  // Antigravity as the app's default: the drawer starts it, and loses Claude Code's places.
+  await gear.click()
+  await page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).selectOption('agy')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  check(!!(await until(async () => (await page.locator('.drawer .tackle-agent').textContent().catch(() => '')) === 'Antigravity')), 'the drawer names the default agent beside its buttons')
+  check((await page.locator('.drawer').getByRole('button', { name: 'Cloud', exact: true }).count()) === 0, 'and offers no Cloud for an agent without one')
+  const drawerTalk = await page.locator('.drawer').getByRole('button', { name: 'Discuss', exact: true }).getAttribute('title')
+  check(!!drawerTalk?.includes('in a terminal'), 'its Discuss opens in a terminal')
+  await gear.click()
+  await page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).selectOption('claude')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await until(async () => (await page.getByRole('dialog').count()) === 0)
+  // Back to Claude Code alone, for the checks that follow.
+  removeOtherAgent('agy')
+  await gear.click()
+  check(!!(await until(async () => (await agyOption.textContent()).includes('not installed'))), 'once agy is gone, the settings say it is not installed')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
   // Tackle a whole list in parallel: one terminal per card, but one for the two cards in order.
   const before = await page.locator('.terminal-tab').count()

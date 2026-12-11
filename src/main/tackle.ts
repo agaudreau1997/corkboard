@@ -28,6 +28,7 @@ import {
 } from './desktop'
 import { accountEnv, resumeEnv } from './accounts'
 import { addWorktree } from './git'
+import { claim, type SessionFinder, sessionFinder } from './sessionfind'
 import type { PtyManager } from './pty'
 import type { BoardStore } from './store'
 
@@ -162,9 +163,13 @@ export async function tackle(
     const env = { ...envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs), ...accountEnv(!!store.settings.work, workClaudeDir, agent) }
     // An agent that makes its own worktree is started in the repo; one the app made is started in it.
     const startDir = worktreeDir && !agent.worktree ? worktreeDir : cwd
+    // An agent that takes no id up front: what it has before the start, to tell its new session by.
+    const finder = !cloud && agent.sessionId === 'found' ? sessionFinder(agent.id) : undefined
+    const known = finder ? await finder.known() : undefined
     const info = ptys.create({ title: name, cwd: startDir, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId, ...tabAgent })
     opened.push(info)
     await recordSession(store, req.boardPath, group, ref)
+    if (finder && known) watchForFoundSession(store, req.boardPath, ids, started, finder, known, startDir)
 
     if (cloud) {
       // `claude --cloud` prints the new session's claude.ai/code URL; keep it on the cards.
@@ -477,6 +482,40 @@ function watchForDesktopSession(
       await store.updateCard(boardPath, id, { sessions })
     }
   }, Number(process.env.CORKBOARD_DESKTOP_POLL_MS ?? 3000))
+  timer.unref?.()
+  watchers.add(timer)
+}
+
+const FOUND_WATCH_MS = 10 * 60_000
+
+/**
+ * An agent that takes no session id up front writes its session's file once it has started (its
+ * definition's `sessionId: 'found'`): poll for it and put the id on the cards, which then offer a
+ * resume. It gives up after a while: a session that never got going has nothing to resume.
+ */
+function watchForFoundSession(
+  store: BoardStore,
+  boardPath: string,
+  ids: string[],
+  started: string,
+  finder: SessionFinder,
+  known: Set<string>,
+  cwd: string,
+): void {
+  const since = Date.parse(started)
+  const timer = setInterval(async () => {
+    if (Date.now() - since > FOUND_WATCH_MS) return stopWatch(timer)
+    const found = await finder.find(known, cwd).catch(() => undefined)
+    if (!found || !watchers.has(timer) || !claim(found)) return
+    stopWatch(timer)
+    const board = store.board(boardPath)
+    for (const id of ids) {
+      const card = board.cards.find(c => c.id === id)
+      if (!card) continue
+      const sessions = card.sessions.map(s => (s.started === started && !s.id && s.kind !== 'desktop' && s.kind !== 'cloud' ? { ...s, id: found } : s))
+      await store.updateCard(boardPath, id, { sessions })
+    }
+  }, Number(process.env.CORKBOARD_SESSION_POLL_MS ?? 1000))
   timer.unref?.()
   watchers.add(timer)
 }
