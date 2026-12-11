@@ -1,11 +1,12 @@
 import { create } from 'zustand'
 import { listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
+import { patchMeta } from '@shared/boardmeta'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
 import { foldTabs, hasPlace, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
-import { type AgentDefinition, chosenAgent } from '@shared/agents'
+import { type AgentDefinition, AGENTS, chosenAgent } from '@shared/agents'
 import type {
   AgentInfo,
   AppConfig,
@@ -15,6 +16,7 @@ import type {
   ClaudeInfo,
   CodeCommit,
   DiscussIn,
+  FlowEntry,
   ListDef,
   ListSort,
   LoadedBoard,
@@ -29,6 +31,24 @@ import type {
 import type { MenuItem } from './components/ContextMenu'
 
 export const api: CorkboardApi = (window as unknown as { corkboard: CorkboardApi }).corkboard
+
+/**
+ * The settings window's sections, in its three scopes: Corkboard's own on this machine, the
+ * project's, and the board's.
+ */
+export type SettingsSection =
+  | 'general'
+  | 'agents'
+  | 'notifications'
+  | 'project'
+  | 'colours'
+  | 'agent'
+  | 'work'
+  | 'board'
+  | 'repos'
+  | 'run'
+  | 'lists'
+  | 'flow'
 
 export type ViewMode = 'board' | 'map' | 'table'
 export type Tab = { path: string; view: ViewMode }
@@ -51,6 +71,11 @@ type UiPrefs = {
   noGuide: string[]
   /** Collapsed list ids, per board path. */
   collapsed: Record<string, string[]>
+  /**
+   * The lists of a child board's preview folded or unfolded by hand, per board path; a list not
+   * in it is folded when it completes its cards.
+   */
+  folds: Record<string, Record<string, boolean>>
 }
 
 const PREFS_KEY = 'corkboard.ui'
@@ -68,6 +93,7 @@ function loadPrefs(): UiPrefs {
     foldedProjects: [],
     noGuide: [],
     collapsed: {},
+    folds: {},
   }
   try {
     return { ...fallback, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<UiPrefs>) }
@@ -79,10 +105,9 @@ function loadPrefs(): UiPrefs {
 type Modal =
   /** `parent` is a board key, or `<project id>:` for a project's top level. */
   | { kind: 'newBoard'; parent: string }
-  | { kind: 'settings'; path: string }
+  /** The settings window, on one section, for a project and a board (those in front, unless named). */
+  | { kind: 'settings'; section: SettingsSection; project?: string; board?: string }
   | { kind: 'addProject' }
-  | { kind: 'appSettings' }
-  | { kind: 'projectSettings'; id: string }
   | { kind: 'deleteBoard'; path: string }
   | { kind: 'confirm'; title: string; body: string; confirm: string; onConfirm: () => void; alt?: string; onAlt?: () => void }
 
@@ -187,6 +212,7 @@ useStore.subscribe(state => {
     foldedProjects: state.foldedProjects,
     noGuide: state.noGuide,
     collapsed: state.collapsed,
+    folds: state.folds,
   }
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
@@ -373,8 +399,12 @@ export const actions = {
       const ended = get().terminals.find(t => t.id === id)
       const replaced = (t: PtyInfo) => !!ended?.boardKey && sameRun(t, ended.boardKey, ended.repo) && t.id !== id
       if (ended?.closeOnExit || (ended?.kind === 'run' && get().terminals.some(replaced))) actions.closeTerminal(id)
-      // `claude update` finished: show the version it left.
-      if (get().terminals.find(t => t.id === id)?.title === 'claude update') void actions.refreshClaude()
+      // An agent's update (`claude update`) finished: show the version it left.
+      const title = get().terminals.find(t => t.id === id)?.title
+      if (AGENTS.some(a => a.update && title === [a.bin, ...a.update].join(' '))) {
+        void actions.refreshClaude()
+        void actions.refreshAgents(true)
+      }
     })
     api.on.syncStatus((projectId, sync) =>
       set(s => ({ projects: s.projects.map(p => (p.id === projectId ? { ...p, sync } : p)) })),
@@ -681,6 +711,34 @@ export const actions = {
     await api.claude.update(get().activeTab ?? undefined)
   },
 
+  /** Runs an agent's own update in a terminal tab (the settings' Agents page). */
+  async updateAgent(id: string) {
+    try {
+      await api.agents.update(id, get().activeTab ?? undefined)
+      actions.toast(`Updating ${AGENTS.find(a => a.id === id)?.name ?? id} in a terminal tab`)
+    } catch (error) {
+      actions.toast((error as Error).message, 'error')
+    }
+  },
+
+  /**
+   * Opens the settings window on a section. Its project and board scopes are the ones named, else
+   * those of the board in front (a project named alone: its board in front, else its main board).
+   * The board is loaded first, its settings being its board.json.
+   */
+  async openSettings(section: SettingsSection, where: { project?: string; board?: string } = {}) {
+    const front = get().activeTab ?? undefined
+    const board =
+      where.board ??
+      (!where.project || (front && projectIdOf(front) === where.project)
+        ? front
+        : get().projects.find(p => p.id === where.project)?.mainBoard)
+    const project = where.project ?? (board ? projectIdOf(board) : undefined)
+    if (board && !get().boards[board]) await actions.loadBoard(board).catch(() => undefined)
+    // A config changed meanwhile (by another window) shows as it is.
+    set({ config: await api.config.get(), modal: { kind: 'settings', section, project, board } })
+  },
+
   /**
    * Installs the downloaded update and starts it again. A restart stops the terminals, Claude
    * sessions with them (each can be resumed from its card): with any running, it asks first.
@@ -817,6 +875,25 @@ export const actions = {
     })
   },
 
+  /** Folds a list of a child board's preview, or unfolds it. */
+  setFold(boardPath: string, listId: string, folded: boolean) {
+    set(s => ({ folds: { ...s.folds, [boardPath]: { ...s.folds[boardPath], [listId]: folded } } }))
+  },
+
+  /** A new order of a board's lists and child boards: on screen at once, then written. */
+  async setFlow(boardPath: string, children: FlowEntry[]) {
+    set(s => {
+      const board = s.boards[boardPath]
+      return board ? { boards: { ...s.boards, [boardPath]: { ...board, meta: patchMeta(board.meta, { children }) } } } : s
+    })
+    try {
+      await api.boards.updateMeta(boardPath, { children })
+    } catch (error) {
+      actions.toast((error as Error).message, 'error')
+      await actions.loadBoard(boardPath)
+    }
+  },
+
   /** The order a list keeps its cards in, from now on. */
   async setListSort(boardPath: string, listId: string, sort: ListSort) {
     const board = get().boards[boardPath]
@@ -845,6 +922,23 @@ export const actions = {
         await actions.updateCard(fromPath, id, pos === undefined ? { list } : { list, pos })
         return
       }
+      // Shown on its new board at once (a drag into a child board's preview lands there), then written.
+      set(s => {
+        const from = s.boards[fromPath]
+        const to = s.boards[toPath]
+        const card = from?.cards.find(c => c.id === id)
+        if (!from || !to || !card) return s
+        const moved = { ...card, list, ...(pos === undefined ? {} : { pos }) }
+        return withBoards(
+          s,
+          {
+            ...s.boards,
+            [fromPath]: { ...from, cards: from.cards.filter(c => c.id !== id) },
+            [toPath]: { ...to, cards: sortCards([...to.cards.filter(c => c.id !== id), moved]) },
+          },
+          [fromPath, toPath],
+        )
+      })
       await api.cards.move(fromPath, id, toPath, list, pos)
       if (get().openCard?.id === id) set({ openCard: null })
       if (get().boards[toPath]) await actions.loadBoard(toPath)
@@ -852,6 +946,8 @@ export const actions = {
       actions.toast(`Moved ${id} to ${target?.title ?? toPath}`)
     } catch (error) {
       actions.toast((error as Error).message, 'error')
+      if (get().boards[fromPath]) await actions.loadBoard(fromPath)
+      if (get().boards[toPath]) await actions.loadBoard(toPath)
     }
   },
 
@@ -1062,6 +1158,11 @@ export function flatten(nodes: BoardNode[]): BoardNode[] {
 
 export function findNode(nodes: BoardNode[], path: string): BoardNode | undefined {
   return flatten(nodes).find(n => n.path === path)
+}
+
+/** A child board's folder, relative to its parent board's (the name `children` gives it). */
+export function folderOf(parentPath: string, childPath: string): string {
+  return childPath.slice(parentPath.length + 1)
 }
 
 /** Whether a board is archived, itself or with a parent board. */

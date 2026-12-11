@@ -31,7 +31,7 @@ import type {
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { NOT_SIGNED_IN, overrides } from '@shared/account'
-import { type AgentDefinition, agentOf, chosenAgent, type SessionMcp } from '@shared/agents'
+import { type AgentDefinition, agentBin, agentOf, chosenAgent, type SessionMcp } from '@shared/agents'
 import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
@@ -684,15 +684,20 @@ function registerIpc(): void {
   ipcMain.handle('clipboard:read', () => clipboard.readText())
 
   ipcMain.handle('claude:info', () => claudeInfo())
-  ipcMain.handle('claude:update', (_e, key?: string) => {
+  // An agent's own update (`claude update`), in a terminal tab titled by the command, which the
+  // window knows to read the agents' versions again after.
+  const updateAgent = (agent: AgentDefinition, key?: string) => {
+    if (!agent.update) throw new Error(`${agent.name} has no update command the app knows.`)
     const repo = key ? codeRepoOf(key) : undefined
     return ptys.create({
-      title: 'claude update',
+      title: [agent.bin, ...agent.update].join(' '),
       cwd: repo && existsSync(repo) ? repo : os.homedir(),
-      command: [CLAUDE, 'update'],
+      command: [agentBin(agent, process.env), ...agent.update],
       kind: 'shell',
     })
-  })
+  }
+  ipcMain.handle('claude:update', (_e, key?: string) => updateAgent(agentOf('claude'), key))
+  ipcMain.handle('agents:update', (_e, id: string, key?: string) => updateAgent(agentOf(id), key))
   ipcMain.handle('claude:desktopAvailable', () => desktopAvailable())
   ipcMain.handle('claude:accounts', () => claudeAccounts())
   // `claude auth login` for a config folder, in a terminal tab: the sign-in opens a browser and may

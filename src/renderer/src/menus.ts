@@ -234,7 +234,7 @@ function withAgents(boardPath: string, places: (agent: AgentDefinition) => MenuI
         agentInstalled(a.id) ? { label: `With ${a.name}`, items: places(a) } : { label: `With ${a.name}`, hint: 'not installed', disabled: true },
     ),
     'separator',
-    { label: 'Agents…', hint: 'settings', onSelect: () => actions.setModal({ kind: 'appSettings' }) },
+    { label: 'Agents…', hint: 'settings', onSelect: () => void actions.openSettings('agents') },
   ]
 }
 

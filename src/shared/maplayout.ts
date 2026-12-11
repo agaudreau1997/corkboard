@@ -142,3 +142,51 @@ export function resolveLayout(
   }
   return { areas, nodes }
 }
+
+/** A child board's backdrop on its parent's map: room for its title above, padding around. */
+export const BOARD_HEAD = 44
+export const BOARD_PAD = 18
+/** Between the backdrops laid out side by side inside a board's. */
+export const NEST_GAP = 22
+
+/** A child board as its parent's map nests it: its lists' cards and its own child boards, in its flow. */
+export type NestedBoard = {
+  path: string
+  flow: ({ list: string; cards: Pick<Card, 'id' | 'title'>[] } | { board: NestedBoard })[]
+}
+
+/** Where a nested board's parts go: its backdrop, its lists' (by `<board path>\n<list id>`), its cards. */
+export type NestedLayout = {
+  boards: Record<string, MapArea>
+  lists: Record<string, MapArea>
+  nodes: Record<string, MapNodePos>
+}
+
+/**
+ * Lays a child board out at (x, y) on its parent's map, the way its board view shows it: its
+ * lists' backdrops side by side in its flow, each holding its cards in columns, and its own child
+ * boards nested the same way, however deep. The board's backdrop is as big as what it holds. The
+ * places are worked out each time, not saved: the parent's map.json keeps its own cards only.
+ */
+export function layoutNested(board: NestedBoard, x: number, y: number, out: NestedLayout = { boards: {}, lists: {}, nodes: {} }): NestedLayout {
+  let left = x + BOARD_PAD
+  let bottom = y + BOARD_HEAD + AREA_MIN_H
+  for (const entry of board.flow) {
+    const top = y + BOARD_HEAD
+    let area: MapArea
+    if ('list' in entry) {
+      const laid = layoutArea({ x: left, y: top, w: AREA_MIN_W, h: AREA_DEFAULT_H }, entry.cards)
+      area = { ...laid.area, h: entry.cards.length ? laid.area.h : AREA_MIN_H }
+      out.lists[`${board.path}\n${entry.list}`] = area
+      Object.assign(out.nodes, laid.nodes)
+    } else {
+      layoutNested(entry.board, left, top, out)
+      area = out.boards[entry.board.path]
+    }
+    left = area.x + area.w + NEST_GAP
+    bottom = Math.max(bottom, area.y + area.h)
+  }
+  const right = board.flow.length ? left - NEST_GAP : x + BOARD_PAD + AREA_MIN_W
+  out.boards[board.path] = { x, y, w: right + BOARD_PAD - x, h: bottom + BOARD_PAD - y }
+  return out
+}

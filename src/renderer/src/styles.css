@@ -1748,6 +1748,18 @@ button.copy-id:hover {
   border-bottom: 1px solid var(--line);
 }
 
+.table-boards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+}
+
+.table-boards > .muted {
+  margin-right: 4px;
+}
+
 .table-scroll {
   flex: 1;
   overflow: auto;
@@ -2939,27 +2951,433 @@ select.quiet {
   margin: -6px 0 12px;
 }
 
-/* A setting kept on this machine only; the same mark in every dialog. */
-.scope-tag {
+/* Where a setting is kept: this machine (in the cyan of things local), or the board repo. */
+.where {
   display: inline-block;
-  margin-left: 4px;
+  margin-left: 6px;
   padding: 0 5px;
   border: 1px solid var(--line-2);
   border-radius: 4px;
   color: var(--muted);
   font-size: 10px;
-  font-weight: 400;
+  font-weight: 500;
   white-space: nowrap;
   vertical-align: 1px;
 }
 
-.check-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.where.machine {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 35%, transparent);
 }
 
-/* The fields that together decide one thing (the board's code repo), under one heading. */
+/* ---- the settings window: its sections on the left, one at a time on the right ---- */
+
+.settings-window {
+  width: min(940px, calc(100vw - 32px));
+  height: min(680px, calc(100vh - 48px));
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  box-shadow: 0 30px 80px rgb(0 0 0 / 60%);
+}
+
+.set-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 14px 10px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 240px),
+    var(--bg-2);
+}
+
+.set-grp {
+  padding: 14px 10px 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.set-grp:first-child {
+  padding-top: 4px;
+}
+
+.set-grp-name {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.set-nav button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: left;
+}
+
+.set-nav button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.set-nav button.on {
+  background: var(--active);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.set-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text) 3%, transparent), transparent 160px);
+}
+
+.set-head {
+  padding: 18px 22px 12px;
+}
+
+.set-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.set-head p {
+  margin: 3px 0 0;
+  max-width: 64ch;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.set-body {
+  flex: 1;
+  overflow: auto;
+  padding: 2px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.set-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--line);
+}
+
+.set-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.sg-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* Rows that go together: a quiet box, with a sheen from its top. */
+.sg {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--text) 3%, transparent), transparent 90px),
+    var(--bg);
+}
+
+.sg-pad {
+  padding: 12px;
+}
+
+/* A setting: its name and help on the left, its control on the right. */
+.sr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: 8px 18px;
+  align-items: center;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.sr:first-child {
+  border-top: 0;
+}
+
+.sr.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sr-l {
+  min-width: 0;
+}
+
+.sr-l b {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sr-h {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.sr-h .account-line,
+.sr-h .notify-try,
+.sr-h .account-overrides {
+  display: block;
+  margin-top: 4px;
+}
+
+.sr-c {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sr.wide .sr-c {
+  justify-content: flex-start;
+}
+
+.sr-c > input:not([type='checkbox']):not([type='radio']) {
+  min-width: 240px;
+}
+
+.sr-c > select {
+  min-width: 180px;
+}
+
+.sr.wide .sr-c > textarea,
+.sr.wide .sr-c > ul,
+.sr.wide .sr-c > .theme-editor {
+  flex: 1;
+  width: 100%;
+}
+
+/* An on/off setting: a checkbox drawn as a switch. */
+input.switch {
+  appearance: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 99px;
+  background: var(--bg-3);
+  cursor: pointer;
+}
+
+input.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 120ms;
+}
+
+input.switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input.switch:checked::after {
+  background: var(--accent-ink);
+  transform: translateX(14px);
+}
+
+/* The Agents page: an agent per row, its default radio and update on the right, its capabilities below. */
+.agent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 14px;
+  align-items: start;
+  padding: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.agent-row:first-child {
+  border-top: 0;
+}
+
+.agent-who b {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.agent-row.missing .agent-who b {
+  color: var(--text-2);
+}
+
+.agent-version {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.agent-version code {
+  color: var(--text-2);
+}
+
+.agent-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.agent-row .caps {
+  grid-column: 1 / -1;
+}
+
+.caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cap {
+  padding: 1px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 99px;
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* A capability the agent lacks: its feature is off for it. */
+.cap.off {
+  border-style: dashed;
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.radio.on {
+  color: var(--text);
+}
+
+.radio input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+/* The theme tiles: each a window in small, in that theme's own colours. */
+.theme-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--bg-2);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.theme-tile:hover {
+  border-color: var(--muted);
+}
+
+.theme-tile.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.theme-preview {
+  display: grid;
+  grid-template-columns: 26% 1fr;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.theme-preview i {
+  display: block;
+}
+
+.theme-preview > span {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+}
+
+.theme-preview > span i {
+  flex: 1;
+  border-radius: 3px;
+}
+
+@media (max-width: 720px) {
+  .settings-window {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .set-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .sr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sr-c {
+    justify-content: flex-start;
+  }
+}
+
+/* The fields that together decide one thing (a new project's main board), under one heading. */
 .field-group {
   margin: 0 0 12px;
   padding: 10px 12px 2px;
@@ -2979,25 +3397,6 @@ select.quiet {
 .code-repo-used {
   margin: 8px 0 10px;
   overflow-wrap: anywhere;
-}
-
-/* One of several code repos: its fields boxed together, the main one first. */
-.repo-def {
-  margin: 0 0 10px;
-  padding: 8px 10px 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.repo-def-main {
-  margin: 0 0 6px;
-}
-
-.repo-def-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin: -4px 0 8px;
 }
 
 .modal p {
@@ -3116,13 +3515,6 @@ select.quiet {
   min-width: 0;
 }
 
-/* The settings' Claude accounts: who each is signed in as, and its buttons. */
-.account-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 /* What *Try it* in the settings said about the notification program. */
 .notify-try.success {
   color: var(--green);
@@ -3150,6 +3542,233 @@ select.quiet {
 
 .preview-more {
   padding: 2px 4px 4px;
+}
+
+/* ---- a child board in its parent's flow ---------------------------------------------------
+   Its own shades, mixed from the theme's: a board a little deeper than a list, edged and inked
+   with a touch of purple, so it reads as a board among the lists rather than another list. */
+
+.board-preview,
+.board-card,
+.map-board {
+  --board-bg: color-mix(in srgb, var(--bg) 82%, var(--purple) 4%);
+  --board-line: color-mix(in srgb, var(--line-2) 70%, var(--purple));
+  --board-ink: color-mix(in srgb, var(--purple) 80%, var(--text));
+}
+
+.board-preview {
+  flex: none;
+  width: 252px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--board-bg);
+  background-image: linear-gradient(165deg, color-mix(in srgb, var(--board-ink) 10%, transparent), transparent 55%);
+  border: 1px solid var(--board-line);
+  border-radius: 10px;
+}
+
+.board-preview.lifted {
+  opacity: 0.35;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 6px 6px 6px;
+  cursor: grab;
+}
+
+.preview-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border: none;
+  background: transparent;
+  color: var(--board-ink);
+  text-align: left;
+}
+
+.preview-open:hover {
+  background: var(--hover);
+}
+
+.preview-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.preview-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.preview-key {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.preview-open .column-count {
+  margin-left: auto;
+}
+
+.preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.preview-loading {
+  padding: 4px;
+}
+
+.preview-list {
+  background: var(--column);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 4px 6px 6px;
+}
+
+.preview-list.over {
+  border-color: var(--blue);
+}
+
+.preview-list-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0 2px 2px;
+  border-left: 3px solid transparent;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.preview-fold {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.preview-fold:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.preview-fold svg {
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+  transition: transform 0.15s;
+}
+
+.preview-list.folded .preview-fold svg {
+  transform: none;
+}
+
+.preview-list-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-list-title:hover {
+  color: var(--text);
+}
+
+.preview-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.card.mini {
+  padding: 5px 8px 6px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.card.mini .card-meta {
+  margin-top: 3px;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.card.mini .card-id {
+  font-size: 10px;
+}
+
+.card.mini .card-cover {
+  width: calc(100% + 16px);
+  max-height: 48px;
+  margin: -5px -8px 5px;
+}
+
+.card.mini .card-labels {
+  font-size: 9.5px;
+}
+
+/* A child's child: one card for the whole board. */
+.board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px dashed var(--board-line);
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--board-ink) 6%, transparent) 6px 12px),
+    var(--board-bg);
+}
+
+.board-card:hover {
+  border-style: solid;
+}
+
+.board-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--board-ink);
+}
+
+.board-card-size {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.add-board-button {
+  border-top: 1px dashed var(--line-2);
 }
 
 .k-desktop {
@@ -3369,31 +3988,6 @@ button.danger-fill:hover {
   margin-right: 5px;
 }
 
-.theme-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.theme-preset {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px 3px 5px;
-  font-size: 12px;
-}
-
-.theme-preset .theme-swatch i {
-  width: 7px;
-  height: 14px;
-}
-
-.theme-preset.on {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .theme-colors {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3442,10 +4036,6 @@ button.danger-fill:hover {
   gap: 8px;
 }
 
-.theme-pointer .muted {
-  flex: 1;
-}
-
 /* The project's archived boards, folded under one quieter row after its boards. */
 .archived-row .tree-title,
 .archived-board .tree-title {
@@ -3489,12 +4079,6 @@ button.danger-fill:hover {
 
 .tab-parent .project-icon {
   margin-right: 5px;
-}
-
-.icon-picker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .icon-preview {
@@ -3598,4 +4182,35 @@ button.danger-fill:hover {
 .suggest small.muted {
   display: block;
   margin-top: 6px;
+}
+
+/* A child board nested in its parent's map: a backdrop of the board's shades, its lists inside. */
+.map-board {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--board-line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--board-bg) 85%, transparent);
+}
+
+.map-board-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 8px 10px 0;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: var(--board-ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.map-board-head:hover {
+  background: var(--hover);
+}
+
+.map-area.nested .area-head {
+  cursor: default;
 }
