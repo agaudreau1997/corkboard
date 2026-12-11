@@ -91,7 +91,7 @@ function Rail({ projects }: { projects: ProjectNode[] }) {
             data-project={project.id}
             title={project.name}
             aria-label={project.name}
-            onClick={() => project.mainBoard && void actions.openBoard(project.mainBoard)}
+            onClick={() => void actions.showProject(project.id)}
             onContextMenu={e => openContextMenu(e, projectMenu(project))}
           >
             <ProjectMark project={project} always />
@@ -181,6 +181,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
   // In front: the project's tab is, and no session is, nor its Archive page.
   const active = useStore(s => !!s.activeTab && projectIdOf(s.activeTab) === project.id && !sessionInFront(s) && !archiveInFront(s))
   const open = useStore(s => s.tabs.some(t => projectIdOf(t.path) === project.id))
+  const away = useStore(s => !!s.projectsOut[project.id])
   const drag = useReorderable(project.id)
   const main = project.boards.find(b => b.path === project.mainBoard)
   const offer = !project.guide && !declined
@@ -210,15 +211,20 @@ function ProjectRow({ project }: { project: ProjectNode }) {
       style={drag.style}
     >
       <div
-        className={`project-row sync-${project.sync.state}${active ? ' active' : ''}${open ? ' open' : ''}`}
-        title={tip}
-        onClick={() => main && void actions.openBoard(main.path)}
+        className={`project-row sync-${project.sync.state}${active ? ' active' : ''}${open ? ' open' : ''}${away ? ' away' : ''}`}
+        title={away ? `${tip}\nIn a window of its own: a click brings it up` : tip}
+        onClick={() => void actions.showProject(project.id)}
         onContextMenu={e => openContextMenu(e, projectMenu(project))}
       >
         {drag.handle}
         <Twisty open={!folded} onToggle={toggle} />
         <ProjectMark project={project} title={project.icon ? undefined : `Colours: ${project.theme?.name ?? 'custom'}`} />
         <span className="project-name">{project.name}</span>
+        {away && (
+          <i className="session-away" role="img" aria-label="In a window of its own" title="In a window of its own">
+            ⧉
+          </i>
+        )}
         <SyncBadge sync={project.sync} />
         <button
           className="icon-button small"
@@ -447,10 +453,20 @@ function GuideOffer({ project }: { project: ProjectNode }) {
   )
 }
 
-function projectMenu(project: ProjectNode): MenuItem[] {
+/**
+ * A project's menu, on its row in the side panel and under its tab's own items (`window` false:
+ * the tab's menu has its own window first).
+ */
+export function projectMenu(project: ProjectNode, window = true): MenuItem[] {
   const main = project.boards.find(b => b.path === project.mainBoard)
+  const away = !!useStore.getState().projectsOut[project.id]
   return [
     { heading: project.name },
+    ...(!window
+      ? []
+      : away
+        ? [{ label: 'Back in the window', onSelect: () => actions.dockProject(project.id) }]
+        : [{ label: 'Open in its own window', onSelect: () => actions.popOutProject(project.id) }]),
     ...(main ? [{ label: 'Main board', hint: main.title, items: boardMenu(main) }] : []),
     { label: 'New board…', onSelect: () => actions.setModal({ kind: 'newBoard', parent: `${project.id}:` }) },
     {

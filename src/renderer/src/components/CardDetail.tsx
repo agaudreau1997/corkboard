@@ -796,8 +796,7 @@ function CoverThumb({ url }: { url?: string }) {
 
 async function openLinked(id: string, entry?: IndexEntry) {
   if (!entry) return
-  await actions.openBoard(entry.boardPath)
-  actions.openCard(entry.boardPath, id)
+  await actions.showCard(entry.boardPath, id)
 }
 
 /** A card to pick by id or title, opened by *+ Link* or *+ Do after*; Escape puts it away. */

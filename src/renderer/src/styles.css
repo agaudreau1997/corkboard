@@ -853,6 +853,34 @@ code,
   background: none;
 }
 
+/* A tab's own window: shown on the tab in front, and on any tab under the pointer. */
+.tab-popout {
+  display: inline-grid;
+  place-items: center;
+  background: none;
+  border: none;
+  padding: 0 2px;
+  color: var(--muted);
+  visibility: hidden;
+}
+
+.tab:hover .tab-popout,
+.tab.active .tab-popout,
+.tab-popout:focus-visible {
+  visibility: visible;
+}
+
+.tab-popout:hover {
+  color: var(--text);
+  background: none;
+}
+
+.tab-popout svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.5;
+}
+
 .workspace {
   position: relative;
   flex: 1;
@@ -3255,10 +3283,24 @@ select.quiet {
   color: var(--muted);
 }
 
-/* A session's row dragged over the main area, which a drop gives a window of its own. */
-.workspace.drop-session {
+/* A session's row, or a project's tab, dragged over the main area, which a drop gives a window of
+   its own. */
+.workspace.drop-session,
+.workspace.drop-tab {
   outline: 2px dashed var(--drop-ring);
   outline-offset: -4px;
+}
+
+.workspace.drop-tab::after {
+  content: 'Drop to open it in its own window';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 20;
 }
 
 /* Sessions of no project (a shell from no board, `claude update`), after the projects. */
@@ -3419,6 +3461,29 @@ select.quiet {
 
 .popout-dock {
   flex: none;
+}
+
+/* A project in a window of its own: its name and *Back in the window*, then its board. */
+.project-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.project-window-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  min-height: 36px;
+  flex: none;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.project-window-name {
+  font-weight: 600;
 }
 
 .xterm-host {

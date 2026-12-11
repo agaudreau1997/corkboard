@@ -102,6 +102,15 @@ const api: CorkboardApi = {
     popOut: info => invoke('pty:popOut', info),
     dock: id => invoke('pty:dock', id),
     attach: id => invoke('pty:attach', id),
+    show: id => invoke('pty:show', id),
+  },
+  windows: {
+    popOutProject: place => invoke('windows:popOutProject', place),
+    dockProject: id => invoke('windows:dockProject', id),
+    raiseProject: id => invoke('windows:raiseProject', id),
+    projects: () => invoke('windows:projects'),
+    moved: place => ipcRenderer.send('windows:moved', place),
+    show: (boardPath, opts) => invoke('windows:show', boardPath, opts),
   },
   run: {
     start: (boardPath, repo) => invoke('run:start', boardPath, repo),
@@ -134,6 +143,7 @@ const api: CorkboardApi = {
     ptyDocked: cb => subscribe('pty:docked', cb),
     ptySeen: cb => subscribe('pty:seen', cb),
     showCard: cb => subscribe('card:show', cb),
+    projectDocked: cb => subscribe('project:docked', cb),
     updateStatus: cb => subscribe('updates:changed', cb),
     navigate: cb => subscribe('nav:step', cb),
     repoStatus: cb => subscribe('git:repoStatus', cb),

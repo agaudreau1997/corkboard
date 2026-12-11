@@ -16,6 +16,8 @@ import type {
   NewProject,
   NotifyConfig,
   ProjectNode,
+  ProjectPlace,
+  BoardShow,
   ProjectSettingsPatch,
   ProjectTheme,
   PtyInfo,
@@ -206,6 +208,25 @@ export type CorkboardApi = {
      * printed so far, its status, and its tab when this is its pop-out. Its output follows.
      */
     attach(id: string): Promise<{ info?: PtyInfo; status?: TerminalStatus; scrollback: string }>
+    /** Brings a session to the front, in its own window or in the main window's main area. */
+    show(id: string): Promise<void>
+  }
+  windows: {
+    /** Moves a project into a window of its own, at a place; one already out has its window brought up. */
+    popOutProject(place: ProjectPlace): Promise<void>
+    /** Closes a project's own window, which brings its tab back to the main window. */
+    dockProject(id: string): Promise<void>
+    /** Brings a project's own window to the front; false when it has none. */
+    raiseProject(id: string): Promise<boolean>
+    /** The projects in windows of their own, and where each is. */
+    projects(): Promise<ProjectPlace[]>
+    /** A project window went to another board or view (its tab comes back there). */
+    moved(place: ProjectPlace): void
+    /**
+     * Shows a board (a card on it, or its project's Archive page) in the window its project is in,
+     * brought to the front.
+     */
+    show(boardPath: string, opts?: BoardShow): Promise<void>
   }
   run: {
     /**
@@ -259,8 +280,13 @@ export type CorkboardApi = {
     ptyDocked(cb: (id: string) => void): () => void
     /** A popped-out tab was seen in its window: no mark for it in the panel. */
     ptySeen(cb: (id: string) => void): () => void
-    /** A session asked for a card (the `show_card` tool): open its board and its drawer. */
-    showCard(cb: (boardPath: string, id: string) => void): () => void
+    /**
+     * A board to show in this window, and a card on it: a session asked for one (the `show_card`
+     * tool), or another window opened one of this window's project.
+     */
+    showCard(cb: (boardPath: string, opts: BoardShow) => void): () => void
+    /** A project's own window closed: its tab comes back to the main window, at this place. */
+    projectDocked(cb: (place: ProjectPlace) => void): () => void
     updateStatus(cb: (status: UpdateStatus) => void): () => void
     /** Mouse 4 or 5 on Windows, which reaches main as an app command rather than the page. */
     navigate(cb: (dir: 'back' | 'forward') => void): () => void

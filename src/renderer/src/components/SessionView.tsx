@@ -155,10 +155,9 @@ export function sessionMenu(info: PtyInfo): MenuItem[] {
   ]
 }
 
-/** Shows a card a session works on, on the board it was opened for. */
+/** Shows a card a session works on, on the board it was opened for (in its project's window). */
 async function openSessionCard(boardKey: string, id: string) {
-  await actions.openBoard(boardKey)
-  actions.openCard(boardKey, id)
+  await actions.showCard(boardKey, id)
 }
 
 /**

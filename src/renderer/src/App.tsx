@@ -18,39 +18,12 @@ export function App() {
   const session = useStore(sessionInFront)
   const archive = useStore(archiveInFront)
   const [dropping, setDropping] = useState(false)
+  const tabOver = useStore(s => s.tabDragOut)
   const toast = useStore(s => s.toast)
   const sidebarWidth = useStore(s => (s.sidebarCollapsed ? RAIL_WIDTH : s.sidebarWidth))
   useProjectTheme()
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === '`') {
-        e.preventDefault()
-        actions.toggleSession()
-      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-        // Search everywhere, and Ctrl+K again puts it away. A terminal keeps the key (a shell's
-        // kill to the end of the line), and a dialog keeps the window to itself.
-        if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
-        e.preventDefault()
-        actions.openSearch(!useStore.getState().searchOpen)
-      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu && !useStore.getState().searchOpen) {
-        // A field of the open card is left first, which saves it; the next Escape closes the card.
-        const field = modalField()
-        if (field) {
-          field.blur()
-          return
-        }
-        actions.closeCard()
-        // A text field (a rename, the terminal) keeps Escape for itself.
-        const target = e.target as HTMLElement | null
-        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
-        const { activeTab } = useStore.getState()
-        if (activeTab) actions.clearSelectionUnder(activeTab)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  useBoardKeys(true)
 
   if (config === undefined) return <div className="splash">Loading…</div>
   if (!config.projects.length) {
@@ -74,7 +47,7 @@ export function App() {
         {/* The board and the sessions take turns here: a session in front fills it all. A
             project's Archive page takes its board's place in the tab. */}
         <div
-          className={`workspace${dropping ? ' drop-session' : ''}`}
+          className={`workspace${dropping ? ' drop-session' : ''}${tabOver ? ' drop-tab' : ''}`}
           // A session's row dropped here moves the session into a window of its own.
           onDragOver={e => {
             if (!e.dataTransfer.types.includes(SESSION_DRAG)) return
@@ -111,6 +84,43 @@ export function App() {
       {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}
     </div>
   )
+}
+
+/**
+ * The keys of a window showing boards: Escape leaves the open card's field, then closes the card,
+ * then clears the selection; and in the main window, Ctrl+` goes between a board and a session and
+ * Ctrl+K opens the search (the main window has it, in its side panel).
+ */
+export function useBoardKeys(main: boolean) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (main && e.ctrlKey && e.key === '`') {
+        e.preventDefault()
+        actions.toggleSession()
+      } else if (main && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        // Search everywhere, and Ctrl+K again puts it away. A terminal keeps the key (a shell's
+        // kill to the end of the line), and a dialog keeps the window to itself.
+        if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
+        e.preventDefault()
+        actions.openSearch(!useStore.getState().searchOpen)
+      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu && !useStore.getState().searchOpen) {
+        // A field of the open card is left first, which saves it; the next Escape closes the card.
+        const field = modalField()
+        if (field) {
+          field.blur()
+          return
+        }
+        actions.closeCard()
+        // A text field (a rename, the terminal) keeps Escape for itself.
+        const target = e.target as HTMLElement | null
+        if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
+        const { activeTab } = useStore.getState()
+        if (activeTab) actions.clearSelectionUnder(activeTab)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [main])
 }
 
 function EmptyState() {

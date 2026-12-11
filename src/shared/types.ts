@@ -576,3 +576,12 @@ export type UpdateStatus = {
   /** This copy can't update itself (the portable exe): a newer version is only announced. */
   notifyOnly?: boolean
 }
+
+/**
+ * A project in a window of its own: its id, the board that window shows and the board's view (a
+ * `ViewMode` of the renderer). Where its tab comes back to in the main window.
+ */
+export type ProjectPlace = { project: string; board: string; view: string }
+
+/** What a window is asked to show of a board: a view, a card on it, or its project's Archive page. */
+export type BoardShow = { view?: string; card?: string; archive?: boolean }

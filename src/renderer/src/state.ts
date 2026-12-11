@@ -13,6 +13,7 @@ import type {
   AgentInfo,
   AppConfig,
   BoardDelta,
+  BoardShow,
   BoardNode,
   Card,
   ClaudeInfo,
@@ -24,6 +25,7 @@ import type {
   LoadedBoard,
   NewProject,
   ProjectNode,
+  ProjectPlace,
   ProjectTheme,
   PtyInfo,
   RepoStatus,
@@ -165,6 +167,13 @@ type State = UiPrefs & {
   sessionFront: boolean
   /** Sessions in windows of their own: still listed and counted here, drawn there. */
   poppedOut: string[]
+  /**
+   * Projects in windows of their own, by id: their tab as it left the tab bar and where it was in
+   * it, which it comes back to. Their boards are shown there, not here (`ownsBoard`).
+   */
+  projectsOut: Record<string, { tab?: Tab; index: number }>
+  /** A project's tab dragged out of the tab bar over the main area, which a drop gives a window. */
+  tabDragOut: boolean
   /** Per project, what it has archived (`projects.archive`), kept current as boards change. */
   archives: Record<string, ProjectArchive>
   /**
@@ -199,8 +208,30 @@ type State = UiPrefs & {
   searchOpen: boolean
 }
 
+// Which window this is. The same page serves three: the main window; a session's own window
+// (`?popout=<id>`), which shows that terminal alone; and a project's own window
+// (`?project=<id>&board=<key>&view=<view>`), which shows that project's boards. Each has a store of
+// its own, filled from the main process (src/main/projectwindows.ts says what each hears), and
+// only the main window does what is done once for the app: keeping the layout, fronting a new
+// session, closing a run that ended.
+const query = new URLSearchParams(location.search)
+
+/** The terminal this window shows alone, when it is a tab's pop-out rather than the main window. */
+export const POPOUT = query.get('popout')
+
+/** The project this window shows, when it is that project's own window rather than the main one. */
+export const PROJECT = POPOUT ? null : query.get('project')
+
+/** Whether a board's project is shown in this window: its own window has it, the main one the rest. */
+export function ownsBoard(s: Pick<State, 'projectsOut'>, path: string): boolean {
+  const project = projectIdOf(path)
+  return PROJECT ? project === PROJECT : !s.projectsOut[project]
+}
+
 export const useStore = create<State>(() => ({
   ...loadPrefs(),
+  // A project's window starts with no tab: its own comes with its boot.
+  ...(PROJECT ? { tabs: [], activeTab: null } : {}),
   config: undefined,
   projects: [],
   tree: [],
@@ -218,6 +249,8 @@ export const useStore = create<State>(() => ({
   sessionFront: false,
   runStopping: [],
   poppedOut: [],
+  projectsOut: {},
+  tabDragOut: false,
   archives: {},
   archiveFront: null,
   modal: null,
@@ -237,14 +270,15 @@ export const useStore = create<State>(() => ({
 const set = useStore.setState
 const get = useStore.getState
 
-/** The terminal this window shows alone, when it is a tab's pop-out rather than the main window. */
-export const POPOUT = new URLSearchParams(location.search).get('popout')
-
 useStore.subscribe(state => {
-  // A pop-out shares the main window's storage, and has none of its layout to keep.
-  if (POPOUT) return
+  // The other windows share the main window's storage, and have none of its layout to keep.
+  if (POPOUT || PROJECT) return
+  // A project in a window of its own keeps its tab for the next start: the app may quit while it is out.
+  const out = Object.values(state.projectsOut)
+    .sort((a, b) => a.index - b.index)
+    .reduce((tabs, { tab, index }) => (tab ? [...tabs.slice(0, index), tab, ...tabs.slice(index)] : tabs), state.tabs)
   const prefs: UiPrefs = {
-    tabs: state.tabs,
+    tabs: out,
     activeTab: state.activeTab,
     views: state.views,
     recent: state.recent,
@@ -306,7 +340,9 @@ function fronted(s: State, id: string): Partial<State> {
   const info = s.terminals.find(t => t.id === id)
   const project = info && sessionProject(info)
   const tab = project ? projectTab(s.tabs, project) : undefined
-  const place = tab ? { activeTab: tab.path } : info?.boardKey ? shown(s, info.boardKey) : {}
+  // A project in a window of its own has no tab here: its session shows with none lit.
+  const away = !!project && !!s.projectsOut[project]
+  const place = tab ? { activeTab: tab.path } : info?.boardKey && !away ? shown(s, info.boardKey) : {}
   return { ...place, activeTerminal: id, sessionFront: true }
 }
 
@@ -466,10 +502,8 @@ export const actions = {
         return { poppedOut: back.poppedOut, ...fronted(back, id) }
       })
     })
-    api.on.showCard(async (boardPath, id) => {
-      await actions.openBoard(boardPath)
-      actions.openCard(boardPath, id)
-    })
+    api.on.showCard(showCardHere)
+    api.on.projectDocked(place => actions.projectBack(place))
     api.on.ptyExit((id, code) => {
       set(s => ({ exited: { ...s.exited, [id]: code }, attention: s.attention.filter(t => t !== id) }))
       // A run that was set to close when it ends, or one a newer run of its repo replaced already
@@ -500,6 +534,8 @@ export const actions = {
     const config = await api.config.get()
     set({ config })
     await actions.afterProjectsLoaded()
+    // A main window loaded again while projects were out (a reload) leaves their tabs out.
+    for (const place of await api.windows.projects()) actions.projectLeft(place.project)
   },
 
   async afterProjectsLoaded() {
@@ -582,6 +618,7 @@ export const actions = {
   async removeProject(id: string) {
     await api.projects.remove(id)
     set(s => ({
+      projectsOut: Object.fromEntries(Object.entries(s.projectsOut).filter(([p]) => p !== id)),
       tabs: s.tabs.filter(t => !t.path.startsWith(`${id}:`)),
       activeTab: s.activeTab?.startsWith(`${id}:`) ? null : s.activeTab,
       openCard: s.openCard?.boardPath.startsWith(`${id}:`) ? null : s.openCard,
@@ -621,8 +658,16 @@ export const actions = {
     set(s => ({ commits: { ...s.commits, [path]: commits } }))
   },
 
-  /** Shows a board in its project's tab (a new one when the project has none), in front of any session. */
+  /**
+   * Shows a board in its project's tab (a new one when the project has none), in front of any
+   * session. A board of a project in a window of its own (or, from a project's window, of another
+   * project) is shown in that window instead, which comes to the front.
+   */
   async openBoard(path: string, view?: ViewMode) {
+    if (!ownsBoard(get(), path)) {
+      await api.windows.show(path, { view })
+      return
+    }
     set(s => shown(s, path, view))
     if (!get().boards[path]) await actions.loadBoard(path)
     else void actions.loadCommits(path)
@@ -670,6 +715,11 @@ export const actions = {
     const s = get()
     const tab = projectTab(s.tabs, projectId)
     const main = s.projects.find(p => p.id === projectId)?.mainBoard
+    // A project in a window of its own shows it there.
+    if (!ownsBoard(s, `${projectId}:`)) {
+      if (main) await api.windows.show(main, { archive: true })
+      return
+    }
     if (tab) set({ activeTab: tab.path, sessionFront: false, archiveFront: projectId })
     else if (main) {
       set({ ...shown(s, main), archiveFront: projectId })
@@ -723,7 +773,9 @@ export const actions = {
     const s = get()
     const info = s.terminals.find(t => t.id === id)
     if (!info) return
-    if (s.poppedOut.includes(id)) void api.pty.popOut(info)
+    // A project's window draws no sessions: the main window (or the session's own) shows it.
+    if (PROJECT) void api.pty.show(id)
+    else if (s.poppedOut.includes(id)) void api.pty.popOut(info)
     else set(fronted(s, id))
   },
 
@@ -891,6 +943,16 @@ export const actions = {
 
   openCard(boardPath: string, id: string) {
     set({ openCard: { boardPath, id } })
+  },
+
+  /** Shows a card on its board, in the window its project is in. */
+  async showCard(boardPath: string, id: string) {
+    if (!ownsBoard(get(), boardPath)) {
+      await api.windows.show(boardPath, { card: id })
+      return
+    }
+    await actions.openBoard(boardPath)
+    actions.openCard(boardPath, id)
   },
 
   closeCard() {
@@ -1329,6 +1391,122 @@ export const actions = {
     void api.pty.dock(id)
   },
 
+  /**
+   * Moves a project into a window of its own, on the board and view its tab shows (its main board
+   * when it has no tab): its tab leaves the tab bar until the window closes. A project already out
+   * has its window brought up.
+   */
+  popOutProject(id: string) {
+    const s = get()
+    if (s.projectsOut[id]) {
+      void api.windows.raiseProject(id)
+      return
+    }
+    const tab = projectTab(s.tabs, id)
+    const board = tab?.path ?? s.projects.find(p => p.id === id)?.mainBoard
+    if (!board) return
+    const view = tab?.view ?? s.views[board] ?? 'board'
+    actions.projectLeft(id)
+    void api.windows.popOutProject({ project: id, board, view })
+  },
+
+  /** A project went into a window of its own: its tab leaves the bar, the tab beside it in front. */
+  projectLeft(id: string) {
+    const s = get()
+    const index = s.tabs.findIndex(t => projectIdOf(t.path) === id)
+    const tab = s.tabs[index]
+    if (tab) actions.closeTab(tab.path)
+    set(s => ({
+      projectsOut: { ...s.projectsOut, [id]: { tab, index: index < 0 ? s.tabs.length : index } },
+      openCard: s.openCard && projectIdOf(s.openCard.boardPath) === id ? null : s.openCard,
+    }))
+  },
+
+  /**
+   * A project's window closed (its *Back in the window*, or its close button): its tab comes back
+   * where it was in the bar, in front, on the board and view the window was left on.
+   */
+  async projectBack(place: ProjectPlace) {
+    const left = get().projectsOut[place.project]
+    const view = (['board', 'map', 'table'].includes(place.view) ? place.view : 'board') as ViewMode
+    set(s => {
+      const projectsOut = { ...s.projectsOut }
+      delete projectsOut[place.project]
+      const tabs = s.tabs.filter(t => projectIdOf(t.path) !== place.project)
+      const at = Math.min(left?.index ?? tabs.length, tabs.length)
+      tabs.splice(at, 0, { path: place.board, view })
+      return { projectsOut, tabs, activeTab: place.board, sessionFront: false }
+    })
+    if (!get().boards[place.board]) await actions.loadBoard(place.board)
+    else void actions.loadCommits(place.board)
+  },
+
+  /**
+   * A project's row in the side panel clicked: its own window comes to the front when it has one,
+   * else its main board is shown here.
+   */
+  async showProject(id: string) {
+    if (get().projectsOut[id]) {
+      await api.windows.raiseProject(id)
+      return
+    }
+    const main = get().projects.find(p => p.id === id)?.mainBoard
+    if (main) await actions.openBoard(main)
+  },
+
+  /** *Back in the window*, from the main window: closes the project's own window. */
+  dockProject(id: string) {
+    void api.windows.dockProject(id)
+  },
+
+  /**
+   * A project's own window: the project's boards, on the board and view its tab was showing, kept
+   * current by the same events as the main window's. None of the main window's once-only reactions
+   * are taken here (fronting a new session, closing a run that ended, seen marks, the layout).
+   */
+  async bootProject(id: string, board: string, view: ViewMode) {
+    api.on.delta(applyDelta)
+    api.on.treeChanged(() => void actions.refreshTree())
+    api.on.boardCommitted((projectId, summary) => set({ lastCommit: { projectId, summary, at: Date.now() } }))
+    api.on.syncStatus((projectId, sync) =>
+      set(s => ({ projects: s.projects.map(p => (p.id === projectId ? { ...p, sync } : p)) })),
+    )
+    // The sessions, for what the cards say of theirs (one still running, a run's Stop).
+    api.on.ptyCreated(info => {
+      set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
+      // A session started from here (a Tackle or a Discuss in this window, the one in front)
+      // comes to the front where sessions are shown: the main window, which comes up with it.
+      if (info.kind !== 'run' && document.hasFocus()) void api.pty.show(info.id)
+    })
+    api.on.ptyUpdated(info => set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) })))
+    api.on.ptyStatus((t, status) => set(s => ({ terminalStatus: { ...s.terminalStatus, [t]: status } })))
+    api.on.ptyExit((t, code) => set(s => ({ exited: { ...s.exited, [t]: code } })))
+    api.on.showCard(showCardHere)
+    api.on.navigate(dir => actions.navigate(dir === 'back' ? -1 : 1))
+    if (!navigator.userAgent.includes('Windows')) {
+      for (const type of ['mousedown', 'mouseup', 'auxclick']) window.addEventListener(type, navButtons as EventListener, true)
+    }
+    api.on.repoStatus((path, statuses) => set(s => (s.repo?.path === path ? { repo: { ...s.repo, statuses } } : s)))
+    void actions.refreshClaude()
+    void api.claude.desktopAvailable().then(desktop => set({ desktop }))
+    void actions.refreshAgents()
+    void api.pty.list().then(terminals => set({ terminals }))
+    set({ config: await api.config.get(), tabs: [{ path: board, view }], activeTab: board })
+    await actions.refreshTree()
+    await actions.loadBoard(board)
+    // Where it is goes to main as it changes, for its tab to come back there.
+    let reported = ''
+    const report = (s: State) => {
+      const tab = s.tabs.find(t => t.path === s.activeTab)
+      const key = tab ? `${tab.path}\n${tab.view}` : ''
+      if (!tab || key === reported) return
+      reported = key
+      api.windows.moved({ project: id, board: tab.path, view: tab.view })
+    }
+    report(get())
+    useStore.subscribe(report)
+  },
+
   /** A pop-out's window: the one terminal it shows, and the projects for that terminal's colours. */
   async bootPopout(id: string) {
     followTerminalOutput()
@@ -1347,6 +1525,16 @@ export const actions = {
       terminalStatus: status ? { ...s.terminalStatus, [id]: status } : s.terminalStatus,
     }))
   },
+}
+
+/** A board (a card on it, or its project's Archive page) another window or a session asked this window to show. */
+async function showCardHere(boardPath: string, opts: BoardShow): Promise<void> {
+  if (opts.archive) {
+    await actions.showArchive(projectIdOf(boardPath))
+    return
+  }
+  await actions.openBoard(boardPath, opts.view as ViewMode | undefined)
+  if (opts.card && ownsBoard(get(), boardPath)) actions.openCard(boardPath, opts.card)
 }
 
 /**

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, shell, type WebContents } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -17,8 +17,10 @@ import type {
   DiscussIn,
   NewProject,
   NotifyConfig,
+  BoardShow,
   ProjectConfig,
   ProjectSettingsPatch,
+  ProjectPlace,
   ProjectTheme,
   PtyInfo,
   SessionRef,
@@ -42,6 +44,7 @@ import { modDir } from './mod'
 import { desktopNotice, heardEvent, notify } from './notify'
 import { boardKey, hasBoards, prepareBoardRepo, Project, projectId, splitKey } from './projects'
 import { Popouts } from './popout'
+import { ProjectWindows } from './projectwindows'
 import { PtyManager } from './pty'
 import { shellProbe } from './shell'
 import { moveCardBetween, moveListBetween } from './store'
@@ -68,13 +71,52 @@ let win: BrowserWindow | undefined
 const projects = new Map<string, Project>()
 const commitCache = new Map<string, { at: number; commits: Awaited<ReturnType<typeof codeCommits>> }>()
 
+/** To the main window alone: what only it shows (the sessions' panel marks, its history). */
 const send = (channel: string, ...args: unknown[]) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
 }
 
+// Projects in windows of their own (src/main/projectwindows.ts): each is a renderer of its own,
+// which hears the store's events as the main window does.
+const projectWindows = new ProjectWindows({
+  main: () => win,
+  open: place => openProjectWindow(place),
+  docked: place => {
+    send('project:docked', place)
+    if (win && !win.isDestroyed()) win.focus()
+  },
+})
+
+/** To every window drawing boards (the main one and the project windows): the store's events. */
+const broadcast = (channel: string, ...args: unknown[]) => {
+  send(channel, ...args)
+  for (const w of projectWindows.all()) w.webContents.send(channel, ...args)
+}
+
+/** The window that shows a project's boards: its own window while it is out, else the main one. */
+const windowFor = (projectId: string) => projectWindows.windowOf(projectId) ?? (win && !win.isDestroyed() ? win : undefined)
+
 // The status bar's repos: the code repos of the board in front (a session's own, under a
-// session), watched while it is shown.
-const repoWatch = new CodeRepoWatch((key, statuses) => send('git:repoStatus', key, statuses))
+// session), watched while it is shown. One watch per window, each window having a board in front
+// of its own.
+const repoWatches = new Map<WebContents, CodeRepoWatch>()
+function repoWatchOf(contents: WebContents): CodeRepoWatch {
+  let watch = repoWatches.get(contents)
+  if (!watch) {
+    const made = new CodeRepoWatch((key, statuses) => !contents.isDestroyed() && contents.send('git:repoStatus', key, statuses))
+    repoWatches.set(contents, made)
+    contents.once('destroyed', () => {
+      made.stop()
+      repoWatches.delete(contents)
+    })
+    watch = made
+  }
+  return watch
+}
+const repoWatch = {
+  refresh: (fetch = false) => repoWatches.forEach(w => w.refresh(fetch)),
+  stop: () => repoWatches.forEach(w => w.stop()),
+}
 
 // Terminal tabs in windows of their own (src/main/popout.ts). The main window still hears every
 // tab's status and end, for the panel's marks; a pop-out hears its own tab's, to draw its header.
@@ -88,17 +130,17 @@ const sendPopout = (id: string, channel: string, ...args: unknown[]) =>
   popouts.windowOf(id)?.webContents.send(channel, id, ...args)
 
 const ptys = new PtyManager({
-  created: info => send('pty:created', info),
+  created: info => broadcast('pty:created', info),
   data: (id, data) => popouts.target(id)?.send('pty:data', id, data),
   exit: (id, code, info, status) => {
-    send('pty:exit', id, code)
+    broadcast('pty:exit', id, code)
     sendPopout(id, 'pty:exit', code)
     notices.get(id)?.close()
     void notifyTerminal({ event: 'exit', previous: status, terminal: info, exitCode: code })
   },
-  updated: info => send('pty:updated', info),
+  updated: info => broadcast('pty:updated', info),
   status: (id, status, previous, info) => {
-    send('pty:status', id, status)
+    broadcast('pty:status', id, status)
     sendPopout(id, 'pty:status', status)
     // A turn that ends in a pop-out in front was seen there: the panel need not count it.
     if (popouts.windowOf(id)?.isFocused()) send('pty:seen', id)
@@ -153,16 +195,21 @@ function showDesktopNotice(event: TerminalEvent): void {
   }
   shown.on('click', () => {
     forget()
-    if (popouts.raise(id)) return
-    if (!win || win.isDestroyed()) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    send('pty:show', id)
+    showTerminal(id)
   })
   shown.on('close', forget)
   notices.set(id, shown)
   shown.show()
+}
+
+/** Brings a session to the front: its own window, else the main window with it in front there. */
+function showTerminal(id: string): void {
+  if (popouts.raise(id)) return
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  send('pty:show', id)
 }
 
 // ---- config ----------------------------------------------------------------------------------
@@ -288,10 +335,10 @@ async function openProject(pc: ProjectConfig, config: AppConfig): Promise<Projec
     pc,
     localReposFor(config, pc.id),
     {
-      delta: delta => send('board:delta', delta),
-      treeChanged: () => send('boards:treeChanged'),
-      committed: (id, summary) => send('git:boardCommitted', id, summary),
-      syncStatus: (id, status) => send('sync:status', id, status),
+      delta: delta => broadcast('board:delta', delta),
+      treeChanged: () => broadcast('boards:treeChanged'),
+      committed: (id, summary) => broadcast('git:boardCommitted', id, summary),
+      syncStatus: (id, status) => broadcast('sync:status', id, status),
     },
     TIMING,
   )
@@ -419,7 +466,7 @@ function registerIpc(): void {
     const project = await openProject(pc, config)
     // A folder with no board yet gets its main board with it.
     if (project && !project.store.tree().length) await project.makeMainBoard(opts.board?.title?.trim() || name, opts.board?.key)
-    send('boards:treeChanged')
+    broadcast('boards:treeChanged')
     return pc.id
   })
   ipcMain.handle('projects:update', async (_e, id: string, patch: { name?: string; codeRepo?: string | null }) => {
@@ -443,7 +490,7 @@ function registerIpc(): void {
       project.setCodeRepo(pc.codeRepo, localReposFor(config, id))
     }
     commitCache.clear()
-    send('boards:treeChanged')
+    broadcast('boards:treeChanged')
   })
   ipcMain.handle('projects:setTheme', async (_e, id: string, theme: ProjectTheme | null) => {
     const project = projects.get(id)
@@ -472,7 +519,7 @@ function registerIpc(): void {
     const project = projects.get(id)
     if (!project) throw new Error(`No project ${id}`)
     await project.addGuide()
-    send('boards:treeChanged')
+    broadcast('boards:treeChanged')
   })
   ipcMain.handle('projects:archive', (_e, id: string) => {
     const project = projects.get(id)
@@ -487,8 +534,9 @@ function registerIpc(): void {
     if (!project) return
     await project.close()
     projects.delete(id)
+    projectWindows.close(id)
     await writeConfig(c => ({ ...c, projects: c.projects.filter(p => p.id !== id) }))
-    send('boards:treeChanged')
+    broadcast('boards:treeChanged')
   })
 
   // The key is a board's (its main repo) or `<board>#<repo name>` (another of its repos).
@@ -673,7 +721,7 @@ function registerIpc(): void {
     return dir ? commitFiles(dir, sha) : []
   })
   // The status bar's repos: none for a board without a code repo here, or one that isn't a git repo.
-  ipcMain.handle('git:watchRepo', (_e, key: string | null) => repoWatch.watch(key, key ? reposOf(key) : []))
+  ipcMain.handle('git:watchRepo', (e, key: string | null) => repoWatchOf(e.sender).watch(key, key ? reposOf(key) : []))
   ipcMain.handle('git:push', async (_e, key: string, name?: string) => {
     const status = await pushRepo(repoOf(key, name))
     repoWatch.refresh()
@@ -784,6 +832,18 @@ function registerIpc(): void {
     return { info, status: ptys.info(id)?.status, scrollback: ptys.scrollback(id) }
   })
   ipcMain.handle('pty:list', () => ptys.list())
+  ipcMain.handle('pty:show', (_e, id: string) => showTerminal(id))
+
+  // A project in a window of its own (projectwindows.ts), and where a board is shown: in the
+  // window its project is in, which comes to the front.
+  ipcMain.handle('windows:popOutProject', (_e, place: ProjectPlace) => {
+    if (projects.has(place.project)) projectWindows.popOut(place)
+  })
+  ipcMain.handle('windows:dockProject', (_e, id: string) => projectWindows.dock(id))
+  ipcMain.handle('windows:raiseProject', (_e, id: string) => projectWindows.raise(id))
+  ipcMain.handle('windows:projects', () => projectWindows.list())
+  ipcMain.on('windows:moved', (e, place: ProjectPlace) => projectWindows.moved(e.sender, place))
+  ipcMain.handle('windows:show', (_e, key: string, opts?: BoardShow) => showBoard(key, opts))
   ipcMain.handle('pty:running', (_e, id: string) => ptys.running(id))
 
   const open = (url: string) => shell.openExternal(url)
@@ -927,22 +987,61 @@ function startUpdates(): void {
 function createWindow(): void {
   win = appWindow({ width: 1500, height: 940, minWidth: 900, minHeight: 560, title: 'Corkboard' })
   // Coming back to the window is when the other machine's changes matter.
+  const main = win
   win.on('focus', () => {
     for (const project of projects.values()) project.sync.syncIfStale()
     // Work done in another window (a commit in an editor's own git) shows in the status bar.
-    repoWatch.refresh(true)
+    repoWatches.get(main.webContents)?.refresh(true)
   })
-  win.on('closed', () => popouts.closeAll())
-  // Mouse 4 and 5 on Windows: the window gets them as app commands, and the renderer keeps the
-  // history of tabs they go through. Linux sends the same app commands, but the page also sees the
-  // buttons there and steps on them itself: listening on both would step twice.
-  if (process.platform === 'win32') {
-    win.on('app-command', (_e, command) => {
-      if (command === 'browser-backward') send('nav:step', 'back')
-      else if (command === 'browser-forward') send('nav:step', 'forward')
-    })
-  }
+  win.on('closed', () => {
+    popouts.closeAll()
+    projectWindows.closeAll()
+  })
+  navCommands(win)
   loadPage(win)
+}
+
+/**
+ * Mouse 4 and 5 on Windows: the window gets them as app commands, and the renderer keeps the
+ * history of tabs they go through. Linux sends the same app commands, but the page also sees the
+ * buttons there and steps on them itself: listening on both would step twice.
+ */
+function navCommands(target: BrowserWindow): void {
+  if (process.platform !== 'win32') return
+  target.on('app-command', (_e, command) => {
+    if (command === 'browser-backward') target.webContents.send('nav:step', 'back')
+    else if (command === 'browser-forward') target.webContents.send('nav:step', 'forward')
+  })
+}
+
+/**
+ * A project's own window: the same page, which `?project=<id>` turns into that project's boards,
+ * opened on the board and view its tab showed. Its size is not kept: it lasts while it is out.
+ */
+function openProjectWindow(place: ProjectPlace): BrowserWindow {
+  const name = projects.get(place.project)?.name ?? place.project
+  const target = appWindow({ width: 1280, height: 820, minWidth: 640, minHeight: 400, title: name })
+  // Coming to it is when the other machine's changes to its project matter, as for the main window.
+  target.on('focus', () => {
+    projects.get(place.project)?.sync.syncIfStale()
+    repoWatches.get(target.webContents)?.refresh(true)
+  })
+  navCommands(target)
+  loadPage(target, { project: place.project, board: place.board, view: place.view })
+  return target
+}
+
+/**
+ * Shows a board (a card on it, or its project's Archive page) in the window its project is in (its
+ * own, else the main window), and brings that window to the front.
+ */
+function showBoard(key: string, opts: BoardShow = {}): void {
+  const target = windowFor(key.slice(0, key.indexOf(':')))
+  if (!target) return
+  if (target.isMinimized()) target.restore()
+  target.show()
+  target.focus()
+  target.webContents.send('card:show', key, opts)
 }
 
 /**
@@ -951,16 +1050,15 @@ function createWindow(): void {
  */
 function openPopout(info: PtyInfo): BrowserWindow {
   const popout = appWindow({ width: 960, height: 600, minWidth: 360, minHeight: 200, title: info.title })
-  loadPage(popout, info.id)
+  loadPage(popout, { popout: info.id })
   return popout
 }
 
-/** The app's page, or with `popout`, one terminal's. */
-function loadPage(target: BrowserWindow, popout?: string): void {
-  const query = popout ? { popout } : undefined
+/** The app's page; with a query, one terminal's (`popout`) or one project's (`project`). */
+function loadPage(target: BrowserWindow, query?: Record<string, string>): void {
   if (process.env.ELECTRON_RENDERER_URL) {
     const url = new URL(process.env.ELECTRON_RENDERER_URL)
-    if (popout) url.searchParams.set('popout', popout)
+    for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, v)
     void target.loadURL(url.toString())
   } else void target.loadFile(path.join(__dirname, '../renderer/index.html'), { query })
 }
@@ -1020,13 +1118,9 @@ let mcp: McpHost | undefined
 /** The server as the sessions get it, once it listens; undefined when it could not start. */
 let mcpReady: Promise<SessionMcp | undefined> = Promise.resolve(undefined)
 
-/** The `show_card` tool: raise the window, as a clicked notification does, and open the card. */
+/** The `show_card` tool: raise the card's window, as a clicked notification does, and open the card. */
 function showCard(key: string, id: string): void {
-  if (!win || win.isDestroyed()) return
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
-  send('card:show', key, id)
+  showBoard(key, { card: id })
 }
 
 /**

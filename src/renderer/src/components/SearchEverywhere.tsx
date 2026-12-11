@@ -220,10 +220,12 @@ function boardWhere(project: ProjectNode, board: BoardNode): string {
   return [project.name, ...above].join(' › ')
 }
 
-/** A card of any project: its board comes to the front in its project's tab, the card open over it. */
+/**
+ * A card of any project: its board comes to the front in its project's tab (or its project's own
+ * window), the card open over it.
+ */
 async function openCardAnywhere(boardPath: string, id: string) {
-  await actions.openBoard(boardPath)
-  actions.openCard(boardPath, id)
+  await actions.showCard(boardPath, id)
 }
 
 const action = (key: string, label: string, icon: ReactNode, run: () => void, more: Partial<FindItem> = {}): Result => ({
