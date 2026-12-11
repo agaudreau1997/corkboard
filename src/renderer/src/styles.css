@@ -3958,6 +3958,9 @@ select.quiet {
 .conversation {
   flex: 1;
   min-height: 0;
+  /* The session's cards (`.conv-cards`) are placed by its size: the room beside the column. */
+  position: relative;
+  container: conversation / size;
   display: flex;
   flex-direction: column;
   background:
@@ -3970,8 +3973,6 @@ select.quiet {
   min-height: 0;
   overflow: auto;
   padding: 22px max(24px, 6%) 30px;
-  /* Its size is what the session's cards bar asks of the room beside the column (`.conv-cards`). */
-  container: conv-scroll / size;
 }
 
 .conv-col {
@@ -4543,18 +4544,19 @@ select.quiet {
   font-size: 13px;
 }
 
-/* The session's cards (ConversationCards.tsx), at the top of the column and staying there as it
-   scrolls: the board kept in sight while the agent works. It stays under the column's top padding,
-   which its shadow fills, so the lines scrolled past don't show above it. A session holding more
-   than a few cards folds it to one line (`.folds`), its list under that line once opened. Where
-   the gutter beside the column has room for it, it floats there instead (the container query
-   below). */
+/* The session's cards (ConversationCards.tsx): a dropdown, its header one line (the project's
+   mark and a count of the cards, or the one card), its list under it once opened, dropping over
+   the conversation rather than pushing it down. It is outside the scroller, so it never scrolls:
+   at the top of the column on a narrow window, and in the conversation's top left corner where the
+   room left of the column fits it (the container query below). */
 .conv-cards {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  box-shadow: 0 -22px 0 var(--term-bg);
-  padding: 8px 10px;
+  position: relative;
+  z-index: 3;
+  flex: none;
+  align-self: center;
+  /* The column's width and place: the scroller's padding, and its widest. */
+  width: min(760px, calc(100% - 2 * max(24px, 6%)));
+  margin-top: 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: linear-gradient(180deg, var(--sheen), transparent), var(--bg);
@@ -4563,143 +4565,82 @@ select.quiet {
   color: var(--muted);
 }
 
-.conv-cards-panel {
+.conv-cards-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-}
-
-.conv-cards-head,
-.conv-cards-list,
-.conv-cards-actions {
-  display: contents;
-}
-
-.conv-cards-count {
-  display: none;
-}
-
-.conv-cards .gap {
-  flex: 1;
-}
-
-.conv-cards-fold {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
   background: transparent;
   border-color: transparent;
+  border-radius: 10px;
   color: var(--text);
   font-weight: 600;
+  text-align: left;
 }
 
-.conv-cards-fold .caret {
+.conv-cards-sum {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-cards-head .caret {
+  flex: none;
   color: var(--muted);
   transition: transform 0.15s;
 }
 
-.conv-cards.open .conv-cards-fold .caret {
-  transform: rotate(90deg);
+.conv-cards.open .conv-cards-head .caret {
+  transform: rotate(180deg);
 }
 
-/* Folded, the list is under the line, and scrolls within itself past half the view's height. */
-.conv-cards.folds .conv-cards-list {
+/* The list, under the header once opened, scrolling within itself past half the view's height. */
+.conv-cards-list {
   display: none;
-}
-
-.conv-cards.folds.open .conv-cards-list {
-  order: 1;
-  flex-basis: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: -1px;
+  right: -1px;
   max-height: 45cqh;
   overflow: auto;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--term-bg) 60%, transparent);
 }
 
-/* A wide window: the gutter left of the column fits a narrow list, sticky at the top of the
-   view and as tall as it at most, scrolling within itself; the column keeps its whole width. The
-   bar itself takes no room in the column, its list hung out of it to the left. */
-@container conv-scroll (min-width: 1190px) {
+.conv-cards.open .conv-cards-list {
+  display: flex;
+}
+
+/* A wide window: the conversation's top left corner, at most as wide as the room left of the
+   column (half of what the column leaves, less the corner's padding and a gap), never over it. */
+@container conversation (min-width: 1300px) {
   .conv-cards {
-    top: 8px;
-    height: 0;
-    margin-bottom: -14px;
-    padding: 0;
-    border: 0;
-    background: none;
-    box-shadow: none;
-  }
-
-  .conv-cards-panel {
     position: absolute;
-    top: 0;
-    right: calc(100% + 14px);
-    width: 200px;
-    max-height: calc(100cqh - 16px);
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: 6px;
-    padding: 8px;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    background: linear-gradient(180deg, var(--sheen), transparent), var(--bg);
+    top: 14px;
+    left: 14px;
+    width: min(240px, calc((100cqw - 760px) / 2 - 40px));
+    margin: 0;
   }
 
-  .conv-cards-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 4px;
-  }
-
-  .conv-cards-fold,
-  .conv-cards .gap {
-    display: none;
-  }
-
-  .conv-cards-count {
-    display: inline;
-  }
-
-  .conv-cards .conv-cards-list,
-  .conv-cards.folds .conv-cards-list {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    flex: 0 1 auto;
-    min-height: 0;
-    max-height: none;
-    overflow: auto;
-    padding-top: 0;
-    border-top: 0;
-  }
-
-  .conv-cards .conv-card {
-    display: block;
-    white-space: normal;
-  }
-
-  .conv-cards-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding-top: 6px;
-    border-top: 1px solid var(--line);
+  .conv-cards-list {
+    max-height: calc(100cqh - 80px);
   }
 }
 
 .conv-card {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  padding: 2px 6px;
+  display: block;
+  flex: none;
+  padding: 3px 6px;
   background: transparent;
   border-color: transparent;
   color: var(--muted);
@@ -4707,12 +4648,14 @@ select.quiet {
 }
 
 .conv-card .cid,
+.conv-cards-head .cid,
 .ev-move .cid {
   font: 11px var(--mono);
   color: var(--muted);
 }
 
-.conv-card .t {
+.conv-card .t,
+.conv-cards-head .t {
   color: var(--text);
   font-weight: 600;
 }

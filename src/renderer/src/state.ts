@@ -193,8 +193,8 @@ type State = UiPrefs & {
   /** Sessions in windows of their own: still listed and counted here, drawn there. */
   poppedOut: string[]
   /**
-   * Per session (its tab's id), whether its Conversation view's cards bar is open, where the bar
-   * folds to a line (a narrow window, many cards); folded until opened.
+   * Per session (its tab's id), whether its Conversation view's cards dropdown shows its list;
+   * closed until opened.
    */
   cardsBarOpen: Record<string, boolean>
   /**
@@ -1081,30 +1081,9 @@ export const actions = {
     }
   },
 
-  /** Opens or folds a session's cards bar, where it folds to a line. */
-  toggleCardsBar(terminalId: string) {
-    set(s => ({ cardsBarOpen: { ...s.cardsBarOpen, [terminalId]: !s.cardsBarOpen[terminalId] } }))
-  },
-
-  /**
-   * Moves cards to their board's done list (ticked complete, as a move there does), as the companion
-   * mod's *Move to Done* does for its session's cards: those already there, or archived, stay.
-   */
-  async moveToDone(boardPath: string, ids: string[]) {
-    const done = get().boards[boardPath]?.meta.flow?.done
-    if (!done) {
-      actions.toast('This board has no done list: set one in its settings, under Flow', 'error')
-      return
-    }
-    const moved: string[] = []
-    for (const id of ids) {
-      const board = get().boards[boardPath]
-      const card = board?.cards.find(c => c.id === id)
-      if (!card || card.list === done || card.archived) continue
-      const last = sortCards(board.cards.filter(c => c.list === done && !c.archived)).at(-1)
-      if (await actions.updateCard(boardPath, id, { list: done, pos: between(last?.pos, undefined) })) moved.push(id)
-    }
-    if (moved.length) actions.toast(`Moved ${moved.join(', ')} to ${listName(get().boards[boardPath]!.meta, done)}`)
+  /** Opens or closes a session's cards dropdown, or sets it to `open`. */
+  toggleCardsBar(terminalId: string, open?: boolean) {
+    set(s => ({ cardsBarOpen: { ...s.cardsBarOpen, [terminalId]: open ?? !s.cardsBarOpen[terminalId] } }))
   },
 
   async refreshClaude() {

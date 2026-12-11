@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { sessionName } from '@shared/prompts'
-import { cardsSummary, doneCount, foldIds, foldName, foldsCards, headChips, nameTooltip } from '@shared/sessioncards'
+import { cardsSummary, doneCount, foldIds, foldName, headChips, nameTooltip } from '@shared/sessioncards'
 import type { Card } from '@shared/types'
 
 const card = (id: string): Card => ({ id, title: `Card ${id}`, list: 'todo', pos: 0, labels: [], links: [], sessions: [], description: '', extra: {} }) as unknown as Card
@@ -40,9 +40,7 @@ describe('a session holding many cards, said short', () => {
     expect(headChips([])).toEqual({ shown: [], more: [] })
   })
 
-  it('folds the cards bar past a few cards, and counts those done', () => {
-    expect(foldsCards(3)).toBe(false)
-    expect(foldsCards(4)).toBe(true)
+  it("counts the cards bar's cards and those done", () => {
     const cards = [{ list: 'done' }, { list: 'done', archived: true }, { list: 'doing' }, undefined, { list: 'done' }]
     expect(doneCount(cards, 'done')).toBe(2)
     expect(doneCount(cards, undefined)).toBe(0)

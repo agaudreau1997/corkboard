@@ -1,6 +1,7 @@
-// The board in a session's Conversation view: the bar of the session's cards (in the gutter beside
-// the column, or at its top), and a line for each move of one of them among the conversation's.
-// The redesign put the session in the board's place: these keep the board in sight as an agent works.
+// The board in a session's Conversation view: the dropdown of the session's cards (in the top left
+// corner of the conversation, or at the top of its column), and a line for each move of one of
+// them among the conversation's. The redesign put the session in the board's place: these keep the
+// board in sight as an agent works.
 //
 // Both read the board as the window's store holds it, which every change to a card reaches (the
 // window's own, a board tool's, a hand edit's), and the moves come from there too (`recordMoves` in
@@ -8,11 +9,11 @@
 // card files without the board tools. A work project's cards are named by their id and Jira key, as
 // the companion mod's pane does: this is on screen, never written to the code repo or a clipboard.
 
+import { useEffect, useRef } from 'react'
 import { cardLabel, type CardMove, listName, moveWords } from '@shared/conversation'
-import { cardsSummary, doneCount, foldsCards } from '@shared/sessioncards'
+import { cardsSummary, doneCount } from '@shared/sessioncards'
 import type { Card, LoadedBoard, PtyInfo } from '@shared/types'
 import { actions, projectIdOf, useStore } from '../state'
-import { openContextMenu } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
 
@@ -27,15 +28,16 @@ function placeOf(board: LoadedBoard, card: Card): string {
 }
 
 /**
- * The session's cards, in its conversation: each with its id (and Jira key, in a work project),
- * title and list, and what the companion mod's pane offers: *Move to Done*, for all of them, and
- * *Open card*, the card modal over its board. None for a session that holds no card.
+ * The session's cards, in its conversation: a dropdown, its header always shown (the project's mark
+ * and *19 cards · 18 done*, or the one card's id and title), its list of cards under it once
+ * opened, each with its id (and Jira key, in a work project), title and list, a click opening it.
+ * It stays opened or closed, per session, until the header is clicked again, Escape, or a click
+ * elsewhere. None for a session that holds no card.
  *
- * Where it goes is the stylesheet's to say, by the room beside the column (a container query on
- * the column's scroller): on a wide window, a narrow list floating in the gutter left of the column,
- * scrolling within itself; on a narrower one, a bar at the top of the column, which a session
- * holding more than a few cards folds to one line (*19 cards · 18 done ▸*) until it is opened.
- * The two actions stay on that line, folded or not.
+ * Where it goes is the stylesheet's to say, by the room beside the column (a container query on the
+ * conversation): on a wide window, the top left corner of the conversation, clear of the column; on
+ * a narrower one, at the top of the column. It never scrolls with the conversation, and its list
+ * drops over the lines under it rather than pushing them down.
  */
 export function SessionCardsBar({ info }: { info: PtyInfo }) {
   const boardKey = info.boardKey
@@ -43,62 +45,59 @@ export function SessionCardsBar({ info }: { info: PtyInfo }) {
   const project = useStore(s => (boardKey ? s.projects.find(p => p.id === projectIdOf(boardKey)) : undefined))
   const work = useWork(boardKey)
   const open = useStore(s => !!s.cardsBarOpen[info.id])
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = () => actions.toggleCardsBar(info.id, false)
+    const onDown = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) close()
+    }
+    // A text field (the composer) keeps its Escape: there it speaks to the agent.
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (e.key === 'Escape' && !target?.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])')) close()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, info.id])
   const ids = info.cardIds ?? []
   if (!boardKey || !ids.length) return null
   const cards = ids.map(id => ({ id, card: board?.cards.find(c => c.id === id) }))
   const done = board?.meta.flow?.done
-  const toMove = cards.filter(c => c.card && !c.card.archived && c.card.list !== done).map(c => c.id)
-  const show = (id: string) => void actions.showCard(boardKey, id)
-  const folds = foldsCards(ids.length)
-  const summary = cardsSummary(ids.length, done ? doneCount(cards.map(c => c.card), done) : undefined)
+  const one = cards.length === 1 ? cards[0] : undefined
   return (
-    <div
-      className={`conv-cards${folds ? ' folds' : ''}${open ? ' open' : ''}`}
-      role="group"
-      aria-label="The session's cards"
-    >
-      <div className="conv-cards-panel">
-        <div className="conv-cards-head">
-          <ProjectMark project={project} />
-          {folds && (
-            <button className="conv-cards-fold" aria-expanded={open} title={open ? 'Fold the list' : 'Show every card'} onClick={() => actions.toggleCardsBar(info.id)}>
-              {summary} <span className="caret">▸</span>
-            </button>
+    <div ref={root} className={`conv-cards${open ? ' open' : ''}`} role="group" aria-label="The session's cards">
+      <button
+        className="conv-cards-head"
+        aria-expanded={open}
+        title={open ? 'Close the list' : "Show the session's cards"}
+        onClick={() => actions.toggleCardsBar(info.id)}
+      >
+        <ProjectMark project={project} />
+        <span className="conv-cards-sum">
+          {one ? (
+            <>
+              <span className="cid">{cardLabel({ id: one.id, jira: one.card?.jira }, work)}</span>
+              {one.card && <span className="t"> {one.card.title}</span>}
+            </>
+          ) : (
+            cardsSummary(ids.length, done ? doneCount(cards.map(c => c.card), done) : undefined)
           )}
-          <span className="conv-cards-count">{summary}</span>
-        </div>
-        <div className="conv-cards-list">
-          {cards.map(({ id, card }) => (
-            <button key={id} className="conv-card" data-card={id} title="Open the card" onClick={() => show(id)}>
-              <span className="cid">{cardLabel({ id, jira: card?.jira }, work)}</span>
-              {card && <span className="t"> {card.title}</span>}
-              {card && board && <span className="l"> · {placeOf(board, card)}</span>}
-            </button>
-          ))}
-        </div>
-        <span className="gap" />
-        <div className="conv-cards-actions">
-          <button
-            className="small"
-            disabled={!done || !toMove.length}
-            title={!done ? 'The board has no done list in its flow' : !toMove.length ? 'Already in Done' : undefined}
-            onClick={() => void actions.moveToDone(boardKey, toMove)}
-          >
-            {toMove.length > 1 ? `Move ${toMove.length} cards to Done` : 'Move to Done'}
+        </span>
+        <span className="caret">▾</span>
+      </button>
+      <div className="conv-cards-list">
+        {cards.map(({ id, card }) => (
+          <button key={id} className="conv-card" data-card={id} title="Open the card" onClick={() => void actions.showCard(boardKey, id)}>
+            <span className="cid">{cardLabel({ id, jira: card?.jira }, work)}</span>
+            {card && <span className="t"> {card.title}</span>}
+            {card && board && <span className="l"> · {placeOf(board, card)}</span>}
           </button>
-          <button
-            className="small"
-            onClick={e => {
-              if (ids.length === 1) return show(ids[0])
-              openContextMenu(
-                e,
-                cards.map(({ id, card }) => ({ label: cardLabel({ id, jira: card?.jira }, work), hint: card?.title, onSelect: () => show(id) })),
-              )
-            }}
-          >
-            Open card
-          </button>
-        </div>
+        ))}
       </div>
     </div>
   )
