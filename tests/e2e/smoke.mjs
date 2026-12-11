@@ -640,9 +640,10 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
       `Enter sends the text and the image's path as one paste, then Enter (${JSON.stringify(sent().slice(before2.length))})`,
     )
     await box.click()
+    const beforeSlash = sent()
     await page.keyboard.press('/')
     check(
-      !!(await until(async () => sent().endsWith('\x1b[Z/') && (await conv.count()) === 0)) && (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',
+      !!(await until(async () => sent().slice(beforeSlash.length) === '/' && (await conv.count()) === 0)) && (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',
       'a leading / goes to the agent, and the Terminal comes to finish the command',
     )
     await page.evaluate(id => window.corkboard.pty.write(id, '\x03'), ptyId)
