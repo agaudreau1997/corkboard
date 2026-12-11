@@ -104,6 +104,10 @@ const api: CorkboardApi = {
     attach: id => invoke('pty:attach', id),
     show: id => invoke('pty:show', id),
   },
+  transcript: {
+    watch: (sessionId, agent) => invoke('transcript:watch', sessionId, agent),
+    unwatch: sessionId => invoke('transcript:unwatch', sessionId),
+  },
   windows: {
     popOutProject: place => invoke('windows:popOutProject', place),
     dockProject: id => invoke('windows:dockProject', id),
@@ -149,6 +153,7 @@ const api: CorkboardApi = {
     navigate: cb => subscribe('nav:step', cb),
     layoutChanged: cb => subscribe('layout:changed', cb),
     repoStatus: cb => subscribe('git:repoStatus', cb),
+    transcript: cb => subscribe('transcript:update', cb),
   },
 }
 

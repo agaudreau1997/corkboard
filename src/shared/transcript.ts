@@ -140,6 +140,13 @@ export class EventLog {
     }
   }
 
+  /** Forgets everything: the file is read again from its start. */
+  reset(): void {
+    this.kept.clear()
+    this.gone.clear()
+    this.earlier = 0
+  }
+
   snapshot(): TranscriptSnapshot {
     return { events: [...this.kept.values()], earlier: this.earlier }
   }
