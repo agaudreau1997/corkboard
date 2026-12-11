@@ -468,6 +468,22 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   )
   const run = conv.locator('.ev-run', { hasText: 'Read 2 files and ran 1 command' })
   check(!!(await until(async () => (await run.count()) === 1)), 'what the session writes next shows as it comes, a run of calls as one line')
+
+  // A message sent while the turn runs: queued under the conversation, then the person's line once
+  // the turn takes it in (the lines Claude Code writes for one absorbed mid-turn).
+  const queue = (operation, extra) => JSON.stringify({ type: 'queue-operation', operation, sessionId, content: 'Also the drill', ...extra }) + '\n'
+  appendFileSync(file, queue('enqueue'))
+  const queuedLine = conv.locator('.ev-user.queued')
+  check(!!(await until(async () => ((await queuedLine.textContent()) ?? '') === 'QueuedAlso the drill')), `a message queued while the turn runs shows as queued (${await queuedLine.textContent()})`)
+  appendFileSync(
+    file,
+    queue('remove', { reason: 'absorbed_mid_turn' }) +
+      line(45, { type: 'attachment', attachment: { type: 'queued_command', prompt: 'Also the drill', commandMode: 'prompt', origin: { kind: 'human' } } }),
+  )
+  check(
+    !!(await until(async () => (await queuedLine.count()) === 0 && (await conv.locator('.ev-user:not(.queued)', { hasText: 'Also the drill' }).count()) === 1)),
+    "and once the turn takes it in, it is the person's line",
+  )
   check((await conv.locator('.ev-tool[data-tool="read"]').count()) === 0, 'its calls folded in it')
   await run.locator('button').first().click()
   const runCalls = run.locator('.ev-run-calls > .ev-tool')

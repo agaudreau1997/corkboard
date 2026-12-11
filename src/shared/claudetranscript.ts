@@ -43,8 +43,16 @@
 //   to a finished one starts it again (`resumedAgentId` in its result). Its own lines are in a file
 //   of their own (`<session>/subagents/`), not read here: the list says where each one is, not
 //   what it does (`Subagents`).
+// - A message the person sends while a turn runs is queued too (an `enqueue` line, its text the
+//   `content`; before 2.1.2xx, with no content). The turn takes it in one of two ways (2.1.332): at
+//   the next tool result, as a `remove` line (`reason` `absorbed_mid_turn`) and an `attachment` line
+//   (`attachment.type` `queued_command`, its `prompt` the text, `origin.kind` `human`), with no user
+//   line at all; or once the turn ends, as a `dequeue` line (no content) and the user line it
+//   becomes. `popAll` takes them all back into the TUI's input (Up, or Esc). The queue holds the
+//   notifications and other sessions' messages too, in the same lines (`Queue`).
 
 import type {
+  QueuedMessage,
   Subagent,
   SubagentState,
   ToolEvent,
@@ -60,6 +68,8 @@ import { capLines, firstLine, LineSplitter, SettingsTracker } from './transcript
 const MAX_OPEN = 200
 /** Subagents the list keeps, the latest ones: an orchestrating session starts hundreds. */
 const MAX_SUBAGENTS = 100
+/** Queued messages the parser remembers, the latest ones: a long run of notifications queues many. */
+const MAX_QUEUED = 50
 /** The tool that starts a subagent, by its name now and before. */
 const AGENT_TOOLS = ['Agent', 'Task']
 
@@ -73,6 +83,7 @@ type Line = {
   level?: unknown
   content?: unknown
   operation?: unknown
+  attachment?: unknown
   durationMs?: unknown
   isMeta?: unknown
   isSidechain?: unknown
@@ -89,11 +100,11 @@ type Line = {
 
 // What Claude Code wraps the text it puts in the person's turn in: never the person's own words.
 const INJECTED =
-  /^\s*<(system-reminder|local-command-[\w-]+|bash-stdout|bash-stderr|task-notification|ci-monitor-event|ide_[\w-]+|scheduled-task|artifact-content[\w-]*|command-message|command-args)\b/
+  /^\s*<(system-reminder|agent-message|local-command-[\w-]+|bash-stdout|bash-stderr|task-notification|ci-monitor-event|ide_[\w-]+|scheduled-task|artifact-content[\w-]*|command-message|command-args)\b/
 // A line whose type is a bookkeeping one, told from its start without parsing it: most of a long
 // transcript's bytes are these (`api-request-blob` lines reach a megabyte).
-// A queue-operation line is read for the subagents' notifications it queues.
-const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system"|permission-mode"|queue-operation")/
+// A queue-operation line is read for what it queues, and an attachment for a queued message taken in.
+const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system"|permission-mode"|queue-operation"|attachment")/
 const INTERRUPTED = /^\[Request interrupted by user( for tool use)?\]/
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -331,6 +342,75 @@ function subagentResult(
   }
 }
 
+/** What a queued message shows as, when the person sent it: their words, or a shell line (`! ls`). */
+function queuedWords(content: string): string | undefined {
+  const bash = /^<bash-input>([\s\S]*?)<\/bash-input>/.exec(content)
+  if (bash) return `! ${bash[1].trim()}`
+  if (INJECTED.test(content) || !content.trim()) return undefined
+  return content.trim()
+}
+
+/**
+ * Claude Code's queue as its lines tell it, in order: `changed` says when the person's part of it
+ * is news, and `event` is the list to send then. A `dequeue` line doesn't say what it took, so the
+ * user line after it does: the queued texts it holds leave, or the first in line when it holds none.
+ */
+class Queue {
+  private list: { content: string; at: string }[] = []
+  private dequeued = false
+  private sent = '[]'
+  changed = false
+
+  private shown(): QueuedMessage[] {
+    return this.list.flatMap(q => {
+      const text = queuedWords(q.content)
+      return text ? [{ text, ...(q.at ? { at: q.at } : {}) }] : []
+    })
+  }
+
+  private update(list: { content: string; at: string }[]): void {
+    this.list = list.slice(-MAX_QUEUED)
+    const now = JSON.stringify(this.shown())
+    if (now !== this.sent) {
+      this.sent = now
+      this.changed = true
+    }
+  }
+
+  operation(line: Line): void {
+    const content = lineText(line.content)
+    switch (line.operation) {
+      case 'enqueue':
+        return this.update([...this.list, { content, at: str(line.timestamp) }])
+      case 'remove':
+      case 'dequeue': {
+        const i = content ? this.list.findIndex(q => q.content === content) : -1
+        if (i >= 0) return this.update(this.list.filter((_, j) => j !== i))
+        // A dequeue says nothing of what it took: the user line that follows does.
+        if (line.operation === 'dequeue') this.dequeued = true
+        return
+      }
+      case 'popAll':
+        return this.update([])
+    }
+  }
+
+  /** A user line's text (or an absorbed message's): the queued messages it holds have left the queue. */
+  took(text: string): void {
+    const said = text.trim()
+    if (!said) return
+    const left = this.list.filter(q => !q.content.trim() || !said.includes(q.content.trim()))
+    if (left.length === this.list.length && this.dequeued) left.shift()
+    this.dequeued = false
+    this.update(left)
+  }
+
+  event(): TranscriptEvent {
+    this.changed = false
+    return { id: 'queued', t: 'queued', messages: this.shown() }
+  }
+}
+
 /** A parser for one Claude Code transcript, from its first line. */
 export function claudeTranscriptParser(): TranscriptParser {
   const splitter = new LineSplitter()
@@ -340,6 +420,7 @@ export function claudeTranscriptParser(): TranscriptParser {
   let count = 0
   const settings = new SettingsTracker()
   const agents = new Subagents()
+  const queue = new Queue()
 
   /** An id for an event that has none of its own: the line's, with the block's place in it. */
   const idOf = (line: Line, i: number) => (str(line.uuid) ? `${str(line.uuid)}:${i}` : `n${count++}`)
@@ -444,6 +525,7 @@ export function claudeTranscriptParser(): TranscriptParser {
   function user(line: Line, out: TranscriptEvent[]): void {
     // A background subagent's end: never the person's words, so it goes no further.
     const told = lineText(line.message?.content)
+    queue.took(told)
     if (str(obj(line.origin)?.kind) === 'task-notification' || told.includes('<task-notification>')) {
       notified(told, agents, str(line.timestamp))
     }
@@ -499,6 +581,20 @@ export function claudeTranscriptParser(): TranscriptParser {
     })
   }
 
+  /**
+   * A message taken from the queue in the middle of a turn: the person's words have no user line
+   * then, only this one, where the agent read them.
+   */
+  function attachment(line: Line, out: TranscriptEvent[]): void {
+    const it = obj(line.attachment)
+    if (!it || it.type !== 'queued_command') return
+    const text = lineText(it.prompt)
+    queue.took(text)
+    const origin = str(obj(it.origin)?.kind)
+    if (origin && origin !== 'human') return
+    userString(line, text, out)
+  }
+
   function system(line: Line, out: TranscriptEvent[]): void {
     const event = { id: idOf(line, 0), ...atOf(line) }
     if (line.subtype === 'turn_duration') {
@@ -524,9 +620,10 @@ export function claudeTranscriptParser(): TranscriptParser {
         if (!obj(line) || line.isSidechain === true) continue
         if (str(line.cwd)) cwd = str(line.cwd)
         try {
-          if (line.type === 'queue-operation' && line.operation === 'enqueue') {
+          if (line.type === 'queue-operation') {
             const queued = lineText(line.content)
-            if (queued.includes('<task-notification>')) notified(queued, agents, str(line.timestamp))
+            if (line.operation === 'enqueue' && queued.includes('<task-notification>')) notified(queued, agents, str(line.timestamp))
+            queue.operation(line)
           }
           if (line.type === 'permission-mode' || line.type === 'user') {
             const changed = settings.set({ mode: str(line.permissionMode) })
@@ -535,10 +632,12 @@ export function claudeTranscriptParser(): TranscriptParser {
           if (line.type === 'user') user(line, out)
           else if (line.type === 'assistant') assistant(line, out)
           else if (line.type === 'system') system(line, out)
+          else if (line.type === 'attachment') attachment(line, out)
         } catch {
           // A line of a shape this build doesn't know: skipped, as an unknown type is.
         }
         if (agents.changed) out.push(agents.event())
+        if (queue.changed) out.push(queue.event())
       }
       return out
     },

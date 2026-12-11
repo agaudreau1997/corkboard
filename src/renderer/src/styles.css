@@ -4165,6 +4165,21 @@ select.quiet {
   overflow-wrap: anywhere;
 }
 
+/* A message sent while a turn runs, which the agent hasn't taken yet: dashed and dimmed until it
+   becomes a line of the conversation. */
+.ev-user.queued {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+.ev-user .queued-tag {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
 .ev-prompt {
   align-self: flex-end;
   max-width: 85%;

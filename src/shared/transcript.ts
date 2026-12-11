@@ -80,6 +80,7 @@ export type TranscriptEvent =
   | (Base & { t: 'turn'; ms?: number })
   | SettingsEvent
   | SubagentsEvent
+  | QueuedEvent
 
 /** Turns a transcript's text into events, kept between calls: feed it the file as it is read. */
 export type TranscriptParser = {
@@ -119,6 +120,8 @@ export type TranscriptSnapshot = {
   settings?: SettingsEvent
   /** The subagents the session started, as the transcript last said: kept aside too. */
   subagents?: SubagentsEvent
+  /** The person's messages waiting for the turn to take them, kept aside too. */
+  queued?: QueuedEvent
 }
 
 /**
@@ -151,6 +154,8 @@ export class EventLog {
   settings?: SettingsEvent
   /** The latest list of subagents, kept aside as the settings are. */
   subagents?: SubagentsEvent
+  /** The latest list of queued messages, kept aside too. */
+  queued?: QueuedEvent
 
   apply(events: TranscriptEvent[]): void {
     for (const event of events) {
@@ -160,6 +165,10 @@ export class EventLog {
       }
       if (event.t === 'subagents') {
         this.subagents = event
+        continue
+      }
+      if (event.t === 'queued') {
+        this.queued = event
         continue
       }
       if (this.gone.delete(event.id)) continue
@@ -180,6 +189,7 @@ export class EventLog {
     this.earlier = 0
     this.settings = undefined
     this.subagents = undefined
+    this.queued = undefined
   }
 
   snapshot(): TranscriptSnapshot {
@@ -188,12 +198,13 @@ export class EventLog {
       earlier: this.earlier,
       ...(this.settings ? { settings: this.settings } : {}),
       ...(this.subagents ? { subagents: this.subagents } : {}),
+      ...(this.queued ? { queued: this.queued } : {}),
     }
   }
 
-  /** Everything kept, the settings and subagents included, as upserts that rebuild it (for a file read again). */
+  /** Everything kept, what is kept aside included, as upserts that rebuild it (for a file read again). */
   all(): TranscriptEvent[] {
-    const aside = [this.settings, this.subagents].filter((e): e is SettingsEvent | SubagentsEvent => !!e)
+    const aside = [this.settings, this.subagents, this.queued].filter((e): e is SettingsEvent | SubagentsEvent | QueuedEvent => !!e)
     return [...this.kept.values(), ...aside]
   }
 }
@@ -313,3 +324,15 @@ export type Subagent = {
 
 /** The session's subagents: one event, its id always `subagents`, the latest list replacing the one before. */
 export type SubagentsEvent = Base & { t: 'subagents'; agents: Subagent[] }
+
+// The messages the person sent while a turn ran, which the agent hasn't taken yet: Claude Code
+// queues them, and takes them in at the next tool result or once the turn ends. Until then the
+// transcript has no line of them in the conversation, only its queue's, so a parser sends the
+// queue as one `queued` event, kept aside like the subagents: the view shows them below the
+// conversation, and each one becomes a line of it when the agent takes it.
+
+/** A message the person sent that waits in the agent's queue. */
+export type QueuedMessage = { text: string; at?: string }
+
+/** The person's queued messages: one event, its id always `queued`, the latest list replacing the one before. */
+export type QueuedEvent = Base & { t: 'queued'; messages: QueuedMessage[] }

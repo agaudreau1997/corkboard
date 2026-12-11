@@ -258,6 +258,93 @@ describe("Claude Code's transcript", () => {
   })
 })
 
+describe("Claude Code's queued messages", () => {
+  // The lines as Claude Code 2.1.332 writes them (read from real transcripts).
+  const at = '2026-12-11T21:10:16.247Z'
+  const line = (o: object) => JSON.stringify(o) + '\n'
+  const enqueue = (content: string) => line({ type: 'queue-operation', operation: 'enqueue', timestamp: at, sessionId: 's', content })
+  const removed = (content: string) =>
+    line({ type: 'queue-operation', operation: 'remove', timestamp: at, sessionId: 's', content, reason: 'absorbed_mid_turn' })
+  const dequeue = line({ type: 'queue-operation', operation: 'dequeue', timestamp: at, sessionId: 's' })
+  const absorbed = (prompt: unknown, kind = 'human') =>
+    line({
+      parentUuid: 'p',
+      isSidechain: false,
+      attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind }, timestamp: at, humanTurn: true },
+      type: 'attachment',
+      uuid: 'a1',
+      timestamp: at,
+    })
+  const user = (content: string, uuid = 'u1') => line({ type: 'user', uuid, timestamp: at, message: { role: 'user', content } })
+  const said = (text: string, uuid = 'x') => line({ type: 'assistant', uuid, message: { content: [{ type: 'text', text }] } })
+  const queuedOf = (events: TranscriptEvent[]) =>
+    [...events].reverse().find((e): e is Extract<TranscriptEvent, { t: 'queued' }> => e.t === 'queued')?.messages.map(m => m.text)
+
+  it('shows a message sent while a turn runs as queued, then as the person\'s line where the turn took it in', () => {
+    const parser = claudeTranscriptParser()
+    parser.push(user('Start', 'u0') + said('Working on it'))
+    expect(queuedOf(parser.push(enqueue("here's a message that will queue")))).toEqual(["here's a message that will queue"])
+    const taken = parser.push(removed("here's a message that will queue") + absorbed("here's a message that will queue"))
+    expect(queuedOf(taken)).toEqual([])
+    expect(taken.filter(e => e.t === 'user').map(shape)).toEqual([{ t: 'user', text: "here's a message that will queue" }])
+  })
+
+  it('reads an absorbed message whose prompt is blocks, and leaves out one another session sent', () => {
+    const events = eventsOf([user('Start', 'u0'), absorbed([{ type: 'text', text: 'With an image' }]), absorbed('<agent-message from="x">hi</agent-message>', 'peer')])
+    expect(events.filter(e => e.t === 'user').map(shape)).toEqual([{ t: 'user', text: 'With an image' }])
+  })
+
+  it('keeps a message queued until the turn ends and the user line it becomes is written', () => {
+    const parser = claudeTranscriptParser()
+    parser.push(user('Start', 'u0'))
+    expect(queuedOf(parser.push(enqueue('First') + enqueue('Second')))).toEqual(['First', 'Second'])
+    expect(parser.push(line({ type: 'system', subtype: 'turn_duration', uuid: 't', durationMs: 5 })).some(e => e.t === 'queued')).toBe(false)
+    const next = parser.push(dequeue + user('First', 'u1'))
+    expect(queuedOf(next)).toEqual(['Second'])
+    expect(next.filter(e => e.t === 'user').map(shape)).toEqual([{ t: 'user', text: 'First' }])
+  })
+
+  it('drops the first in line when a dequeue is followed by a line that holds none of the texts', () => {
+    // An enqueue with no content: Claude Code's before 2.1.2xx, never shown.
+    const legacy = line({ type: 'queue-operation', operation: 'enqueue', timestamp: at, sessionId: 's' })
+    const events = eventsOf([user('Start', 'u0'), legacy + enqueue('Later'), dequeue + user('Something else', 'u1')])
+    expect(events.map(shape).at(-1)).toEqual({ t: 'user', text: 'Something else' })
+    const log = new EventLog()
+    log.apply(claudeTranscriptParser().push(user('Start', 'u0') + legacy + enqueue('Later') + dequeue + user('Something else', 'u1')))
+    expect(log.snapshot().queued?.messages.map(m => m.text)).toEqual(['Later'])
+  })
+
+  it('shows only what the person queued: a shell line as one, not a notification or another session\'s message', () => {
+    const parser = claudeTranscriptParser()
+    parser.push(user('Start', 'u0'))
+    const queued = parser.push(
+      enqueue('<task-notification>\n<task-id>a</task-id>\n<status>completed</status>\n</task-notification>') +
+        enqueue('<agent-message from="other">hello</agent-message>') +
+        enqueue('<bash-input>ls</bash-input>'),
+    )
+    expect(queuedOf(queued)).toEqual(['! ls'])
+  })
+
+  it('empties the queue when the person takes it back into the input', () => {
+    const parser = claudeTranscriptParser()
+    parser.push(user('Start', 'u0'))
+    parser.push(enqueue('One') + enqueue('Two'))
+    expect(queuedOf(parser.push(line({ type: 'queue-operation', operation: 'popAll', timestamp: at, sessionId: 's', content: 'One\nTwo' })))).toEqual([])
+  })
+
+  it('is kept aside by the log, as the subagents are', () => {
+    const log = new EventLog(1)
+    const parser = claudeTranscriptParser()
+    log.apply(parser.push(user('Start', 'u0') + enqueue('Waiting') + said('a', 'x1') + said('b', 'x2')))
+    const snapshot = log.snapshot()
+    expect(snapshot.events.map(e => e.t)).toEqual(['text'])
+    expect(snapshot.queued?.messages).toEqual([{ text: 'Waiting', at }])
+    expect(log.all().at(-1)).toEqual(snapshot.queued)
+    log.reset()
+    expect(log.snapshot().queued).toBeUndefined()
+  })
+})
+
 describe('EventLog', () => {
   const text = (id: string, t = id): TranscriptEvent => ({ id, t: 'text', text: t })
   const tool = (id: string, pending: boolean): TranscriptEvent => ({ id, t: 'tool', kind: 'bash', name: 'Bash', title: id, ...(pending ? { pending } : { ok: true }) })
