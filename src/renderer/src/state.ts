@@ -7,6 +7,7 @@ import { inOrder, reordered } from '@shared/sideorder'
 import { nextWaiting, needsYou, sessionProject, sessionsByProject } from '@shared/sessions'
 import { foldTabs, hasPlace, projectTab, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
+import type { ProjectArchive } from '@shared/archive'
 import { type AgentDefinition, AGENTS, chosenAgent } from '@shared/agents'
 import type {
   AgentInfo,
@@ -139,6 +140,13 @@ type State = UiPrefs & {
   sessionFront: boolean
   /** Sessions in windows of their own: still listed and counted here, drawn there. */
   poppedOut: string[]
+  /** Per project, what it has archived (`projects.archive`), kept current as boards change. */
+  archives: Record<string, ProjectArchive>
+  /**
+   * The project whose Archive page fills its tab's main area in place of the board, while that
+   * tab is the active one (`archiveInFront`). Opening a board, or a click on the tab, ends it.
+   */
+  archiveFront: string | null
   modal: Modal | null
   toast: { text: string; tone: 'info' | 'error' } | null
   lastCommit: { projectId: string; summary: string; at: number } | null
@@ -182,6 +190,8 @@ export const useStore = create<State>(() => ({
   sessionFront: false,
   runStopping: [],
   poppedOut: [],
+  archives: {},
+  archiveFront: null,
   modal: null,
   toast: null,
   lastCommit: null,
@@ -252,11 +262,11 @@ function midTurn(status: TerminalStatus | undefined): boolean {
  * The tabs and the tab in front once `path` is shown in its project's tab (`showBoard`), in `view`
  * when given. A board shown takes the main area back from a session.
  */
-function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab' | 'sessionFront'> {
+function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab' | 'sessionFront' | 'archiveFront'> {
   // An archived board is only ever shown in the table view, the way in to what is archived.
   if (isArchivedBoard(s, path)) view = 'table'
   const tabs = showBoard(s.tabs, path, { view, views: s.views, fallback: 'board' })
-  return { tabs, activeTab: path, sessionFront: false }
+  return { tabs, activeTab: path, sessionFront: false, archiveFront: null }
 }
 
 /**
@@ -275,6 +285,17 @@ function fronted(s: State, id: string): Partial<State> {
 export function sessionInFront(s: Pick<State, 'sessionFront' | 'activeTerminal' | 'terminals' | 'poppedOut'>): string | null {
   const id = s.sessionFront ? s.activeTerminal : null
   return id && s.terminals.some(t => t.id === id) && !s.poppedOut.includes(id) ? id : null
+}
+
+/**
+ * The project whose Archive page the main area shows: its tab is the active one, and no session is
+ * in front of it. A session brought up over it and put away again leaves it where it was.
+ */
+export function archiveInFront(
+  s: Pick<State, 'archiveFront' | 'activeTab' | 'sessionFront' | 'activeTerminal' | 'terminals' | 'poppedOut'>,
+): string | null {
+  const id = s.archiveFront
+  return id && s.activeTab && projectIdOf(s.activeTab) === id && !sessionInFront(s) ? id : null
 }
 
 /** The sessions in the side panel's order: by project, in this machine's order, then the rest. */
@@ -544,6 +565,7 @@ export const actions = {
     const projects = await api.projects.list()
     const tree = projects.flatMap(p => p.boards)
     set({ projects, tree })
+    for (const p of projects) void actions.loadArchive(p.id)
     // A board archived (here, or on another machine) leaves its tab, unless that tab is the table
     // view it is still shown in.
     for (const tab of get().tabs) if (tab.view !== 'table' && findNode(tree, tab.path)?.archived) actions.closeTab(tab.path)
@@ -578,8 +600,8 @@ export const actions = {
   },
 
   /**
-   * Archives a board (its tab closes: it leaves the side panel for the *Archived boards* row), or
-   * restores one, which stays in front in the table it was restored from.
+   * Archives a board (its tab closes: it goes to the project's Archive page), or restores one,
+   * which stays in front in the table it was restored from.
    */
   async archiveBoard(path: string, archived: boolean) {
     try {
@@ -588,7 +610,7 @@ export const actions = {
       await actions.refreshTree()
       if (get().boards[path]) await actions.loadBoard(path)
       const title = findNode(get().tree, path)?.title ?? path
-      actions.toast(archived ? `Archived “${title}”: it is under Archived boards in the side panel.` : `Restored “${title}”`)
+      actions.toast(archived ? `Archived “${title}”: it is on the project's Archive page.` : `Restored “${title}”`)
     } catch (e) {
       actions.toast((e as Error).message, 'error')
     }
@@ -606,9 +628,62 @@ export const actions = {
     })
   },
 
-  /** A project's tab clicked: its board comes back to the front, in place of a session. */
+  /** A project's tab clicked: its board comes back to the front, in place of a session or its Archive page. */
   showTab(path: string) {
-    set({ activeTab: path, sessionFront: false })
+    set({ activeTab: path, sessionFront: false, archiveFront: null })
+  },
+
+  /**
+   * Shows a project's Archive page in its tab's main area: in the tab it has, else in a new one on
+   * its main board, which a click on the tab goes back to.
+   */
+  async showArchive(projectId: string) {
+    const s = get()
+    const tab = projectTab(s.tabs, projectId)
+    const main = s.projects.find(p => p.id === projectId)?.mainBoard
+    if (tab) set({ activeTab: tab.path, sessionFront: false, archiveFront: projectId })
+    else if (main) {
+      set({ ...shown(s, main), archiveFront: projectId })
+      if (!get().boards[main]) void actions.loadBoard(main)
+    } else return
+    await actions.loadArchive(projectId)
+  },
+
+  /** Reads what a project has archived again; an answer overtaken by a later one is dropped. */
+  async loadArchive(projectId: string) {
+    const ticket = (archiveTickets.get(projectId) ?? 0) + 1
+    archiveTickets.set(projectId, ticket)
+    try {
+      const archive = await api.projects.archive(projectId)
+      if (archiveTickets.get(projectId) !== ticket) return
+      set(s => ({ archives: { ...s.archives, [projectId]: archive } }))
+    } catch {
+      // A project removed meanwhile: it leaves the archives with it.
+      set(s => {
+        const { [projectId]: _, ...archives } = s.archives
+        return { archives }
+      })
+    }
+  },
+
+  /** Takes a card out of the archive, back into the list it was in. */
+  async restoreCard(boardPath: string, id: string) {
+    const card = await actions.updateCard(boardPath, id, { archived: undefined })
+    if (card) actions.toast(`Restored ${id}`)
+  },
+
+  /** Takes a list out of the archive, back into its board's flow with its cards (the board settings' Restore). */
+  async restoreList(boardPath: string, listId: string) {
+    try {
+      if (!get().boards[boardPath]) await actions.loadBoard(boardPath)
+      const board = get().boards[boardPath]
+      const list = board?.meta.lists.find(l => l.id === listId)
+      if (!board || !list) return
+      await api.boards.updateMeta(boardPath, { lists: board.meta.lists.map(l => (l.id === listId ? { ...l, archived: undefined } : l)) })
+      actions.toast(`Restored “${list.title}” to ${board.meta.title}`)
+    } catch (error) {
+      actions.toast(errorText(error), 'error')
+    }
   },
 
   /**
@@ -1189,7 +1264,13 @@ function flushDeltas(): void {
     return withBoards(s, boards, paths)
   })
   for (const path of new Set(deltas.filter(d => d.meta).map(d => d.path))) void actions.loadBoard(path)
+  // A card or list archived or restored anywhere (here, a session, a sync) shows on the Archive
+  // page and its count; every board's changes come here, loaded or not.
+  for (const project of new Set(deltas.map(d => projectIdOf(d.path)))) void actions.loadArchive(project)
 }
+
+/** Per project, the latest `loadArchive` asked for: only its answer is kept. */
+const archiveTickets = new Map<string, number>()
 
 /**
  * The store's boards replaced by `boards`, whose `paths` changed, and those boards' selections

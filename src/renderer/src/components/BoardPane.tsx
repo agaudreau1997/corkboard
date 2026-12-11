@@ -167,7 +167,7 @@ function ArchivedBanner({ path, self }: { path: string; self: boolean }) {
       <strong>Archived</strong>
       {self ? (
         <>
-          <span className="muted">Out of the side panel and the menus; its cards are as they were left.</span>
+          <span className="muted">Out of its parent's flow and the menus, and on the project's Archive page; its cards are as they were left.</span>
           <button onClick={() => void actions.archiveBoard(path, false)}>Restore</button>
         </>
       ) : (

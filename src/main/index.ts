@@ -474,6 +474,11 @@ function registerIpc(): void {
     await project.addGuide()
     send('boards:treeChanged')
   })
+  ipcMain.handle('projects:archive', (_e, id: string) => {
+    const project = projects.get(id)
+    if (!project) throw new Error(`No project ${id}`)
+    return project.archive()
+  })
   ipcMain.handle('projects:dismissRenumbered', async (_e, id: string) => {
     projects.get(id)?.sync.dismissRenumbered()
   })
