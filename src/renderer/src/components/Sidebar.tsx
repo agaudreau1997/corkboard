@@ -93,7 +93,7 @@ function SettingsButton() {
       className="icon-button settings-button"
       title={label}
       aria-label={label}
-      onClick={() => actions.setModal({ kind: 'appSettings' })}
+      onClick={() => void actions.openSettings('general')}
     >
       <Icon name="gear" />
     </button>
@@ -364,7 +364,7 @@ function projectMenu(project: ProjectNode): MenuItem[] {
     {
       label: 'Project settings…',
       hint: 'name, main board, colours',
-      onSelect: () => actions.setModal({ kind: 'projectSettings', id: project.id }),
+      onSelect: () => void actions.openSettings('project', { project: project.id }),
     },
     { label: 'Open the board repo folder', onSelect: () => api.shell.openPath(project.root) },
     ...(!project.guide
@@ -408,7 +408,7 @@ function boardMenu(node: BoardNode): MenuItem[] {
     },
     'separator',
     { label: 'New board inside…', onSelect: () => actions.setModal({ kind: 'newBoard', parent: node.path }) },
-    { label: 'Board settings…', onSelect: () => void openSettings(node.path) },
+    { label: 'Board settings…', onSelect: () => void actions.openSettings('board', { board: node.path }) },
     { label: 'Open a terminal here', hint: 'its code repo', onSelect: () => void actions.newTerminal(node.path) },
     { label: 'Copy key', hint: node.key, onSelect: () => actions.copy(node.key) },
     {
@@ -450,11 +450,6 @@ function boardMenu(node: BoardNode): MenuItem[] {
       onSelect: () => void deleteBoard(node),
     },
   ]
-}
-
-async function openSettings(path: string) {
-  if (!useStore.getState().boards[path]) await actions.loadBoard(path)
-  actions.setModal({ kind: 'settings', path })
 }
 
 async function archiveBoard(node: BoardNode) {

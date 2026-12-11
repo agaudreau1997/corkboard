@@ -9,6 +9,7 @@ import {
   parseTheme,
   swatchColors,
   THEME_PRESETS,
+  themePreview,
   themeText,
   themeTokens,
   TOKEN_NAMES,
@@ -159,5 +160,22 @@ describe('a theme’s swatch', () => {
     const [, cards, accent] = swatchColors({ colors: { background: '#ffffff', text: '#000000' } })
     expect(cards).toBe(themeTokens({ colors: { background: '#ffffff', text: '#000000' } })['--card'])
     expect(accent).toBe(DEFAULT_COLORS.accent)
+  })
+})
+
+describe('a theme’s tile in the settings', () => {
+  it('previews no theme in the stylesheet’s own colours', () => {
+    const css = stylesheetTokens()
+    const preview = themePreview(null)
+    for (const [key, name] of [['bg', '--bg'], ['panel', '--panel'], ['column', '--column'], ['card', '--card'], ['accent', '--accent']] as const) {
+      const off = channels(preview[key]).map((v, i) => Math.abs(v - channels(css[name])[i]))
+      expect(Math.max(...off), `${key}: ${preview[key]} vs ${css[name]}`).toBeLessThanOrEqual(14)
+    }
+  })
+
+  it('previews a preset in its colours, and the app’s where it sets none', () => {
+    const cork = THEME_PRESETS.find(p => p.name === 'Cork')!
+    expect(themePreview(cork)).toMatchObject({ bg: '#1f1610', card: '#3a2a1e', accent: '#d9a46c' })
+    expect(themePreview({ colors: { accent: '#ff0000' } })).toEqual({ ...themePreview(null), accent: '#ff0000' })
   })
 })

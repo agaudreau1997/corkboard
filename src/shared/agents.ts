@@ -95,6 +95,8 @@ export type AgentDefinition = {
   cloud?: (promptOrTarget: string) => string[]
   /** The instructions file it reads by itself in a folder. */
   instructions: string
+  /** The argv that updates the program itself, without the program. None: the settings offer no update. */
+  update?: string[]
 }
 
 /**
@@ -143,6 +145,7 @@ export const CLAUDE_CODE: AgentDefinition = {
   desktop: true,
   cloud: target => ['--cloud', target],
   instructions: 'CLAUDE.md',
+  update: ['update'],
 }
 
 /** Each folder as its own `--add-dir`, for a CLI whose flag takes one folder and repeats. */
@@ -260,4 +263,33 @@ export function chosenAgent(
   asked?: string,
 ): AgentDefinition {
   return agentOf(asked ?? config?.projectAgents?.[projectId] ?? config?.defaultAgent)
+}
+
+/** One thing an agent can or can't do, as the settings' Agents page shows it: a chip, struck when off. */
+export type AgentCapability = { key: string; label: string; on: boolean }
+
+/**
+ * What an agent's definition lets the app do with it, read from the fields it fills in: the
+ * settings show each as a chip, struck through where the field is missing and the feature is off.
+ */
+export function agentCapabilities(agent: AgentDefinition): AgentCapability[] {
+  const status = agent.mod
+    ? 'Status from the companion mod'
+    : agent.titleStatus
+      ? 'Status from its terminal title'
+      : 'No status of its own'
+  return [
+    { key: 'resume', label: agent.resume ? 'Resume from the card' : 'No resume', on: !!agent.resume },
+    { key: 'status', label: status, on: !!(agent.mod || agent.titleStatus) },
+    { key: 'mcp', label: agent.mcp ? 'Board tools' : 'No board tools', on: !!agent.mcp },
+    { key: 'account', label: agent.account ? 'A work account' : 'One account', on: !!agent.account },
+    { key: 'headless', label: agent.headless ? 'Theme suggestions' : 'No theme suggestions', on: !!agent.headless },
+    { key: 'cloud', label: agent.cloud ? 'Cloud sessions' : 'No cloud sessions', on: !!agent.cloud },
+    { key: 'desktop', label: agent.desktop ? 'Claude desktop' : 'No desktop app', on: !!agent.desktop },
+  ]
+}
+
+/** The instructions files the given agents read, each once, in the agents' order. */
+export function instructionsFiles(agents: AgentDefinition[]): string[] {
+  return [...new Set(agents.map(a => a.instructions))]
 }

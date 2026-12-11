@@ -26,6 +26,7 @@ const api: CorkboardApi = {
   },
   agents: {
     list: fresh => invoke('agents:list', fresh),
+    update: (id, boardPath) => invoke('agents:update', id, boardPath),
   },
   projects: {
     list: () => invoke('projects:list'),
