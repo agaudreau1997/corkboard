@@ -36,6 +36,19 @@ describe('inheritedEnv', () => {
     expect(env).toEqual({ PATH: '/bin', CLAUDE_CONFIG_DIR: '/work' })
   })
 
+  it("leaves out a dev build's electron-vite variables, and keeps the person's other ELECTRON_ ones", () => {
+    const env = inheritedEnv({
+      PATH: '/bin',
+      ELECTRON_RENDERER_URL: 'http://localhost:5173',
+      NODE_ENV_ELECTRON_VITE: 'development',
+      ELECTRON_CLI_ARGS: '[]',
+      ELECTRON_EXEC_PATH: '/x/electron',
+      ELECTRON_MAJOR_VER: '44',
+      ELECTRON_OZONE_PLATFORM_HINT: 'wayland',
+    })
+    expect(env).toEqual({ PATH: '/bin', ELECTRON_OZONE_PLATFORM_HINT: 'wayland' })
+  })
+
   it("keeps the person's own CLAUDE_CODE_ settings otherwise", () => {
     expect(inheritedEnv({ PATH: '/bin', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_EFFORT: 'low' })).toEqual({
       PATH: '/bin',

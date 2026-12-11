@@ -48,6 +48,13 @@ const RUN_ARGS =
 const SESSION_VARS = /^(CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$)/
 
 /**
+ * What electron-vite sets for a dev build (`npm run dev`) to find its renderer, always left out: a
+ * session started from a dev build that builds or tests Corkboard itself would otherwise load the
+ * dev server's renderer in place of its own build (`npm run e2e` timing out on new UI).
+ */
+const DEV_BUILD_VARS = new Set(['ELECTRON_RENDERER_URL', 'NODE_ENV_ELECTRON_VITE', 'ELECTRON_CLI_ARGS', 'ELECTRON_EXEC_PATH', 'ELECTRON_MAJOR_VER'])
+
+/**
  * The app's environment as the terminals inherit it, without what marks a Claude Code session.
  * When Corkboard itself runs from one (a `claude` that started `npm run dev`), it inherits
  * `CLAUDECODE` and the session's `CLAUDE_CODE_*` variables, and an interactive `claude` started with
@@ -55,13 +62,13 @@ const SESSION_VARS = /^(CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$)/
  * are `CLAUDE_CODE_*` left out, with that session's `CLAUDE_PID` and `CLAUDE_EFFORT`, which would
  * pass its process and its effort on to a session of its own: set by the person themselves, without
  * `CLAUDECODE`, they are their settings (`CLAUDE_CODE_USE_BEDROCK`), and stay. What the app adds
- * for a session comes after.
+ * for a session comes after. A dev build's own variables (`DEV_BUILD_VARS`) are always left out.
  */
 export function inheritedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const inSession = env.CLAUDECODE !== undefined
   const kept: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || key === 'CLAUDECODE' || (inSession && SESSION_VARS.test(key))) continue
+    if (value === undefined || key === 'CLAUDECODE' || DEV_BUILD_VARS.has(key) || (inSession && SESSION_VARS.test(key))) continue
     kept[key] = value
   }
   return kept

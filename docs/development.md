@@ -12,6 +12,8 @@ npm run build && npm start
 
 The first launch asks for a project: *Add project…* takes a board repo (a clone of one) or an empty or new folder, which becomes one. The `+` beside the side panel's title adds more.
 
+A dev build can work on Corkboard itself: the sessions it starts leave out the variables electron-vite sets for it (`ELECTRON_RENDERER_URL` and the rest), so a session's own `npm run e2e` or `npm run dev` builds and loads its own renderer, not the running dev server's.
+
 To start it from the desktop menu (and get its icon on the taskbar, which a Wayland session takes from the menu entry): `npm run install-launcher` (`bash scripts/install-launcher.sh --remove` takes it out). The icon is `build/icon.svg`, drawn by `scripts/make-icon.py` (`npm run icon` redraws it and re-renders the PNGs with Inkscape): flat shapes, with the 16 px size drawn apart on whole pixels (`build/icon-small.svg`), a macOS copy inside Apple's margin (`build/icon-mac.png`), and a one-colour `build/icon-symbolic.svg` in `currentColor`, which the launcher installs as `corkboard-symbolic` for panels and themed desktops.
 
 **Windows.** The terminals run PowerShell there (`pwsh` when installed, else Windows PowerShell 5.1), with the command handed over as JSON in an environment variable rather than pasted into a command line. PowerShell before 7.3 drops the double quotes inside an argument it passes to a program, and prompts have quotes, so it gets the arguments escaped for that. Tackling a card in a terminal works on Windows 11 under 5.1; the rest of the Windows path is less tried.
