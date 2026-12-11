@@ -77,6 +77,15 @@ export function mainBoardOf(settings: ProjectSettings, topLevel: { path: string;
   return (live.find(b => b.path === settings.board) ?? live[0] ?? topLevel[0])?.path
 }
 
+/**
+ * The boards the companion's board switcher lists under a project, as one sibling list: its main
+ * board's child boards, then its other top-level boards, each with its own children under it.
+ */
+export function sideBoards<T extends { path: string; children: T[] }>(topLevel: T[], main: string | undefined): T[] {
+  const mainBoard = topLevel.find(b => b.path === main)
+  return [...(mainBoard?.children ?? []), ...topLevel.filter(b => b !== mainBoard)]
+}
+
 /** The settings with a patch applied: a key given replaces it, `null` clears it. */
 export function patchSettings(settings: ProjectSettings, patch: ProjectSettingsPatch): ProjectSettings {
   const next: Record<string, unknown> = { ...settings }
