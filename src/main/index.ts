@@ -30,6 +30,7 @@ import type {
   TerminalEvent,
   UpdateStatus,
 } from '@shared/types'
+import { type ChangesScope, recordedSession, type SessionFolder, sessionFolders } from '@shared/changes'
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { NOT_SIGNED_IN, overrides } from '@shared/account'
@@ -38,6 +39,7 @@ import type { LayoutChange } from '@shared/layout'
 import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
+import { ChangesWatch, fileDiff } from './changes'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
@@ -115,6 +117,44 @@ function repoWatchOf(contents: WebContents): CodeRepoWatch {
   }
   return watch
 }
+// The Changes view of the session in front of each window: its folders, watched while it is shown.
+const changesWatches = new Map<WebContents, ChangesWatch>()
+function changesWatchOf(contents: WebContents): ChangesWatch {
+  let watch = changesWatches.get(contents)
+  if (!watch) {
+    const made = new ChangesWatch((id, changes) => !contents.isDestroyed() && contents.send('changes:changed', id, changes))
+    changesWatches.set(contents, made)
+    contents.once('destroyed', () => {
+      made.stop()
+      changesWatches.delete(contents)
+    })
+    watch = made
+  }
+  return watch
+}
+
+/**
+ * What a terminal's Changes view follows: a cloud session's nothing (its changes are on claude.ai),
+ * a shell's or a run's nothing at all, an agent's session its folders with the bases its cards
+ * recorded.
+ */
+function changesSessionOf(info: PtyInfo): { cloud?: boolean; folders: SessionFolder[] } | null {
+  if (info.kind === 'shell' || info.kind === 'run') return null
+  if (info.kind === 'cloud') return { cloud: true, folders: [] }
+  let cards: Card[] = []
+  let repos: WatchedRepo[] = []
+  if (info.boardKey) {
+    try {
+      const { project } = projectOf(info.boardKey)
+      cards = (info.cardIds ?? []).flatMap(id => project.store.findCard(id)?.card ?? [])
+      repos = reposOf(info.boardKey)
+    } catch {
+      // its project closed: the folders alone, from the session
+    }
+  }
+  return { folders: sessionFolders(info, recordedSession(cards, info), repos) }
+}
+
 const repoWatch = {
   refresh: (fetch = false) => repoWatches.forEach(w => w.refresh(fetch)),
   stop: () => repoWatches.forEach(w => w.stop()),
@@ -732,6 +772,15 @@ function registerIpc(): void {
   })
   // The status bar's repos: none for a board without a code repo here, or one that isn't a git repo.
   ipcMain.handle('git:watchRepo', (e, key: string | null) => repoWatchOf(e.sender).watch(key, key ? reposOf(key) : []))
+  ipcMain.handle('changes:watch', (e, info: PtyInfo | null) =>
+    changesWatchOf(e.sender).follow(info?.id ?? null, info ? changesSessionOf(info) : null),
+  )
+  ipcMain.handle('changes:diff', (_e, info: PtyInfo, dir: string, scope: ChangesScope, file: string, from?: string) => {
+    // Only a folder of that session: the renderer names one, main checks it is.
+    const folder = changesSessionOf(info)?.folders.find(f => f.dir === dir)
+    if (!folder) throw new Error('That folder is not one of the session’s.')
+    return fileDiff(folder.dir, scope, file, folder.base, from)
+  })
   ipcMain.handle('git:push', async (_e, key: string, name?: string) => {
     const status = await pushRepo(repoOf(key, name))
     repoWatch.refresh()

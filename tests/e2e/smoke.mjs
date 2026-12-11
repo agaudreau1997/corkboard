@@ -370,6 +370,68 @@ async function tackleIn(place, agent) {
   await item(place).last().click()
 }
 
+/**
+ * The Changes view of the tackle's session, in front: the stand-in `claude` changes nothing, so the
+ * test works in the scratch code repo as a session would (a commit, then an edit and a new file),
+ * checks each scope and a diff, and puts the repo back as it was.
+ */
+async function checkChangesView(cardId) {
+  const gitHere = (...args) => execFileSync('git', args, { cwd: codeRepo, encoding: 'utf8', env: { ...process.env, ...gitIdentity } })
+  const base = gitHere('rev-parse', 'HEAD').trim()
+  const card = readFileSync(path.join(root, MAIN.path, 'cards', `${cardId}.md`), 'utf8')
+  check(/^    bases:$/m.test(card) && card.includes(`: ${base}`), "the session's entry on its card records HEAD as its base")
+  const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
+  const tabs = await views.getByRole('tab').allTextContents()
+  check(tabs.length === 2 && /^Changes\d*$/.test(tabs[0]) && tabs[1] === 'Terminal', `an agent's session switches between its Changes and its Terminal (${tabs})`)
+  // What the test left in the repo before: the switch counts it too.
+  const before = gitHere('status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).length
+  writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\ntwo\nthree\n')
+  gitHere('add', 'drill.txt')
+  gitHere('commit', '-q', '-m', 'Note the drill sounds')
+  const short = gitHere('rev-parse', '--short', 'HEAD').trim()
+  writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\nTWO\nthree\n')
+  writeFileSync(path.join(codeRepo, 'notes.md'), 'a\nb\n')
+  try {
+    await views.getByRole('tab', { name: /^Changes/ }).click()
+    const changes = page.locator('.session-view .changes')
+    check(!!(await until(async () => (await changes.isVisible()) && (await page.locator('.session-view .terminal-body').isHidden()))), 'Changes shows in place of the terminal')
+    const scopes = changes.getByRole('tablist', { name: 'Scope' })
+    const fileRow = name => changes.locator('.ch-file', { hasText: name })
+    check(
+      !!(await until(async () => (await fileRow('drill.txt').count()) === 1 && (await fileRow('notes.md').count()) === 1, 10000)),
+      `uncommitted: the edited file and the new one, with no commit to wake it (${await changes.locator('.ch-files').textContent().catch(() => '')})`,
+    )
+    check((await scopes.getByRole('tab', { selected: true }).textContent())?.startsWith('Uncommitted') ?? false, 'it opens on what is uncommitted')
+    check((await fileRow('drill.txt').locator('.ch-nums').textContent()) === '+1 −1' && (await fileRow('notes.md').locator('.ch-status').textContent()) === 'U', 'each with its lines added and removed, the new one untracked')
+    await fileRow('drill.txt').click()
+    const diff = changes.locator('.ch-diff')
+    check(
+      !!(await until(async () => (await diff.locator('.ln.d-del').count()) === 1 && (await diff.locator('.ln.d-add').count()) === 1)),
+      'the diff of the file picked: one line removed, one added',
+    )
+    const added = diff.locator('.ln.d-add')
+    check((await added.locator('.tx').textContent()) === '+TWO' && (await added.locator('.no').nth(1).textContent()) === '2', 'with its line number in the new file')
+    await scopes.getByRole('tab', { name: short }).click()
+    check(
+      !!(await until(async () => (await changes.locator('.ch-commit').textContent())?.includes('Note the drill sounds') && (await changes.locator('.ch-file').count()) === 1)),
+      'a commit since the base: its subject, and the file it added',
+    )
+    check(!!(await until(async () => (await diff.locator('.ln.d-add .tx').allTextContents()).join() === '+one,+two,+three')), 'its diff, as it was committed')
+    await scopes.getByRole('tab', { name: /^Whole branch vs / }).click()
+    check(
+      !!(await until(async () => (await fileRow('drill.txt').locator('.ch-status').textContent()) === 'A' && (await fileRow('notes.md').count()) === 1)),
+      'the whole branch: the working tree against the base, committed or not',
+    )
+    check(!!(await until(async () => (await diff.locator('.ln.d-add .tx').allTextContents()).join() === '+one,+TWO,+three')), 'its diff runs from the base to the file as it is now')
+    check((await views.getByRole('tab', { name: /^Changes/ }).textContent()) === `Changes${before + 3}`, `the switch counts the changes (${await views.getByRole('tab', { name: /^Changes/ }).textContent()})`)
+    await views.getByRole('tab', { name: 'Terminal' }).click()
+    check(!!(await until(async () => (await changes.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)), 'Terminal brings the terminal back')
+  } finally {
+    gitHere('reset', '-q', '--hard', base)
+    rmSync(path.join(codeRepo, 'notes.md'), { force: true })
+  }
+}
+
 async function until(fn, ms = 6000) {
   const end = Date.now() + ms
   for (;;) {
@@ -1067,6 +1129,7 @@ try {
     return ''
   })
   check(!!archivedId, `dropping on the tray's Archive zone archived the card (${archivedId})`)
+  check((await page.locator('.toast').getByRole('button', { name: 'Undo' }).count()) === 1, 'with Undo on its toast')
   check((await page.locator('.card', { hasText: 'Archive me by dragging' }).count()) === 0, 'the archived card left the board')
 
   // ---- a selection moves together: grab one of the selected cards, drop them all in Done ----
@@ -1177,7 +1240,24 @@ try {
     const r = el.querySelector('.card-title').getBoundingClientRect()
     return { title: [r.x, r.y], meta: el.querySelector('.card-meta').getBoundingClientRect().y }
   })
+  // Whether the card modal (or any dialog) showed at any moment, even for a frame.
+  const watchModal = () =>
+    page.evaluate(() => {
+      window.__modalSeen = false
+      const seen = () => !!document.querySelector('.card-modal, [role="dialog"]')
+      window.__modalWatch?.disconnect()
+      window.__modalWatch = new MutationObserver(() => (window.__modalSeen ||= seen()))
+      window.__modalWatch.observe(document.body, { childList: true, subtree: true })
+    })
+  const modalSeen = () =>
+    page.evaluate(() => {
+      window.__modalWatch?.disconnect()
+      return window.__modalSeen || !!document.querySelector('.card-modal, [role="dialog"]')
+    })
+  await watchModal()
   await renamed.locator('.card-title').dblclick()
+  await page.waitForTimeout(600)
+  check(!(await modalSeen()), 'double-clicking a card never shows the card modal, not even for a moment')
   const faceEditing = await renamed.evaluate(el => {
     const r = el.querySelector('.rename-card').getBoundingClientRect()
     return { title: [r.x, r.y], meta: el.querySelector('.card-meta').getBoundingClientRect().y }
@@ -1210,6 +1290,18 @@ try {
     'double-clicking a card edits its title',
   )
   await page.keyboard.press('Escape')
+  await renamed.click()
+  check(!!(await until(async () => (await page.locator('.card-modal').count()) === 1, 3000)), 'a single click on a card still opens it')
+  check((await page.locator('.card-modal .card-id').textContent()).trim() === 'SB-1', 'the card clicked')
+  await page.keyboard.press('Escape')
+  await until(async () => (await page.locator('.card-modal').count()) === 0)
+  await watchModal()
+  await renamed.click({ modifiers: ['ControlOrMeta'] })
+  check((await renamed.getAttribute('class')).includes('selected'), 'a Ctrl-click selects the card at once')
+  await page.waitForTimeout(600)
+  check(!(await modalSeen()), 'and opens nothing')
+  await renamed.click({ modifiers: ['ControlOrMeta'] })
+  check(!(await renamed.getAttribute('class')).includes('selected'), 'a second Ctrl-click takes it out')
   await page.locator('.column[data-list="bugs"] .column-head').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Collapse list' }).click()
   check((await page.locator('.column.collapsed[data-list="bugs"]').count()) === 1, 'the list menu collapses a list')
@@ -1359,22 +1451,19 @@ try {
   }
   check(samePath(runs()[0], codeRepo), 'in the code repo\'s main checkout')
   check((await runTabs.count()) === 1, `in a session of its own, named after the board (Run: ${MAIN.title})`)
-  check((await page.locator('.board-pane').count()) === 1 && (await page.locator('.session-view').isHidden()), 'which stays behind the board, its Stop in the status bar')
-  check(await until(async () => (await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1), 'while it runs, Run is Stop')
-  check((await repoPanel.locator('.repo-actions button').allTextContents()).join() === 'Push,Pull,Stop,Restart', 'with Restart beside it, in the same group')
-  // Under a session of the project the bar stays, the session's board's repos in it.
-  await runTabs.first().click()
   check(
-    !!(await until(async () => (await page.locator('.session-view').isVisible()) && (await repoPanel.locator('.repo-box').count()) === 1)),
-    'the status bar stays under a session of the project, with its repo',
+    !!(await until(async () => (await page.locator('.session-view').isVisible()) && (await page.locator('.board-pane').count()) === 0)),
+    'which comes to the front, as a tackle does',
   )
+  // Under a session of the project the bar stays, the session's board's repos in it.
+  check(!!(await until(async () => (await repoPanel.locator('.repo-box').count()) === 1)), 'the status bar stays under the session, with its repo')
   const barUnder = await repoPanel.boundingBox()
   const sessionAbove = await page.locator('.session-view').boundingBox()
   check(barUnder.y >= sessionAbove.y + sessionAbove.height - 1, 'below the session')
-  check((await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1, 'its Stop there too')
-  await backToBoard()
+  check(await until(async () => (await repoPanel.getByRole('button', { name: 'Stop' }).count()) === 1), 'while it runs, Run is Stop, there under the session')
+  check((await repoPanel.locator('.repo-actions button').allTextContents()).join() === 'Push,Pull,Stop,Restart', 'with Restart beside it, in the same group')
   await repoPanel.getByRole('button', { name: 'Restart' }).click()
-  check(await until(() => runs().length === 2, 15000), 'Restart stops it and starts it again')
+  check(await until(() => runs().length === 2, 15000), 'Restart, from under the session, stops it and starts it again')
   check(await until(async () => (await runTabs.count()) === 1), 'in one session, the one before replaced')
   await repoPanel.getByRole('button', { name: 'Stop' }).click()
   check(await until(async () => (await repoPanel.getByRole('button', { name: 'Run' }).count()) === 1, 10000), 'Stop ends it, and the button is Run again')
@@ -1688,14 +1777,44 @@ try {
   await storyCrew.locator(`.card[data-card="${selIds[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
   await selCard(selIds[2]).click({ modifiers: ['ControlOrMeta'] })
   await until(async () => (await bar.locator('.sel-count').textContent().catch(() => '')) === '3 selected')
+  const selFiles = [selFile(selIds[0], STORY), selFile(selIds[1], STORY), selFile(selIds[2])]
+  // Where each card is: its list and its place in it, which Undo brings it back to.
+  const placeOf = f => readFileSync(f, 'utf8').split('\n').filter(l => /^(list|pos): /.test(l)).join()
+  const placesBefore = selFiles.map(placeOf)
+  const updatedOf = f => readFileSync(f, 'utf8').match(/^updated: (.*)$/m)?.[1]
   await bar.getByRole('button', { name: 'Archive', exact: true }).click()
   check(
-    !!(await until(() =>
-      [selFile(selIds[0], STORY), selFile(selIds[1], STORY), selFile(selIds[2])].every(f => /^archived: true$/m.test(readFileSync(f, 'utf8'))),
-    )),
+    !!(await until(() => selFiles.every(f => /^archived: true$/m.test(readFileSync(f, 'utf8'))))),
     'Archive archives every selected card, in the preview and on the board',
   )
   check(!!(await until(async () => (await bar.count()) === 0)), 'and the bar goes with them')
+  // The toast offers Undo: the three cards come back, unarchived, where they were.
+  const archiveToast = page.locator('.toast', { hasText: 'Archived 3 cards' })
+  check(!!(await until(async () => (await archiveToast.getByRole('button', { name: 'Undo' }).count()) === 1)), 'the toast says so, with Undo')
+  const updatedArchived = selFiles.map(updatedOf)
+  await archiveToast.getByRole('button', { name: 'Undo' }).click()
+  check(
+    !!(await until(() => selFiles.every(f => !/^archived:/m.test(readFileSync(f, 'utf8'))))),
+    'Undo unarchives exactly those cards',
+  )
+  check(
+    JSON.stringify(selFiles.map(placeOf)) === JSON.stringify(placesBefore),
+    `in their lists and places (${selFiles.map(placeOf).join(' / ')})`,
+  )
+  check(selFiles.every((f, i) => updatedOf(f) && updatedOf(f) !== updatedArchived[i]), 'stamping updated, as any change does')
+  check(
+    !!(await until(async () => (await selCard(selIds[2]).count()) === 1 && (await storyCrew.locator(`.card[data-card="${selIds[0]}"]`).count()) === 1)),
+    'and they are back on the board and in its preview',
+  )
+  check(!!(await until(async () => (await page.locator('.toast', { hasText: 'Restored 3 cards' }).count()) === 1)), 'with a toast that says so')
+  // Archived again, for the rest of the run.
+  await storyCrew.locator(`.card[data-card="${selIds[0]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  await storyCrew.locator(`.card[data-card="${selIds[1]}"]`).click({ modifiers: ['ControlOrMeta'] })
+  await selCard(selIds[2]).click({ modifiers: ['ControlOrMeta'] })
+  await until(async () => (await bar.locator('.sel-count').textContent().catch(() => '')) === '3 selected')
+  await bar.getByRole('button', { name: 'Archive', exact: true }).click()
+  await until(() => selFiles.every(f => /^archived: true$/m.test(readFileSync(f, 'utf8'))))
+  await until(async () => (await bar.count()) === 0)
 
   // ---- tackling a selection asks first: the session's order, the waits, the folders to trust ----
   const otherTodo = await page
@@ -1958,6 +2077,7 @@ try {
   const sessionBox = await page.locator('.session-view').boundingBox()
   const workspaceBox = await page.locator('.workspace').boundingBox()
   check(Math.abs(sessionBox.height - workspaceBox.height) <= 1, 'the session takes the whole height of the main area')
+  await checkChangesView(tackleId)
   await page.locator('.tab.active').click()
   check(!!(await until(async () => (await page.locator('.card-modal').count()) === 1 && (await page.locator('.session-view').isHidden()))), "a click on the project's tab goes back to the board, the card still open")
   check((await page.locator('.xterm-host').count()) >= 1, 'and the session keeps its terminal behind it')
@@ -3863,6 +3983,7 @@ try {
   check(await until(async () => (await engineLine.getByRole('button', { name: 'Run' }).count()) === 1, 10000), 'Stop ends it')
   await engineTabs.first().click({ button: 'middle' })
   check(await until(async () => (await engineTabs.count()) === 0), 'and its tab closes')
+  await backToBoard()
   await page.locator('.filter').fill(COMMITTED)
   await closeCard()
   await page.locator('.card', { hasText: COMMITTED }).first().click()

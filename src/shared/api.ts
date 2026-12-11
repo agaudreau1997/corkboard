@@ -1,5 +1,6 @@
 // The bridge the preload script exposes as `window.corkboard`.
 
+import type { ChangesScope, FileDiff, SessionChanges } from './changes'
 import type {
   AgentInfo,
   AppConfig,
@@ -193,6 +194,15 @@ export type CorkboardApi = {
     /** Pulls a code repo's upstream, fast-forward only; answers how many commits came in. */
     pull(boardPath: string, repo?: string): Promise<{ status: RepoStatus | null; pulled: number }>
   }
+  changes: {
+    /**
+     * Follows a session's changes for its Changes view (null: stops), answering them as they are;
+     * null for a shell or a run, which have none.
+     */
+    watch(info: PtyInfo | null): Promise<SessionChanges | null>
+    /** One file's diff in one scope of a folder of the session; `from` is a rename's old path. */
+    diff(info: PtyInfo, dir: string, scope: ChangesScope, file: string, from?: string): Promise<FileDiff>
+  }
   pty: {
     create(opts: { title: string; boardPath?: string; cwd?: string }): Promise<PtyInfo>
     write(id: string, data: string): void
@@ -318,5 +328,7 @@ export type CorkboardApi = {
      * snapshot with `reset`, or `ended` when the session's tab ended (watch again once it runs).
      */
     transcript(cb: (update: TranscriptUpdate) => void): () => void
+    /** The followed session's changes changed (a file saved, a commit, a checkout). */
+    changes(cb: (id: string, changes: SessionChanges) => void): () => void
   }
 }

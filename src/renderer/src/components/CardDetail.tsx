@@ -45,27 +45,9 @@ export function CardDetail() {
   // The modal belongs to the board in front, or a child board in its flow; switching tabs hides it.
   const inFront = !!open && !!activeTab && (open.boardPath === activeTab || open.boardPath.startsWith(`${activeTab}/`))
   const shown = inFront && !!board && !!card
-  // Just opened, it lets clicks through for a double-click's time: the second click of one that
-  // opened it (a card's title, double-clicked to rename it) still reaches the board.
-  // Read in the render that opens it, so it holds before the next click comes in.
-  const openedAt = useRef(0)
-  const wasShown = useRef(false)
-  if (shown && !wasShown.current) openedAt.current = performance.now()
-  wasShown.current = shown
-  const left = shown ? openedAt.current + DOUBLE_CLICK_MS - performance.now() : 0
-  const arming = left > 0
-  const [, rerender] = useState(0)
-  useEffect(() => {
-    if (!arming) return
-    const timer = setTimeout(() => rerender(n => n + 1), left)
-    return () => clearTimeout(timer)
-  }, [arming])
   if (!shown || !board || !card) return null
-  return <CardModal key={`${board.path}:${card.id}`} board={board} card={card} arming={arming} />
+  return <CardModal key={`${board.path}:${card.id}`} board={board} card={card} />
 }
-
-/** About the longest a desktop takes between a double-click's two clicks. */
-const DOUBLE_CLICK_MS = 400
 
 /** Opens a menu under a button, as a right-click would at that spot. */
 function menuUnder(e: React.MouseEvent<HTMLElement>, items: MenuItem[]) {
@@ -73,7 +55,7 @@ function menuUnder(e: React.MouseEvent<HTMLElement>, items: MenuItem[]) {
   openContextMenu({ clientX: box.left, clientY: box.bottom + 2, preventDefault: () => {}, stopPropagation: () => e.stopPropagation() }, items)
 }
 
-function CardModal({ board, card, arming }: { board: LoadedBoard; card: Card; arming: boolean }) {
+function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
   const allCommits = useStore(s => s.commits[board.path])
   // The project's agent: Claude desktop only for one that has it.
   const agent = useStore(s => chosenAgent(s.config, projectIdOf(board.path)))
@@ -181,7 +163,7 @@ function CardModal({ board, card, arming }: { board: LoadedBoard; card: Card; ar
 
   return (
     <div
-      className={`card-scrim${arming ? ' arming' : ''}`}
+      className="card-scrim"
       onPointerDown={e => {
         press.current = {
           onBackdrop: e.target === e.currentTarget,

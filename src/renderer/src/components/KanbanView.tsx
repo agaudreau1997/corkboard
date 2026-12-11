@@ -51,6 +51,12 @@ const COLUMN_LIMIT = 60
 /** Drop zones in the tray that slides up while a card is dragged. */
 const ZONE_UNLIST = 'zone:unlist'
 const ZONE_ARCHIVE = 'zone:archive'
+/**
+ * How long a click on a card waits before it opens the card modal, for a second click to make it
+ * a double-click (a rename) instead. Electron doesn't tell the system's setting; this is about the
+ * shortest a desktop uses, so the open stays quick.
+ */
+const OPEN_DELAY_MS = 250
 /** A list is dragged by its header; its sortable id is `col:<list id>`. */
 const COL = 'col:'
 /** A child board's preview is dragged by its header too: `colb:<folder>`. */
@@ -279,8 +285,7 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
       return
     }
     if (over.id === ZONE_ARCHIVE) {
-      for (const c of cards) void actions.updateCard(home(c), c.id, { archived: true })
-      actions.toast(cards.length > 1 ? `Archived ${cards.length} cards` : `Archived ${id}`)
+      void actions.archiveCards(cards.map(c => ({ path: home(c), id: c.id })))
       return
     }
     const to = containerOf(cols, id)
@@ -1164,6 +1169,11 @@ export function CardFace({
   const open = useStore(s => s.openCard?.boardPath === board.path && s.openCard.id === card.id)
   const selectRange = useContext(SelectRange)
   const menu = (e: React.MouseEvent) => openContextMenu(e, cardMenu(board, card))
+  // A click opens the card once a double-click can no longer come of it; the second click of one
+  // drops the open, so a rename never shows the modal first.
+  const pendingOpen = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const cancelOpen = () => clearTimeout(pendingOpen.current)
+  useEffect(() => cancelOpen, [])
   if (isDivider(card)) {
     return (
       <div
@@ -1186,12 +1196,16 @@ export function CardFace({
       onClick={e => {
         if (e.shiftKey && selectRange) selectRange(card.id)
         else if (e.ctrlKey || e.metaKey || e.shiftKey) actions.toggleSelected(board.path, card.id)
-        else actions.openCard(board.path, card.id)
+        // No rename here (the dragged face), or a click from the keyboard: open at once.
+        else if (!setRenaming || renaming || e.detail === 0) actions.openCard(board.path, card.id)
+        else {
+          cancelOpen()
+          if (e.detail === 1) pendingOpen.current = setTimeout(() => actions.openCard(board.path, card.id), OPEN_DELAY_MS)
+        }
       }}
       onDoubleClick={e => {
         if (!setRenaming || e.ctrlKey || e.metaKey || e.shiftKey) return
-        // Its first click opened the card modal, which lets this one through to rename it here.
-        actions.closeCard()
+        cancelOpen()
         setRenaming(true)
       }}
       onContextMenu={menu}
