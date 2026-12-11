@@ -2329,10 +2329,19 @@ try {
     !!(await until(async () => (await syncChip.locator('.spinner').count()) === 1 && (await rowBadge.locator('.spinner').count()) === 1, 5000)),
     `while the sync runs, a spinner in the status bar and on the project's row (${await syncChip.textContent().catch(() => 'none')})`,
   )
-  check(!!(await until(async () => (await page.locator('.status-bar .sync-chip.stopped').count()) === 1, 15000)), 'a refused push stops it, and the status bar says so')
-  const stoppedText = (await syncChip.locator('.sync-text').textContent()) ?? ''
-  check(/refused/.test(stoppedText) && /remote rejected/.test(stoppedText), `saying what happened (${stoppedText})`)
-  check((await rowBadge.textContent()) === '⚠' && (await rowBadge.getAttribute('aria-label')) === stoppedText, "the project's row shows ⚠, saying the same")
+  // Read while stopped: an auto-commit of the app's may start another sync, refused in turn.
+  const stoppedNow = async () => {
+    if (!(await page.locator('.status-bar .sync-chip.stopped').count())) return null
+    return {
+      text: (await syncChip.locator('.sync-text').textContent().catch(() => '')) ?? '',
+      badge: await rowBadge.textContent().catch(() => ''),
+      label: await rowBadge.getAttribute('aria-label').catch(() => ''),
+    }
+  }
+  const stopped = await until(stoppedNow, 15000)
+  check(!!stopped, 'a refused push stops it, and the status bar says so')
+  check(/refused/.test(stopped?.text) && /remote rejected/.test(stopped?.text), `saying what happened (${stopped?.text})`)
+  check(stopped?.badge === '⚠' && stopped?.label === stopped?.text, "the project's row shows ⚠, saying the same")
   await page.locator('.toast').waitFor({ state: 'detached', timeout: 10000 }).catch(() => {})
   await syncChip.getByRole('button', { name: 'Look' }).click()
   const lookRow = page.locator('.session-row', { hasText: 'board repo' })
@@ -2343,11 +2352,18 @@ try {
   await backToBoard()
   rmSync(refuseHook)
   await syncChip.getByRole('button', { name: 'Retry' }).click()
-  check(
-    !!(await until(async () => (await syncChip.count()) === 0 && (await rowBadge.count()) === 0, 15000)),
-    'once the remote takes it, Retry goes through and both go quiet',
-  )
-  check(execFileSync('git', ['log', '-1', '--format=%s', 'main'], { cwd: remote }).toString().trim() === 'e2e: a commit to push', 'the commit reached the remote')
+  // A sync in its first moments shows nothing either: wait for it to have gone through.
+  const syncedQuietly = () =>
+    until(
+      async () =>
+        (await page.locator(`.project[data-project="${mainProject}"] .project-row.sync-synced`).count()) === 1 &&
+        (await syncChip.count()) === 0 &&
+        (await rowBadge.count()) === 0,
+      15000,
+    )
+  check(!!(await syncedQuietly()), 'once the remote takes it, Retry goes through and both go quiet')
+  const remoteSubjects = execFileSync('git', ['log', '--format=%s', '-10', 'main'], { cwd: remote }).toString().split('\n')
+  check(remoteSubjects.includes('e2e: a commit to push'), 'the commit reached the remote')
 
   // A remote out of reach is nothing to act on from the app: a muted word, no ⚠, nothing to click.
   execFileSync('git', ['remote', 'set-url', 'origin', path.join(scratch, 'nowhere.git')], { cwd: root })
@@ -2363,7 +2379,7 @@ try {
   check((await rowBadge.textContent()) === 'offline', "and as a muted offline on the project's row, no ⚠")
   execFileSync('git', ['remote', 'set-url', 'origin', remote], { cwd: root })
   await syncNow()
-  check(!!(await until(async () => (await syncChip.count()) === 0 && (await rowBadge.count()) === 0, 15000)), 'back in reach, both go quiet again')
+  check(!!(await syncedQuietly()), 'back in reach, both go quiet again')
 
   // Both machines make a card under the same new id before either syncs: both cards survive, this
   // machine's under the next number, and the side panel says so until read.
