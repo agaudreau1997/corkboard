@@ -5,9 +5,16 @@
 // changed by a rename (cards name their list by it). `describeBoardChange` says what changed for
 // the commit, in the words of `describeCardChange`: the desktop's auto-commit and the companion's
 // writes use it, so a board change reads the same in the log whichever made it.
+//
+// A board's flow is its lists and child boards in the order the board view lays them out
+// (`children`). `lists` stays the list of record, written in the flow's order, since older builds
+// read only it and keep `children` as a key they don't know. So the flow is reconciled with
+// `lists` whenever it is read (`boardFlow`) and whenever the lists are written (`patchMeta`): a list
+// an older build added goes after the list before it, one it removed leaves the flow, and a child
+// board folder the flow doesn't name yet goes at the end.
 
-import { LIST_SORTS, listColorAt, listCompletes, listSort, slugify } from './cardfile'
-import type { BoardMeta, BoardRun, ListDef } from './types'
+import { freezeListColors, LIST_SORTS, listColorAt, listCompletes, listSort, slugify } from './cardfile'
+import type { BoardMeta, BoardRun, FlowEntry, ListDef } from './types'
 
 /** `base`, or `base-2`, `base-3`, ... : the first not already a list of the board. */
 export function uniqueListId(base: string, lists: Pick<ListDef, 'id'>[]): string {
@@ -21,11 +28,128 @@ export function newListId(title: string, lists: Pick<ListDef, 'id'>[]): string {
   return uniqueListId(slugify(title), lists)
 }
 
-/** The meta with a patch applied: the key never changes, and an unset or empty value is dropped. */
+/**
+ * The meta with a patch applied: the key never changes, and an unset or empty value is dropped. A
+ * board with a flow keeps it in step: new lists take their place in it (a reorder of the lists
+ * reorders the flow's list places, the boards staying where they are), and `lists` is written in
+ * the flow's order, their colours written down first when that moves one.
+ */
 export function patchMeta<T extends BoardMeta>(meta: T, patch: Partial<BoardMeta>): T {
   const next = { ...meta, ...patch, key: meta.key } as T
+  const given = patch.children !== undefined
+  if (given || (patch.lists && meta.children !== undefined)) {
+    const entries = given ? flowEntries(patch.children) : relist(flowEntries(meta.children), meta.lists, next.lists)
+    next.children = placeLists(entries, next.lists)
+    const ordered = listsInFlow(next.lists, next.children)
+    if (ordered.some((l, i) => l !== next.lists[i])) next.lists = listsInFlow(freezeListColors(next.lists), next.children)
+  }
   for (const [k, v] of Object.entries(next)) if (v === undefined || v === '') delete (next as Record<string, unknown>)[k]
   return next
+}
+
+/** Whether a flow entry is a list's (the others are a child board's). */
+export function isListEntry(entry: FlowEntry): entry is { list: string } {
+  return typeof (entry as { list?: unknown }).list === 'string'
+}
+
+/** A flow entry's key, unique in its flow: `list:<id>` or `board:<folder>`. */
+export function entryKey(entry: FlowEntry): string {
+  return isListEntry(entry) ? `list:${entry.list}` : `board:${entry.board}`
+}
+
+/**
+ * A `children` key as it stands in the file: the entries that name a list or a board, each once,
+ * as they are (a key in one that this build doesn't know stays with it).
+ */
+function flowEntries(children: unknown): FlowEntry[] {
+  if (!Array.isArray(children)) return []
+  const seen = new Set<string>()
+  const out: FlowEntry[] = []
+  for (const entry of children as unknown[]) {
+    if (!entry || typeof entry !== 'object') continue
+    const { list, board } = entry as { list?: unknown; board?: unknown }
+    if (typeof list !== 'string' && typeof board !== 'string') continue
+    const key = entryKey(typeof list === 'string' ? { list } : { board: board as string })
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(entry as FlowEntry)
+  }
+  return out
+}
+
+/**
+ * The entries with the lists made to match `lists`: one no longer there leaves, and one the flow
+ * doesn't name goes after the list before it in `lists` (the first one, at the start).
+ */
+function placeLists(entries: FlowEntry[], lists: Pick<ListDef, 'id'>[]): FlowEntry[] {
+  const ids = new Set(lists.map(l => l.id))
+  const out = entries.filter(e => !isListEntry(e) || ids.has(e.list))
+  const placed = new Set(out.filter(isListEntry).map(e => e.list))
+  lists.forEach((list, i) => {
+    if (placed.has(list.id)) return
+    const before = i ? out.findIndex(e => isListEntry(e) && e.list === lists[i - 1].id) : -1
+    out.splice(before + 1, 0, { list: list.id })
+    placed.add(list.id)
+  })
+  return out
+}
+
+/**
+ * A flow's entries once its board's lists went from `before` to `after`: a reorder of the lists
+ * both have puts the flow's list places in the new order, the child boards keeping theirs; the
+ * flow's own order of the lists stands otherwise (an edit that only renamed or added one).
+ */
+function relist(entries: FlowEntry[], before: ListDef[], after: ListDef[]): FlowEntry[] {
+  const now = new Set(after.map(l => l.id))
+  const was = new Set(before.map(l => l.id))
+  const kept = entries.filter(e => !isListEntry(e) || now.has(e.list))
+  const both = (lists: ListDef[]) => lists.filter(l => was.has(l.id) && now.has(l.id)).map(l => l.id).join('\n')
+  if (both(before) === both(after)) return kept
+  const inFlow = new Map(kept.filter(isListEntry).map(e => [e.list, e]))
+  const order = after.filter(l => inFlow.has(l.id)).map(l => inFlow.get(l.id)!)
+  let k = 0
+  return kept.map(e => (isListEntry(e) ? order[k++] : e))
+}
+
+/** The lists in the order the flow places them. */
+function listsInFlow(lists: ListDef[], flow: FlowEntry[]): ListDef[] {
+  const at = new Map<string, number>()
+  flow.forEach((e, i) => isListEntry(e) && !at.has(e.list) && at.set(e.list, i))
+  return [...lists].sort((a, b) => (at.get(a.id) ?? Infinity) - (at.get(b.id) ?? Infinity))
+}
+
+/**
+ * A board's flow as the board view lays it out: `children` reconciled with the board's lists and
+ * its child boards' folders (`boards`, relative to the board's own, in the order new ones go at
+ * the end). Archived lists and boards are in it, in their places, for the view to leave out.
+ */
+export function boardFlow(meta: Pick<BoardMeta, 'lists' | 'children'>, boards: string[]): FlowEntry[] {
+  const folders = new Set(boards)
+  const out = placeLists(
+    flowEntries(meta.children).filter(e => isListEntry(e) || folders.has(e.board)),
+    meta.lists,
+  )
+  const named = new Set(out.filter(e => !isListEntry(e)).map(e => (e as { board: string }).board))
+  for (const board of boards) if (!named.has(board)) out.push({ board })
+  return out
+}
+
+/**
+ * The flow once the entry `from` moves to where `to` stands. Hidden entries (archived lists and
+ * boards) keep their places: the shown ones are reordered within the places they hold. null when
+ * nothing moves.
+ */
+export function moveInFlow(flow: FlowEntry[], from: string, to: string, hidden: (e: FlowEntry) => boolean = () => false): FlowEntry[] | null {
+  const shown = flow.filter(e => !hidden(e))
+  const a = shown.findIndex(e => entryKey(e) === from)
+  const b = shown.findIndex(e => entryKey(e) === to)
+  if (a < 0 || b < 0 || a === b) return null
+  const moved = [...shown]
+  moved.splice(b, 0, ...moved.splice(a, 1))
+  const slots = flow.flatMap((e, i) => (hidden(e) ? [] : [i]))
+  const out = [...flow]
+  moved.forEach((e, k) => (out[slots[k]] = e))
+  return out
 }
 
 /** The text of a `board.json`, as the store writes it. */
@@ -76,6 +200,17 @@ export function describeBoardChange(dir: string, before: BoardMeta | undefined, 
   for (const [id, { list }] of was) if (!is.has(id)) lines.push(`Remove list ${list.title}${on}`)
   const order = (lists: ListDef[]) => lists.filter(l => was.has(l.id) && is.has(l.id)).map(l => l.id).join()
   if (order(before.lists) !== order(now.lists)) lines.push(`Reorder the lists${on}`)
+  else {
+    // The lists in the same order, the child boards moved among them. Without a flow, the boards
+    // came after the lists.
+    const flow = (meta: BoardMeta) =>
+      meta.children === undefined ? meta.lists.map(l => entryKey({ list: l.id })) : flowEntries(meta.children).map(entryKey)
+    const from = flow(before)
+    const to = flow(now)
+    const common = (keys: string[], other: string[]) => keys.filter(k => other.includes(k)).join()
+    const boardFirst = before.children === undefined && to.some((k, i) => k.startsWith('board:') && to.slice(i).some(x => x.startsWith('list:')))
+    if (common(from, to) !== common(to, from) || boardFirst) lines.push(`Reorder the lists and boards${on}`)
+  }
   for (const role of ['doing', 'done'] as const) {
     const from = before.flow?.[role]
     const to = now.flow?.[role]
