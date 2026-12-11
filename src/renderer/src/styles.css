@@ -3793,7 +3793,10 @@ select.quiet {
   color: var(--text-2);
 }
 
+/* A 28px square with a 14px arrow, the height of the row's text and hints: an icon with no size of
+   its own would fill the button, and the button the row. */
 .composer .send {
+  flex: none;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -3803,6 +3806,11 @@ select.quiet {
   border-radius: 8px;
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+.composer .send svg {
+  width: 14px;
+  height: 14px;
 }
 
 .composer .send:hover:not(:disabled) {
