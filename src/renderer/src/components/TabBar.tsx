@@ -6,7 +6,7 @@
 
 import { useRef } from 'react'
 import { sessionProject } from '@shared/sessions'
-import { actions, findNode, projectIdOf, sessionInFront, useStore, waitingSessions, type Tab } from '../state'
+import { actions, archiveInFront, findNode, projectIdOf, sessionInFront, useStore, waitingSessions, type Tab } from '../state'
 import { ProjectMark } from './ProjectMark'
 import { TabStrip, useTabDrag } from './TabStrip'
 
@@ -37,10 +37,12 @@ function ProjectTab({ tab, active }: { tab: Tab; active: boolean }) {
     return id ? s.terminals.find(t => t.id === id) : undefined
   })
   const session = front && sessionProject(front) === projectIdOf(tab.path) ? front.title : undefined
+  const archive = useStore(s => active && archiveInFront(s) === projectIdOf(tab.path))
   const drag = useTabDrag(tab.path)
   const node = findNode(tree, tab.path)
-  // The main board goes by the project's name alone; another board, or a session, follows it.
-  const sub = session ?? (tab.path === project?.mainBoard ? undefined : (node?.title ?? tab.path))
+  // The main board goes by the project's name alone; another board, a session, or the project's
+  // Archive page follows it.
+  const sub = session ?? (archive ? 'Archive' : tab.path === project?.mainBoard ? undefined : (node?.title ?? tab.path))
   return (
     <div
       ref={drag.ref}
