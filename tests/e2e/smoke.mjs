@@ -3858,6 +3858,7 @@ try {
   const spareKey = `${mainProject}:${SPARE.path}`
   const spareInside = `${MAIN.path}/${SPARE.path}`
   const mainChildren = () => JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8')).children ?? []
+  await showMain()
   await openBoard(SPARE.title)
   await page.locator('.column[data-list="wants"] .column-head').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Collapse list' }).click()
