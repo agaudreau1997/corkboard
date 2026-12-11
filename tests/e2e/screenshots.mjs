@@ -218,6 +218,8 @@ const app = await electron.launch({
   cwd: appDir,
   env: {
     ...process.env,
+    // The built renderer, not a dev server's, as in a terminal of an app started by `npm run dev`.
+    ELECTRON_RENDERER_URL: '',
     HOME: home,
     SHELL: '/bin/bash',
     CORKBOARD_ROOT: root,

@@ -923,6 +923,28 @@ async function checkChangesView(cardId) {
   }
 }
 
+/**
+ * Where a window's board ends against its status bar: the bottom of the list's last item once its
+ * column is scrolled to the end (`list` given), of the board pane, of the view in front, of the
+ * selection bar (0 with none), and the status bar's top and the window's height.
+ */
+async function boardEnds(p, list) {
+  return p.evaluate(list => {
+    const bottom = sel => document.querySelector(sel)?.getBoundingClientRect().bottom ?? 0
+    const out = { bar: document.querySelector('.status-bar').getBoundingClientRect().top, window: innerHeight, pane: bottom('.board-pane') }
+    out.view = bottom('.board-pane .kanban-wrap') || bottom('.board-pane .map-view') || bottom('.board-pane .table-view')
+    out.selection = bottom('.selection-bar')
+    if (list) {
+      const body = document.querySelector(`.kanban > .column[data-list="${list}"] > .column-body`)
+      out.scrolls = body.scrollHeight > body.clientHeight
+      body.scrollTop = body.scrollHeight
+      out.last = body.lastElementChild.getBoundingClientRect().bottom
+    }
+    for (const k of Object.keys(out)) if (typeof out[k] === 'number') out[k] = Math.round(out[k] * 10) / 10
+    return out
+  }, list)
+}
+
 async function until(fn, ms = 6000) {
   const end = Date.now() + ms
   for (;;) {
@@ -983,7 +1005,16 @@ writeFileSync(claudeJson, JSON.stringify({ projects: {} }))
 // of its own, as a personal session's environment then shows none.
 const workClaudeDir = path.join(scratch, 'claude-work')
 // Nor with a variable that would sign every session in ahead of the folders (the settings warn).
-const { CLAUDE_CONFIG_DIR: _ownConfigDir, ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, CLAUDE_CODE_OAUTH_TOKEN: _oauth, ...appEnv } = process.env
+// Nor with a dev server's address, as in a terminal of an app started by `npm run dev`: the built
+// renderer is what is tested, not whatever that server serves.
+const {
+  CLAUDE_CONFIG_DIR: _ownConfigDir,
+  ANTHROPIC_API_KEY: _key,
+  ANTHROPIC_AUTH_TOKEN: _token,
+  CLAUDE_CODE_OAUTH_TOKEN: _oauth,
+  ELECTRON_RENDERER_URL: _devServer,
+  ...appEnv
+} = process.env
 // Launched twice: the second time checks what this machine remembers (the side panel's order and
 // its rail) after a quit.
 const launchApp = () => electron.launch({
@@ -1898,6 +1929,36 @@ try {
     panelBox.y >= paneBox.y + paneBox.height - 1 && Math.abs(panelBox.width - paneBox.width) <= 2,
     "it runs along the bottom of the project's main area, under the board",
   )
+  // The board ends above the bar, even with a side panel taller than the window (a long list of
+  // sessions), which once made the main area run past the window's bottom, the lists with it.
+  await page.evaluate(() => {
+    const spacer = document.createElement('div')
+    spacer.className = 'e2e-tall'
+    spacer.style.height = '2400px'
+    const panel = document.querySelector('.sidebar .tree') ?? document.querySelector('.sidebar .rail-marks')
+    panel.append(spacer)
+  })
+  await sleep(100)
+  const doneEnd = await boardEnds(page, 'done')
+  check(doneEnd.scrolls, `Done is long enough to scroll (${doneEnd.scrolls})`)
+  check(
+    doneEnd.last <= doneEnd.bar + 0.5 && doneEnd.bar < doneEnd.window && doneEnd.pane <= doneEnd.bar + 0.5,
+    `its last item, scrolled to, ends above the status bar, which is in the window (${JSON.stringify(doneEnd)})`,
+  )
+  check(await page.locator('.e2e-tall').evaluate(el => el.parentElement.scrollHeight > el.parentElement.clientHeight), 'and the side panel scrolls instead')
+  for (const view of ['Map', 'Table']) {
+    await page.locator('.segmented').getByRole('tab', { name: view }).click()
+    await sleep(150)
+    const ends = await boardEnds(page)
+    check(ends.view <= ends.bar + 0.5 && ends.bar < ends.window, `the ${view.toLowerCase()} ends above it too (${JSON.stringify(ends)})`)
+  }
+  await page.locator('.segmented').getByRole('tab', { name: 'Board' }).click()
+  await page.locator('.column[data-list="done"] .card').first().click({ modifiers: ['Control'] })
+  await page.locator('.selection-bar').waitFor()
+  const selEnd = await boardEnds(page)
+  check(selEnd.selection <= selEnd.bar && selEnd.selection > 0, `and the selection bar floats above it (${JSON.stringify(selEnd)})`)
+  await page.locator('.selection-bar').getByRole('button', { name: 'Clear' }).click()
+  await page.evaluate(() => document.querySelector('.e2e-tall')?.remove())
   const edge = await repoPanel.locator('.repo-box').first().evaluate(el => getComputedStyle(el, '::before').backgroundColor)
   check(!!edge && edge !== 'rgba(0, 0, 0, 0)', `the box has a colour edge of its own (${edge})`)
   const groupNames = await repoPanel.locator('.repo-actions button').allTextContents()
@@ -3898,6 +3959,7 @@ try {
   const mainMove = page.getByRole('menuitem', { name: /Move to project/ })
   check(await mainDelete.isDisabled(), "the main board's Delete board… is disabled")
   check(await mainMove.isDisabled(), 'and so is its Move to project')
+  check(await page.getByRole('menuitem', { name: /Move into board/ }).isDisabled(), 'and its Move into board…')
   check((await mainDelete.textContent()).includes('the main board'), `with a hint saying why (${await mainDelete.textContent()})`)
   await page.keyboard.press('Escape')
   const firstProject = await page.locator('.project').first().getAttribute('data-project')
@@ -3917,6 +3979,67 @@ try {
   await page.locator('.tab.active .tab-close').click()
   await pickMain(MAIN.title)
   check((await until(async () => namedMain() === MAIN.path)) === true, `picking ${MAIN.title} again`)
+  // ---- a top-level board moved into another board of its project, and back out ----
+  const spareKey = `${mainProject}:${SPARE.path}`
+  const spareInside = `${MAIN.path}/${SPARE.path}`
+  const mainChildren = () => JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8')).children ?? []
+  await showMain()
+  await openBoard(SPARE.title)
+  await page.locator('.column[data-list="wants"] .column-head').click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Collapse list' }).click()
+  await page.locator('.column.collapsed[data-list="wants"]').waitFor()
+  await boardMenuOf(SPARE.title)
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Move into board…' }).hover()
+  check(
+    (await page.locator('.ctx-menu').getByRole('menuitem', { name: SPARE.title }).count()) === 0,
+    'Move into board… offers the other boards of the project, not the board itself',
+  )
+  await itemNamed(MAIN.title).click()
+  check((await page.getByRole('dialog').locator('h2').textContent()) === `Move “${SPARE.title}” into “${MAIN.title}”?`, 'and asks first')
+  await page.getByRole('button', { name: 'Move board' }).click()
+  check(
+    await until(() => existsSync(path.join(root, spareInside, 'board.json')) && !existsSync(path.join(root, SPARE.path))),
+    `${SPARE.title}'s folder moved under ${MAIN.title}'s (${spareInside})`,
+  )
+  check(cardFiles(path.join(root, spareInside, 'cards')).length === SPARE.files, `with its ${SPARE.files} cards`)
+  check(JSON.stringify(mainChildren().at(-1)) === JSON.stringify({ board: SPARE.path }), `at the end of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`)
+  check(
+    !!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === `${mainProject}:${spareInside}`)),
+    'its tab follows it to its new key',
+  )
+  check(!!(await until(async () => (await page.locator('.column.collapsed[data-list="wants"]').count()) === 1)), 'with the list collapsed on it still collapsed')
+  check((await page.locator('.board-crumbs .crumb', { hasText: MAIN.title }).count()) === 1, `and ${MAIN.title} in its breadcrumbs`)
+  await page.locator('.column[data-list="maybe"] .card').first().click()
+  await page.locator('.card-modal').waitFor()
+  check((await page.locator('.card-modal .card-id').textContent()).trim() === `${SPARE.key}-1`, 'its cards still open, ids as they were')
+  await closeCard()
+  await showMain()
+  check(
+    !!(await until(async () => ((await page.locator('.kanban > .board-preview').last().textContent().catch(() => '')) ?? '').includes(SPARE.title))),
+    `it shows last in ${MAIN.title}'s flow`,
+  )
+  check(!!(await until(() => execFileSync('git', ['log', '-5', '--format=%B'], { cwd: root }).toString().includes(`Move board ${SPARE.path} → ${spareInside}`), 12000)), 'the board repo commits it as a move')
+  const moveRenames = execFileSync('git', ['show', '-M', '--name-status', '--format=', 'HEAD'], { cwd: root }).toString()
+  check(moveRenames.includes(`R100\t${SPARE.path}/cards/${SPARE.key}-1.md\t${spareInside}/cards/${SPARE.key}-1.md`), 'its files renamed, not removed and added')
+  await boardMenuOf(SPARE.title)
+  check(
+    await page.locator('.ctx-menu').getByRole('menuitem', { name: /Move into board/ }).hover().then(() => itemNamed(MAIN.title).isDisabled()),
+    'the board it is in is not offered again',
+  )
+  await page.keyboard.press('Escape')
+  await boardMenuOf(SPARE.title)
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: /Move out to the top level/ }).click()
+  await page.getByRole('button', { name: 'Move board' }).click()
+  check(
+    await until(() => existsSync(path.join(root, SPARE.path, 'board.json')) && !existsSync(path.join(root, spareInside))),
+    'Move out to the top level takes it back to the top of the repo',
+  )
+  check(!mainChildren().some(e => e.board === SPARE.path), `and out of ${MAIN.title}'s flow`)
+  check(!!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === spareKey)), 'its tab back on its first key')
+  check((await page.locator('.column.collapsed[data-list="wants"]').count()) === 1, 'the collapsed list still collapsed')
+  await page.locator('.column.collapsed[data-list="wants"]').click()
+  await page.locator('.tab.active .tab-close').click()
+
   await showMain()
   await boardMenuOf(SPARE.title)
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Move to project' }).hover()
@@ -4036,6 +4159,12 @@ try {
     "and wears the project's colours",
   )
   await projectWindow.screenshot({ path: path.join(shots, '24-project-window.png') })
+  await projectWindow.locator('.status-bar .repo-box').waitFor()
+  const windowEnd = await boardEnds(projectWindow, 'done')
+  check(
+    windowEnd.scrolls && windowEnd.last <= windowEnd.bar + 0.5 && windowEnd.bar < windowEnd.window,
+    `in the project's window too, the board ends above its status bar (${JSON.stringify(windowEnd)})`,
+  )
   // Its layout, changed here, is kept by the main window, which alone writes it: a list collapsed,
   // a preview's list folded again.
   const savedLayout = () => page.evaluate(() => JSON.parse(localStorage.getItem('corkboard.ui') ?? '{}'))

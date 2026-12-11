@@ -694,6 +694,66 @@ describe('git', () => {
     expect(committed.length).toBe(16)
   })
 
+  it('moves a board into another and back out, as renames, watched and committed as a move', async () => {
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root })
+    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: root })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root })
+    const store = new BoardStore(root, { proto: '/somewhere/proto-code' })
+    await store.init()
+    const game = await store.createBoard('', 'Game', 'G')
+    await store.createBoard(game, 'Story', 'ST')
+    const proto = await store.createBoard('', 'Proto', 'P')
+    const sub = await store.createBoard(proto, 'Sub', 'PS')
+    await store.createCard(proto, { title: 'Keep me', list: 'todo' })
+    await store.createCard(sub, { title: 'Me too', list: 'todo' })
+    await store.saveMap(proto, { nodes: { 'P-1': { x: 4, y: 2 } } })
+    const committer = new AutoCommitter(root, 10, () => {})
+    await committer.flush()
+    const moved: [string, string][] = []
+    let treeChanges = 0
+    store.watch({ onDelta: () => {}, onTreeChanged: () => treeChanges++, onMoved: (from, to) => moved.push([from, to]) })
+    await sleep(100)
+
+    expect(await store.moveBoard(proto, game, game).catch(e => e.message)).toBe('game/proto')
+    expect(moved).toEqual([['proto', 'game/proto']])
+    expect(existsSync(path.join(root, 'proto'))).toBe(false)
+    expect(store.board('game/proto').cards.map(c => c.id)).toEqual(['P-1'])
+    expect(store.board('game/proto/sub').cards.map(c => c.id)).toEqual(['PS-1'])
+    expect(store.board('game/proto').map.nodes['P-1']).toEqual({ x: 4, y: 2 })
+    expect(store.board('game/proto').codeRepo).toBe('/somewhere/proto-code')
+    expect(() => store.board(proto)).toThrow()
+    // At the end of the game's flow, after the child board it had, which a flow is written for.
+    const gameMeta = JSON.parse(readFileSync(path.join(root, game, 'board.json'), 'utf8'))
+    expect(gameMeta.children.slice(-2)).toEqual([{ board: 'story' }, { board: 'proto' }])
+    expect(store.tree()[0].children.map(n => n.path)).toEqual(['game/proto', 'game/story'])
+
+    // The watch sees the folders move and reads nothing as a board gone or a new one.
+    await sleep(400)
+    expect(store.allBoards().map(b => b.path).sort()).toEqual(['game', 'game/proto', 'game/proto/sub', 'game/story'])
+    // And it watches the board where it is now.
+    writeFileSync(store.cardFile('game/proto', 'P-9'), '---\nid: P-9\ntitle: By hand\nlist: todo\npos: 5\n---\n')
+    await until(() => store.board('game/proto').cards.some(c => c.id === 'P-9'))
+    rmSync(store.cardFile('game/proto', 'P-9'))
+    await until(() => !store.board('game/proto').cards.some(c => c.id === 'P-9'))
+
+    expect(await committer.flush()).toBe('Move board proto → game/proto')
+    const renames = await git(root, ['show', '--name-status', '-M', '--format=', 'HEAD'])
+    expect(renames).toMatch(/^R100\tproto\/cards\/P-1\.md\tgame\/proto\/cards\/P-1\.md$/m)
+
+    // Refused into itself, a child board of its own, and for the main board.
+    await expect(store.moveBoard('game/proto', 'game/proto/sub')).rejects.toThrow(/itself/)
+    await expect(store.moveBoard(game, 'game/proto', game)).rejects.toThrow(/main board/)
+
+    expect(await store.moveBoard('game/proto', null)).toBe('proto')
+    expect(JSON.parse(readFileSync(path.join(root, game, 'board.json'), 'utf8')).children).toEqual(
+      gameMeta.children.filter((e: { board?: string }) => e.board !== 'proto'),
+    )
+    expect(store.board('proto/sub').cards.map(c => c.id)).toEqual(['PS-1'])
+    expect(await committer.flush()).toBe('Move board game/proto → proto')
+    expect(treeChanges).toBeGreaterThan(1)
+    store.close()
+  })
+
   it('waits for a commit in flight, then commits what came after it', async () => {
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root })
     execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: root })

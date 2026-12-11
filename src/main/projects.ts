@@ -22,6 +22,8 @@ import { BoardSync } from './sync'
 export type ProjectEvents = {
   delta: (delta: BoardDelta) => void
   treeChanged: () => void
+  /** A board's folder moved within the repo: its key, and those of the boards under it, changed. */
+  boardMoved: (fromKey: string, toKey: string) => void
   committed: (projectId: string, summary: string) => void
   syncStatus: (projectId: string, status: SyncStatus) => void
 }
@@ -83,6 +85,7 @@ export class Project {
         this.events.treeChanged()
         this.committer.touch()
       },
+      onMoved: (from, to) => this.events.boardMoved(this.key(from), this.key(to)),
     })
     // Before the first sync, so the uids go out in one commit of their own.
     await this.store.backfillUids()

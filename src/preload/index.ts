@@ -48,6 +48,7 @@ const api: CorkboardApi = {
     archive: (path, archived) => invoke('boards:archive', path, archived),
     remove: (path, force) => invoke('boards:remove', path, force),
     moveToProject: (path, projectId) => invoke('boards:moveToProject', path, projectId),
+    moveInto: (path, into) => invoke('boards:moveInto', path, into),
     index: () => invoke('boards:index'),
   },
   cards: {
@@ -144,6 +145,7 @@ const api: CorkboardApi = {
   on: {
     delta: cb => subscribe('board:delta', cb),
     treeChanged: cb => subscribe('boards:treeChanged', cb),
+    boardMoved: cb => subscribe('boards:moved', cb),
     boardCommitted: cb => subscribe('git:boardCommitted', cb),
     syncStatus: cb => subscribe('sync:status', cb),
     ptyCreated: cb => subscribe('pty:created', cb),

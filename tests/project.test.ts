@@ -164,7 +164,7 @@ describe('a project made from a folder with no board', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  const events = { delta: () => {}, treeChanged: () => {}, committed: () => {}, syncStatus: () => {} }
+  const events = { delta: () => {}, treeChanged: () => {}, boardMoved: () => {}, committed: () => {}, syncStatus: () => {} }
 
   it('is told apart from one that has boards, however deep', async () => {
     expect(await hasBoards(dir)).toBe(false)
