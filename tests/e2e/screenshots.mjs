@@ -184,6 +184,9 @@ const app = await electron.launch({
     CORKBOARD_HIDDEN: '1',
     CORKBOARD_SYNC_INTERVAL_MS: '0',
     CORKBOARD_CLAUDE_BIN: fakeClaude,
+    // No other agent, whatever this machine has installed: the pictures show Claude Code alone.
+    CORKBOARD_AGY_BIN: path.join(scratch, 'no-agy'),
+    CORKBOARD_CODEX_BIN: path.join(scratch, 'no-codex'),
     CORKBOARD_OPEN_URL_LOG: path.join(scratch, 'opened-urls.txt'),
     CORKBOARD_DESKTOP_SESSIONS_DIR: path.join(scratch, 'desktop-sessions'),
     CORKBOARD_CLAUDE_PROJECTS_DIR: path.join(scratch, 'claude-projects'),
