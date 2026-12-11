@@ -2,6 +2,7 @@ import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type D
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
+import { foldName, nameTooltip } from '@shared/sessioncards'
 import { sessionProject } from '@shared/sessions'
 import { inOrder } from '@shared/sideorder'
 import { projectTab } from '@shared/tabs'
@@ -320,7 +321,7 @@ function SessionRow({ info }: { info: PtyInfo }) {
       role="treeitem"
       className={`session-row${front ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}${away ? ' away' : ''}`}
       data-session={info.id}
-      title={[info.title, kind?.label, state.label, away ? 'In a window of its own' : 'Drag onto the main area for a window of its own', info.worktree ?? info.cwd]
+      title={[nameTooltip(info.title, info.cardIds), kind?.label, state.label, away ? 'In a window of its own' : 'Drag onto the main area for a window of its own', info.worktree ?? info.cwd]
         .filter(Boolean)
         .join('\n')}
       draggable={!away}
@@ -347,7 +348,7 @@ function SessionRow({ info }: { info: PtyInfo }) {
           {kind.glyph}
         </i>
       )}
-      <span className="term-title">{info.title}</span>
+      <span className="term-title">{foldName(info.title)}</span>
       {away && (
         <i className="session-away" role="img" aria-label="In a window of its own" title="In a window of its own">
           ⧉

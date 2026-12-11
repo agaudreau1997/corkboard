@@ -722,12 +722,82 @@ async function checkConversationCards(cardId, sessionId, file, { mcpUrl, mcpToke
   check(!!(await until(async () => (await inBar(other.id).count()) === 0 && (await conv.locator(`.ev-move[data-move="release"][data-card="${other.id}"]`).count()) === 1)), 'released, it leaves the bar, and a line says so')
 
   await shot('25-conversation-cards')
+  await checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey })
   // *Open card*: the card modal, over its board.
   await bar.getByRole('button', { name: 'Open card' }).click()
   check(
     !!(await until(async () => (await page.locator('.session-view').isHidden()) && ((await page.locator('.card-modal .card-id').textContent()) ?? '').trim() === cardId)),
     'Open card shows the card modal over its board',
   )
+}
+
+/**
+ * A session holding many cards (adopted through the board tools): its name folds to the first and
+ * a count, its header's chips to the first and `+n`, and its Conversation view's cards bar folds to
+ * a line on a narrow window and floats in the gutter beside the column on a wide one. The cards are
+ * let go of again at the end, and the window put back to its size.
+ */
+async function checkManyCards(cardId, sessionId, { mcpUrl, mcpToken, boardKey }) {
+  const conv = page.locator('.session-view .conversation')
+  const bar = conv.locator('.conv-cards')
+  const others = (await mcpTool(mcpUrl, mcpToken, 'search_cards', { board: boardKey })).cards.filter(c => c.id !== cardId).slice(0, 5).map(c => c.id)
+  check(others.length === 5, `the board has five more cards to adopt (${others})`)
+  for (const id of others) await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: sessionId, id })
+  check(!!(await until(async () => (await bar.locator('.conv-card').count()) === 6)), `the bar holds all six cards (${await bar.locator('.conv-card').count()})`)
+
+  // The name, in the side panel, the tab and the header: the first card and a count.
+  const folded = `${cardId} +5`
+  const row = page.locator('.session-row').first()
+  check(!!(await until(async () => (await row.locator('.term-title').textContent()) === folded)), `the side panel folds the name (${await row.locator('.term-title').textContent()})`)
+  check(((await row.getAttribute('title')) ?? '').includes(`Cards: ${[cardId, ...others].join(' ')}`), 'with every card in its tooltip')
+  check((await page.locator('.tab.active.session .tab-sub').textContent()) === `› ${folded}`, `and so does the tab (${await page.locator('.tab.active.session .tab-sub').textContent()})`)
+  const head = page.locator('.session-view .session-head')
+  check((await head.locator('.session-title').textContent()) === folded, `and the header (${await head.locator('.session-title').textContent()})`)
+
+  // The header's chips: the first card, then +5 with the rest in a menu.
+  const chips = head.locator('.session-card')
+  check((await chips.count()) === 2 && ((await chips.first().textContent()) ?? '').endsWith(cardId), `the header shows the first card (${await chips.allTextContents()})`)
+  const more = head.locator('.session-more')
+  check((await more.textContent()) === '+5', `then +5 (${await more.textContent()})`)
+  await more.click()
+  const menuItems = page.locator('.ctx-menu [role="menuitem"] .ctx-label')
+  check(!!(await until(async () => (await menuItems.allTextContents()).join() === others.join())), `+5 opens the other cards in a menu (${await menuItems.allTextContents()})`)
+  await page.keyboard.press('Escape')
+  await page.locator('.ctx-menu').waitFor({ state: 'detached' })
+
+  // A narrow window: the bar folds to one line, which opens the list.
+  const fold = bar.locator('.conv-cards-fold')
+  check(!!(await until(() => fold.isVisible())), 'on a narrow window the bar folds to a line')
+  check(/^6 cards · \d+ done ▸$/.test(((await fold.textContent()) ?? '').trim()), `counting the cards and those done (${await fold.textContent()})`)
+  check(!(await bar.locator('.conv-card').first().isVisible()), 'its cards hidden')
+  check((await bar.getByRole('button', { name: /Move .*to Done/ }).isVisible()) && (await bar.getByRole('button', { name: 'Open card' }).isVisible()), 'Move to Done and Open card still on the line')
+  const lineHeight = (await bar.boundingBox()).height
+  check(lineHeight < 60, `one line high (${lineHeight}px)`)
+  await fold.click()
+  check(!!(await until(async () => (await bar.locator('.conv-card').nth(5).isVisible()) && (await fold.getAttribute('aria-expanded')) === 'true')), 'a click opens the full list')
+  await fold.click()
+  check(!!(await until(async () => !(await bar.locator('.conv-card').first().isVisible()))), 'and another folds it again')
+
+  // A wide window: a narrow list in the gutter left of the column, never over it.
+  await page.setViewportSize({ width: 2000, height: 940 }).catch(() => {})
+  const panel = bar.locator('.conv-cards-panel')
+  const col = conv.locator('.conv-col')
+  check(!!(await until(async () => !(await fold.isVisible()) && (await bar.locator('.conv-card').nth(5).isVisible()))), 'on a wide window every card shows, with no line to open')
+  const p = await panel.boundingBox()
+  const c = await col.boundingBox()
+  check(!!p && !!c && p.x + p.width <= c.x && p.width < 260, `in the gutter beside the column, narrow (${JSON.stringify(p)} vs ${JSON.stringify(c)})`)
+  check((await bar.boundingBox()).height < 2, 'taking no room in the column')
+  check(((await bar.locator('.conv-cards-count').textContent()) ?? '').startsWith('6 cards'), 'headed by the count')
+  check((await bar.getByRole('button', { name: /Move .*to Done/ }).isVisible()) && (await bar.getByRole('button', { name: 'Open card' }).isVisible()), 'with Move to Done and Open card')
+  await conv.locator('.conv-scroll').evaluate(el => (el.scrollTop = el.scrollHeight))
+  const scrolled = await panel.boundingBox()
+  const view = await conv.locator('.conv-scroll').boundingBox()
+  check(!!scrolled && scrolled.y >= view.y && scrolled.y + scrolled.height <= view.y + view.height + 1, `it stays in view as the conversation scrolls (${JSON.stringify(scrolled)} in ${JSON.stringify(view)})`)
+  await shot('25b-conversation-cards-gutter')
+  await page.setViewportSize({ width: 1500, height: 940 }).catch(() => {})
+
+  for (const id of others) await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id })
+  check(!!(await until(async () => (await bar.locator('.conv-card').count()) === 1 && !(await fold.count()))), 'let go of, the bar holds the one card again, unfolded')
 }
 
 /**
@@ -2322,6 +2392,54 @@ try {
   check(!!coverBox && coverBox.h <= 140 && Math.abs(coverBox.width - coverBox.card) <= 2, `the card's face shows it across its top, at most 140 px tall (${JSON.stringify(coverBox)})`)
   check(!!(await until(async () => (await page.locator('.card-modal .cm-cover img').count()) === 1)), 'and the card modal, as a banner')
   await shot('04b-card-cover')
+
+  // ---- the lightbox: a card's images whole, over the window, stepped through in their order ----
+  // The description names the pasted image, the one not pulled yet, then the dropped one (the cover).
+  const lightbox = page.locator('.lightbox')
+  const lbState = () =>
+    lightbox
+      .evaluate(el => {
+        const img = el.querySelector('.lb-stage img')
+        return {
+          name: el.querySelector('.lb-name')?.textContent,
+          count: el.querySelector('.lb-count')?.textContent,
+          w: img?.naturalWidth ?? 0,
+          fits: !img || (img.getBoundingClientRect().width <= innerWidth && img.getBoundingClientRect().height <= innerHeight),
+          missing: !!el.querySelector('.lb-missing'),
+        }
+      })
+      .catch(() => null)
+  const lbShows = (name, count) => until(async () => {
+    const s = await lbState()
+    return s && s.name === name && s.count === count && (s.missing || s.w > 0) ? s : null
+  })
+  const baseName = src => src.split('/').at(-1)
+  await page.locator('.card-modal .markdown img.zoomable').first().click()
+  const lbFirst = await lbShows(baseName(pastedImage), '1 of 3')
+  check(!!lbFirst && lbFirst.fits, `a click on an image of the description opens it in the lightbox, with its name and 1 of 3 (${JSON.stringify(lbFirst ?? (await lbState()))})`)
+  check((await page.locator('.card-modal .body-input').count()) === 0, 'and leaves the description unedited')
+  await page.keyboard.press('ArrowRight')
+  check(!!(await lbShows('not-pulled-yet.png', '2 of 3'))?.missing, '→ steps to the next image, one not here yet saying so')
+  await page.keyboard.press('ArrowRight')
+  const lbThird = await lbShows(baseName(droppedImage), '3 of 3')
+  check(!!lbThird && lbThird.fits, `and to the third, the big one fitted to the window (${JSON.stringify(lbThird ?? (await lbState()))})`)
+  // Past its fade in, so the picture shows it at rest.
+  await page.waitForTimeout(250)
+  await shot('04c-lightbox')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => (await lightbox.count()) === 0)) && (await page.locator('.card-modal').count()) === 1, 'Escape closes the lightbox, and the card stays open')
+  await page.locator('.card-modal .cm-cover').click()
+  check(!!(await lbShows(baseName(droppedImage), '3 of 3')), 'a click on the cover banner opens the cover, at its place among the images')
+  await lightbox.getByRole('button', { name: 'Next image' }).click()
+  check(!!(await lbShows(baseName(pastedImage), '1 of 3')), 'the next button steps on, from the last round to the first')
+  await lightbox.locator('.lb-stage').click({ position: { x: 4, y: 4 } })
+  check(!!(await until(async () => (await lightbox.count()) === 0)) && (await page.locator('.card-modal').count()) === 1, 'a click on the scrim closes it, the card still open')
+  await page.locator('.card-modal').getByRole('button', { name: `Open ${pastedImage}` }).click()
+  check(!!(await lbShows(baseName(pastedImage), '1 of 3')), "a cover's magnifier in the picker opens that image")
+  await lightbox.getByRole('button', { name: 'Close the image' }).click()
+  check(!!(await until(async () => (await lightbox.count()) === 0)), '× closes it')
+  check(readFileSync(imageCardFile, 'utf8').includes(`\ncover: ${droppedImage}\n`), 'and the magnifier left the cover as it was')
+
   await page.locator('.card-modal .covers').getByRole('button', { name: 'None' }).click()
   check(!!(await until(() => !readFileSync(imageCardFile, 'utf8').includes('cover:'))) && (await until(async () => (await faceCover.count()) === 0)), 'None takes the cover off the card and its face')
   // A card with no image in its description still has Cover: Add an image picks a file, saved
@@ -2598,7 +2716,7 @@ try {
   const adopted = await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: sessionId, id: joined })
   check(adopted.cards?.join() === `${tackleId},${joined}`, `adopt_card takes ${joined} into the session (${JSON.stringify(adopted)})`)
   check(readFileSync(cardFileOf(joined), 'utf8').includes(`id: ${sessionId}`), 'its card file records the session')
-  check(!!(await until(async () => (await tackleTitle()) === `${tackleId} ${joined}`)), `and the tab is titled after both (${await tackleTitle()})`)
+  check(!!(await until(async () => (await tackleTitle()) === `${tackleId} +1`)), `and the tab is titled after both, folded (${await tackleTitle()})`)
   check((await mcpTool(mcpUrl, mcpToken, 'session_cards', { session: sessionId })).cards?.length === 2, 'session_cards names both')
   const released = await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id: joined })
   check(released.cards?.join() === tackleId, `release_card lets go of it (${JSON.stringify(released)})`)

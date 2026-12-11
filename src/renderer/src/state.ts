@@ -182,6 +182,11 @@ type State = UiPrefs & {
   /** Sessions in windows of their own: still listed and counted here, drawn there. */
   poppedOut: string[]
   /**
+   * Per session (its tab's id), whether its Conversation view's cards bar is open, where the bar
+   * folds to a line (a narrow window, many cards); folded until opened.
+   */
+  cardsBarOpen: Record<string, boolean>
+  /**
    * Projects in windows of their own, by id: their tab as it left the tab bar and where it was in
    * it, which it comes back to. Their boards are shown there, not here (`ownsBoard`).
    */
@@ -265,6 +270,7 @@ export const useStore = create<State>(() => ({
   sessionFront: false,
   runStopping: [],
   poppedOut: [],
+  cardsBarOpen: {},
   projectsOut: {},
   tabDragOut: false,
   archives: {},
@@ -1042,6 +1048,11 @@ export const actions = {
       await actions.loadBoard(boardPath)
       return undefined
     }
+  },
+
+  /** Opens or folds a session's cards bar, where it folds to a line. */
+  toggleCardsBar(terminalId: string) {
+    set(s => ({ cardsBarOpen: { ...s.cardsBarOpen, [terminalId]: !s.cardsBarOpen[terminalId] } }))
   },
 
   /**
