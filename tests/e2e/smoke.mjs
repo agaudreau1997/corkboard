@@ -783,8 +783,10 @@ try {
           .then(() => true)
       : page.evaluate(b => {
           const opts = { button: b, bubbles: true, cancelable: true }
-          document.querySelector('.board-pane').dispatchEvent(new MouseEvent('mousedown', opts))
-          return !document.querySelector('.board-pane').dispatchEvent(new MouseEvent('mouseup', opts))
+          // The main area: a board's pane, or a project's Archive page in its place.
+          const target = document.querySelector('.board-pane, .archive-page')
+          target.dispatchEvent(new MouseEvent('mousedown', opts))
+          return !target.dispatchEvent(new MouseEvent('mouseup', opts))
         }, button)
   const isAt = async (tab, view) => {
     const at = await until(async () => {
@@ -3381,6 +3383,21 @@ try {
   await shot('14b-archived-board')
   await qaPane.locator('.board-crumbs').getByRole('button', { name: 'Archive' }).click()
   check(!!(await until(async () => (await archivePage.count()) === 1)), 'its Archive crumb goes back to the Archive page')
+  // The Archive page is a stop in the history, as a board is: back to the board opened from it,
+  // forward to it again, and back past the board to the Archive page it was first opened on.
+  const activeTitle = () => page.locator('.tab.active').getAttribute('title')
+  await mouseNav(3)
+  check(
+    !!(await until(async () => (await archivePage.count()) === 0 && (await activeTitle()) === 'side-project:qa')),
+    `mouse 4 on the Archive page goes back to the board opened from it (${await activeTitle()})`,
+  )
+  await mouseNav(4)
+  check(!!(await until(async () => (await archivePage.count()) === 1)), 'mouse 5 goes forward to the Archive page again')
+  check(((await page.locator('.tab.active').textContent()) ?? '').includes('› Archive'), 'its tab reading Project › Archive again')
+  await mouseNav(3)
+  await until(async () => (await archivePage.count()) === 0)
+  await mouseNav(3)
+  check(!!(await until(async () => (await archivePage.count()) === 1)), 'and back past that board, to the Archive page opened before it')
   // Nothing moves onto it: another board's card menu leaves it out.
   await showMain()
   check((await archivePage.count()) === 0, 'opening a board puts the Archive page away')
@@ -3868,6 +3885,12 @@ try {
   check(await until(async () => (await page.locator('.selection-bar').count()) === 0), "a click on the table's empty rows clears the selection")
   await page.locator('.board-head .filter').fill('')
 
+  // The side project's Archive page in front at the quit: the restart finds it there.
+  const sideProject = page.locator('.project[data-project="side-project"]')
+  if (!(await sideProject.locator('.archive-entry').count())) await sideProject.locator('.project-row .twisty').click()
+  await sideProject.locator('.archive-entry').click()
+  await page.locator('.archive-page').waitFor()
+
   // Folded again for the restart, which finds it so. (Unfolded until now: the sessions are listed
   // in the side panel.)
   await page.locator('.sidebar-head').getByRole('button', { name: 'Collapse the side panel' }).click()
@@ -3910,6 +3933,12 @@ if (rememberedOrder) {
       return ids.length === rememberedOrder.projects.length && ids
     })
     check(JSON.stringify(railAgain) === JSON.stringify(rememberedOrder.projects), `after a restart the side panel is still folded to its rail, marks in order (${railAgain})`)
+    check(
+      !!(await until(async () => (await pageAgain.locator('.archive-page').count()) === 1)) &&
+        ((await pageAgain.locator('.tab.active').textContent()) ?? '').includes('› Archive') &&
+        ((await pageAgain.locator('.tab.active').getAttribute('title')) ?? '').startsWith('side-project:'),
+      'after a restart the Archive page in front at the quit is in front again',
+    )
     await pageAgain.locator('.sidebar-head').getByRole('button', { name: 'Expand the side panel' }).click()
     const idsAgain = () => pageAgain.locator('.project').evaluateAll(els => els.map(el => el.dataset.project))
     const restartedIds = await until(async () => {

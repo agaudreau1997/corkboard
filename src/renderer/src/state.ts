@@ -103,6 +103,12 @@ type UiPrefs = {
    * in it is folded when it completes its cards.
    */
   folds: Record<string, Record<string, boolean>>
+  /**
+   * The project whose Archive page fills its tab's main area in place of the board, while that
+   * tab is the active one (`archiveInFront`). Opening a board, or a click on the tab, ends it.
+   * Kept with the layout, so the page in front at a restart is in front again.
+   */
+  archiveFront: string | null
 }
 
 const PREFS_KEY = 'corkboard.ui'
@@ -120,6 +126,7 @@ function loadPrefs(): UiPrefs {
     noGuide: [],
     collapsed: {},
     folds: {},
+    archiveFront: null,
   }
   try {
     return { ...fallback, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<UiPrefs>) }
@@ -176,11 +183,6 @@ type State = UiPrefs & {
   tabDragOut: boolean
   /** Per project, what it has archived (`projects.archive`), kept current as boards change. */
   archives: Record<string, ProjectArchive>
-  /**
-   * The project whose Archive page fills its tab's main area in place of the board, while that
-   * tab is the active one (`archiveInFront`). Opening a board, or a click on the tab, ends it.
-   */
-  archiveFront: string | null
   modal: Modal | null
   toast: { text: string; tone: 'info' | 'error' } | null
   lastCommit: { projectId: string; summary: string; at: number } | null
@@ -230,8 +232,8 @@ export function ownsBoard(s: Pick<State, 'projectsOut'>, path: string): boolean 
 
 export const useStore = create<State>(() => ({
   ...loadPrefs(),
-  // A project's window starts with no tab: its own comes with its boot.
-  ...(PROJECT ? { tabs: [], activeTab: null } : {}),
+  // A project's window starts with no tab (its own comes with its boot) and on its board.
+  ...(PROJECT ? { tabs: [], activeTab: null, archiveFront: null } : {}),
   config: undefined,
   projects: [],
   tree: [],
@@ -252,7 +254,6 @@ export const useStore = create<State>(() => ({
   projectsOut: {},
   tabDragOut: false,
   archives: {},
-  archiveFront: null,
   modal: null,
   toast: null,
   lastCommit: null,
@@ -289,6 +290,7 @@ useStore.subscribe(state => {
     noGuide: state.noGuide,
     collapsed: state.collapsed,
     folds: state.folds,
+    archiveFront: state.archiveFront,
   }
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
@@ -382,9 +384,16 @@ export function waitingSessions(s: Pick<State, 'terminals' | 'projects' | 'confi
 // store, so the history is kept here rather than at each of them.
 let history = emptyHistory()
 
+/** The view a place has when it is its project's Archive page, over the board of its tab. */
+const ARCHIVE_VIEW = 'archive'
+
 function placeOf(state: State): Place | undefined {
   const tab = state.tabs.find(t => t.path === state.activeTab)
-  return tab && { path: tab.path, view: tab.view }
+  if (!tab) return undefined
+  // The Archive page is a stop of its own. A session brought up over it and put away again
+  // leaves it where it was, so it is still the place while the session is in front.
+  if (state.archiveFront && projectIdOf(tab.path) === state.archiveFront) return { path: tab.path, view: ARCHIVE_VIEW }
+  return { path: tab.path, view: tab.view }
 }
 
 useStore.subscribe(state => {
@@ -816,7 +825,11 @@ export const actions = {
     if (!moved) return
     history = moved.history
     const { path, view } = moved.place
-    set(shown(s, path, view as ViewMode))
+    if (view === ARCHIVE_VIEW) {
+      // Its project's Archive page, over the board its tab was on then.
+      set({ ...shown(s, path), archiveFront: projectIdOf(path) })
+      void actions.loadArchive(projectIdOf(path))
+    } else set(shown(s, path, view as ViewMode))
     if (!s.boards[path]) void actions.loadBoard(path)
   },
 
