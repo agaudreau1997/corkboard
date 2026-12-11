@@ -874,8 +874,7 @@ code,
 
 .head-settings,
 .board-head > .board-key,
-.board-head > .segmented,
-.board-head > .selection-bar {
+.board-head > .segmented {
   flex: none;
 }
 
@@ -978,15 +977,170 @@ code,
   flex: 0 1 auto;
 }
 
+/* The selection's bar floats at the foot of the board, over whichever view it shows, above the
+   code repo panel's row and under the tray a drag raises in the same place. */
 .selection-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 15;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 4px 3px 10px;
-  border-radius: 7px;
-  background: var(--select-bg);
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 5px 6px 5px 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent), var(--panel);
   border: 1px solid var(--select-line);
+  box-shadow: 0 12px 34px rgb(0 0 0 / 50%);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.selection-bar > button,
+.sel-anchor > button {
+  padding: 4px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.selection-bar > button:hover:not(:disabled),
+.sel-anchor > button:hover,
+.sel-anchor > button.on {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.selection-bar > button.accent {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.selection-bar > button.accent:hover {
+  background: var(--accent-hover);
+  color: var(--accent-ink);
+}
+
+.selection-bar > button.danger {
+  color: var(--red);
+}
+
+.sel-count {
+  margin-right: 6px;
+  font-weight: 600;
   color: var(--accent);
+}
+
+.sel-where {
+  margin: 0 6px 0 -4px;
+  color: var(--muted);
+}
+
+.sel-rule {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--line-2);
+}
+
+.sel-anchor {
+  position: relative;
+}
+
+/* Label ▾ opens upwards, as the bar's menus do: the bar is at the foot of the window. */
+.sel-labels {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 34px rgb(0 0 0 / 50%);
+  white-space: normal;
+}
+
+.sel-label-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sel-label-have {
+  margin-left: 5px;
+  color: var(--muted);
+}
+
+/* The confirmation of a tackle of several cards: a row per session, its cards in order. */
+.tackle-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.tackle-sessions li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.tackle-session {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.tackle-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.tackle-then {
+  margin-right: 6px;
+  color: var(--accent);
+}
+
+.tackle-id {
+  font-family: var(--mono);
+  color: var(--accent);
+}
+
+.tackle-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--select-line);
+  border-radius: var(--radius);
+  background: var(--select-bg);
+  color: var(--text-2);
+}
+
+.tackle-notice strong {
+  color: var(--text);
+}
+
+.tackle-trust button {
+  align-self: flex-start;
 }
 
 /* Narrower than the shortened buttons and the view switcher together (a card open beside a small

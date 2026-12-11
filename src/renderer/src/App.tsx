@@ -103,7 +103,7 @@ export function useBoardKeys(sessions: boolean) {
         const target = e.target as HTMLElement | null
         if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .session-view')) return
         const { activeTab } = useStore.getState()
-        if (activeTab) actions.clearSelection(activeTab)
+        if (activeTab) actions.clearSelectionUnder(activeTab)
       }
     }
     window.addEventListener('keydown', onKey)

@@ -59,6 +59,21 @@ export function labelToAdd(typed: string, cards: Pick<Card, 'labels' | 'archived
   return labels.find(l => l.toLowerCase() === name.toLowerCase()) ?? name
 }
 
+/**
+ * The labels to offer for several cards at once (a selection's *Label*): the boards' labels, the
+ * most used first, that hold the text typed so far, each with how many of the cards have it already.
+ */
+export function selectionLabels(
+  picked: Pick<Card, 'labels'>[],
+  cards: Pick<Card, 'labels' | 'archived'>[],
+  typed = '',
+): { label: string; have: number }[] {
+  const q = typed.trim().toLowerCase()
+  return boardLabels(cards)
+    .filter(l => !q || l.toLowerCase().includes(q))
+    .map(label => ({ label, have: picked.filter(c => c.labels.some(l => l.toLowerCase() === label.toLowerCase())).length }))
+}
+
 /** The card's labels with one added, unless it has it already in some case. */
 export function withLabel(labels: string[], label: string): string[] {
   const name = label.trim()

@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { freeBoardKey } from '@shared/project'
-import { actions, api, findNode, flatten, useStore } from '../state'
+import { actions, api, findNode, flatten, type TackleAsk, useStore } from '../state'
 import { SettingsWindow } from './SettingsWindow'
 
 export function Modals() {
@@ -32,6 +32,7 @@ export function Modals() {
         {modal.kind === 'newBoard' && <NewBoard parent={modal.parent} />}
         {modal.kind === 'addProject' && <AddProject />}
         {modal.kind === 'deleteBoard' && <DeleteBoard path={modal.path} />}
+        {modal.kind === 'tackle' && <TackleConfirm ask={modal} onStart={modal.onStart} onTrust={modal.onTrust} />}
         {modal.kind === 'confirm' && (
           <>
             <h2>{modal.title}</h2>
@@ -63,6 +64,82 @@ export function Modals() {
             </div>
           </>
         )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The confirmation of a tackle of several cards: the sessions it starts, each one's cards in their
+ * do-after order; the cards that wait on one left out; and, while the session's account hasn't
+ * trusted a folder it is handed (the board repo, most often), *Trust it*, which opens Claude there
+ * for the question to be answered once, and starts nothing.
+ */
+function TackleConfirm({ ask, onStart, onTrust }: { ask: TackleAsk; onStart: () => void; onTrust: () => void }) {
+  const one = ask.untrusted.length === 1
+  return (
+    <div className="tackle-confirm">
+      <h2>
+        {ask.title} <span className="modal-scope">· {ask.sub}</span>
+      </h2>
+      <p>{ask.lead}</p>
+      <ol className="tackle-sessions">
+        {ask.sessions.map((session, i) => (
+          <li key={i}>
+            <span className="tackle-session">{session.label}</span>
+            <span className="tackle-cards">
+              {session.cards.map((c, j) => (
+                <span key={c.id} className="tackle-card">
+                  {j > 0 && <span className="tackle-then">→</span>}
+                  <span className="tackle-id">{c.id}</span> {c.title}
+                </span>
+              ))}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {ask.note && <p className="small">{ask.note}</p>}
+      {ask.waits.length > 0 && (
+        <div className="tackle-notice tackle-waits">
+          {ask.waits.map(w => (
+            <div key={w.id}>
+              <strong>{w.id}</strong> waits on {w.needs.join(', ')}, not done yet and not in this tackle.
+            </div>
+          ))}
+          <div className="muted">The sessions start all the same if you go ahead.</div>
+        </div>
+      )}
+      {ask.untrusted.length > 0 && (
+        <div className="tackle-notice tackle-trust">
+          <div>
+            <strong>{one ? 'A folder' : `${ask.untrusted.length} folders`} the session is handed {one ? "isn't" : "aren't"} trusted by {ask.account} yet:</strong>{' '}
+            {ask.untrusted.join(', ')}. Claude Code asks about {one ? 'it' : 'them'} in every session. Trust {one ? 'it' : 'them'} once: Claude
+            opens in {one ? 'the folder' : 'each folder'}, in a terminal tab; accept its question there, type /exit, then tackle again.
+          </div>
+          <button
+            onClick={() => {
+              onTrust()
+              actions.setModal(null)
+            }}
+          >
+            {one ? 'Trust it' : 'Trust them'}
+          </button>
+        </div>
+      )}
+      <div className="modal-actions">
+        <button className="ghost" onClick={() => actions.setModal(null)}>
+          Cancel
+        </button>
+        <button
+          className="accent"
+          autoFocus
+          onClick={() => {
+            onStart()
+            actions.setModal(null)
+          }}
+        >
+          {ask.start}
+        </button>
       </div>
     </div>
   )
