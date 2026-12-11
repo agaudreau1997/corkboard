@@ -457,14 +457,24 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
       answer(11, 'toolu_read1', 'one', { type: 'text', file: { filePath: 'src/one.ts', numLines: 12 } }) +
       call(12, 'toolu_read2', 'Read', { file_path: 'src/two.ts' }) +
       answer(13, 'toolu_read2', 'two', { type: 'text', file: { filePath: 'src/two.ts', numLines: 7 } }) +
+      call(30, 'toolu_ls', 'Bash', { command: 'ls src' }) +
+      answer(31, 'toolu_ls', 'one.ts\ntwo.ts', { stdout: 'one.ts\ntwo.ts', stderr: '' }) +
       call(14, 'toolu_edit', 'Edit', { file_path: 'src/drill.ts', old_string: 'two', new_string: 'TWO' }) +
       answer(15, 'toolu_edit', 'The file was updated.', { structuredPatch: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' one', '-two', '+TWO', ' three'] }] }) +
       line(16, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Changed it, **in bold**:\n\n- one\n- two' }] } }),
   )
-  const reads = conv.locator('.ev-tool', { hasText: 'Read 2 files' })
-  check(!!(await until(async () => (await reads.count()) === 1)), 'what the session writes next shows as it comes, two reads in a row as one line')
-  await reads.locator('button').click()
-  check(!!(await until(async () => (await reads.locator('.ln .tx').allTextContents()).join() === 'src/one.ts,src/two.ts')), 'which opens into the files read')
+  const run = conv.locator('.ev-run', { hasText: 'Read 2 files and ran 1 command' })
+  check(!!(await until(async () => (await run.count()) === 1)), 'what the session writes next shows as it comes, a run of calls as one line')
+  check((await conv.locator('.ev-tool[data-tool="read"]').count()) === 0, 'its calls folded in it')
+  await run.locator('button').first().click()
+  const runCalls = run.locator('.ev-run-calls > .ev-tool')
+  check(
+    !!(await until(async () => (await runCalls.locator('.tt').allTextContents()).join() === 'src/one.ts,src/two.ts,$ ls src')),
+    `which opens into each call's line (${(await runCalls.locator('.tt').allTextContents()).join()})`,
+  )
+  const ls = runCalls.filter({ hasText: 'ls src' })
+  await ls.locator('button').click()
+  check(!!(await until(async () => (await ls.locator('.ev-detail .ln.d-out').allTextContents()).join() === 'one.ts,two.ts')), 'and a command in it opens into its output, as alone')
   const edit = conv.locator('.ev-tool[data-tool="edit"]')
   check(
     (await edit.locator('.tt').textContent()) === 'Edited src/drill.ts' && (await edit.locator('.tm').textContent()) === '+1 −1',

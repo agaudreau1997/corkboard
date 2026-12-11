@@ -205,8 +205,10 @@ export function claudeTranscriptParser(): TranscriptParser {
     } else if (!rejected) {
       const file = obj(result?.file)
       if (event.name === 'Read' && file) {
-        // A file read: its line count, not its text.
-        if (!failed) event.meta = `${Number(file.numLines) || 0} lines`
+        // A file read: its line count, not its text. An image (or a PDF, a notebook) has no lines:
+        // what it was (`image`), as the result's type says.
+        const sort = str(result?.type)
+        if (!failed) event.meta = sort && sort !== 'text' && file.numLines === undefined ? sort : `${Number(file.numLines) || 0} lines`
       } else {
         const output =
           result && typeof result.stdout === 'string'

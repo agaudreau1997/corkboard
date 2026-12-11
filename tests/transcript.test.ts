@@ -139,6 +139,21 @@ describe("Claude Code's transcript", () => {
     }
   })
 
+  it('reads an image read as an image, not as a file of no lines', () => {
+    // The shape 2.1.332 writes for a Read of a PNG (its base64 cut short): no line count.
+    const lines = [
+      { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 'toolu_img', name: 'Read', input: { file_path: '/repo/shot.png' } }] } },
+      {
+        type: 'user',
+        uuid: 'u1',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_img', content: [{ type: 'image', source: { type: 'base64', data: 'iVBORw0KGgo' } }] }] },
+        toolUseResult: { type: 'image', file: { base64: 'iVBORw0KGgo', type: 'image/png', originalSize: 22322, dimensions: { originalWidth: 1280, originalHeight: 900 } } },
+      },
+    ]
+    const [read] = eventsOf([lines.map(l => JSON.stringify(l)).join('\n') + '\n'])
+    expect(shape(read)).toEqual({ t: 'tool', kind: 'read', name: 'Read', title: '/repo/shot.png', ok: true, meta: 'image' })
+  })
+
   it('never throws on lines of shapes it does not know', () => {
     const parser = claudeTranscriptParser()
     const odd = [

@@ -1,8 +1,8 @@
 // A session's Conversation view: what its agent said and did, read from the agent's own transcript
 // (src/main/transcripts.ts follows the file, src/shared/transcript.ts says what its events are), in
 // one centred column. The agent's text is Markdown; its first prompt, and each tool call, are folded
-// to a line that opens on a click (a command into its output, an edit into its diff); a run of reads
-// is one line. It is read-only: the terminal stays the session's source of truth, and what the
+// to a line that opens on a click (a command into its output, an edit into its diff); a run of calls
+// between two pieces of text is one line, which opens into theirs (src/shared/conversation.ts). It is read-only: the terminal stays the session's source of truth, and what the
 // transcript can't tell (a turn running, a call waiting for an answer) comes from the tab's status.
 //
 // The transcript is followed while the view shows, and let go of when it hides (another view, or the
@@ -30,8 +30,9 @@ import {
   conversationItems,
   type ConversationItem,
   KEPT_EVENTS,
-  readsTitle,
   recentItems,
+  runKind,
+  runTitle,
   SHOWN_STEP,
   toolDiffLines,
   toolOpens,
@@ -405,7 +406,7 @@ const NO_MOVES: CardMove[] = []
 
 /** An item's key, which stays the same as it changes (a run of reads growing, a call ending). */
 function itemKey(item: ConversationItem): string {
-  return item.t === 'reads' ? item.id : item.t === 'move' ? item.move.id : item.event.id
+  return item.t === 'tools' ? item.id : item.t === 'move' ? item.move.id : item.event.id
 }
 
 type ItemProps = {
@@ -424,28 +425,7 @@ type ItemProps = {
 
 function Item({ item, boardKey, open, onToggle, asking, ask, failed, onRetry, onTerminal }: ItemProps) {
   if (item.t === 'move') return <MoveLine move={item.move} boardKey={boardKey} />
-  if (item.t === 'reads') {
-    const isOpen = open.has(item.id)
-    return (
-      <div className={`ev-tool${isOpen ? ' open' : ''}`}>
-        <button aria-expanded={isOpen} onClick={() => onToggle(item.id)}>
-          <ToolIcon kind="read" />
-          <span className="tt">{readsTitle(item.tools)}</span>
-          <Chevron />
-        </button>
-        {isOpen && (
-          <div className="ev-detail">
-            {item.tools.map(t => (
-              <div key={t.id} className="ln d-out">
-                <span className="tx">{t.title}</span>
-                {t.meta && <span className="lm">{t.meta}</span>}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    )
-  }
+  if (item.t === 'tools') return <Run id={item.id} tools={item.tools} open={open} onToggle={onToggle} onTerminal={onTerminal} />
   const event = item.event
   switch (event.t) {
     case 'prompt':
@@ -491,6 +471,30 @@ function Prompt({ id, text, full, open, onToggle }: { id: string; text: string; 
         <Chevron />
       </button>
       {open && <pre>{full}</pre>}
+    </div>
+  )
+}
+
+/** A run of calls folded to one line, which opens into each call's own line (each opening as it does alone). */
+function Run({ id, tools, open, onToggle, onTerminal }: { id: string; tools: ToolEvent[]; open: ReadonlySet<string>; onToggle: (id: string) => void; onTerminal: () => void }) {
+  const isOpen = open.has(id)
+  const failed = tools.filter(t => t.ok === false).length
+  const kind = runKind(tools)
+  return (
+    <div className={`ev-tool ev-run${isOpen ? ' open' : ''}${failed ? ' failed' : ''}`} data-tool={kind ?? 'run'}>
+      <button aria-expanded={isOpen} title={isOpen ? 'Fold' : 'Show each call'} onClick={() => onToggle(id)}>
+        {kind ? <ToolIcon kind={kind} /> : <Icon name="menu" className="ic" />}
+        <span className="tt">{runTitle(tools)}</span>
+        <span className="tm">{failed ? <span className="fail">{failed} failed</span> : <span className="ok">✓</span>}</span>
+        <Chevron />
+      </button>
+      {isOpen && (
+        <div className="ev-run-calls">
+          {tools.map(t => (
+            <Tool key={t.id} tool={t} open={open.has(t.id)} onToggle={onToggle} asking={false} onTerminal={onTerminal} />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

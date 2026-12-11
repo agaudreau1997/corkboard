@@ -4039,6 +4039,14 @@ select.quiet {
   border-radius: 9px 9px 0 0;
 }
 
+/* A run of calls, opened: each call's own line, which opens as it does alone. */
+.ev-run-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+
 .ev-tool.failed {
   border-color: color-mix(in srgb, var(--red) 40%, var(--line));
 }
