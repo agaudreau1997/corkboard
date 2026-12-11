@@ -2478,15 +2478,20 @@ try {
     !!(await until(async () => (await syncChip.locator('.spinner').count()) === 1 && (await rowBadge.locator('.spinner').count()) === 1, 5000)),
     `while the sync runs, a spinner in the status bar and on the project's row (${await syncChip.textContent().catch(() => 'none')})`,
   )
-  // Read while stopped: an auto-commit of the app's may start another sync, refused in turn.
-  const stoppedNow = async () => {
-    if (!(await page.locator('.status-bar .sync-chip.stopped').count())) return null
-    return {
-      text: (await syncChip.locator('.sync-text').textContent().catch(() => '')) ?? '',
-      badge: await rowBadge.textContent().catch(() => ''),
-      label: await rowBadge.getAttribute('aria-label').catch(() => ''),
-    }
-  }
+  // Read while stopped, in one go in the page: an auto-commit of the app's may start another sync,
+  // refused in turn, and read piece by piece the chip could say it stopped and then, a moment
+  // later, that it is syncing again. Read at once, what is read is one state of the window.
+  const stoppedNow = () =>
+    page.evaluate(project => {
+      const chip = document.querySelector('.status-bar .sync-chip')
+      if (!chip?.classList.contains('stopped')) return null
+      const badge = document.querySelector(`.project[data-project="${project}"] .project-row .sync-badge`)
+      return {
+        text: chip.querySelector('.sync-text')?.textContent ?? '',
+        badge: badge?.textContent ?? '',
+        label: badge?.getAttribute('aria-label') ?? '',
+      }
+    }, mainProject)
   const stopped = await until(stoppedNow, 15000)
   check(!!stopped, 'a refused push stops it, and the status bar says so')
   check(/refused/.test(stopped?.text) && /remote rejected/.test(stopped?.text), `saying what happened (${stopped?.text})`)
@@ -2495,7 +2500,8 @@ try {
   await syncChip.getByRole('button', { name: 'Look' }).click()
   const lookRow = page.locator('.session-row', { hasText: 'board repo' })
   check(!!(await until(async () => (await lookRow.count()) === 1 && (await page.locator('.session-view').isVisible()))), 'Look opens a shell in the board repo, in front')
-  check((await syncChip.count()) === 1, 'the status bar, under it, still says the sync stopped')
+  // A refused sync that the app starts again shows nothing in its first moments: wait it out.
+  check(!!(await until(async () => (await page.locator('.status-bar .sync-chip.stopped').count()) === 1)), 'the status bar, under it, still says the sync stopped')
   await lookRow.first().click({ button: 'middle' })
   await until(async () => (await lookRow.count()) === 0)
   await backToBoard()
