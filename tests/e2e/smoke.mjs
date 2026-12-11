@@ -382,6 +382,107 @@ async function tackleIn(place, agent) {
 }
 
 /**
+ * The Conversation view of the tackle's session, brought to the front: what the stand-in wrote to
+ * its transcript and the bridge check added (the prompt, a sentence, a command and its result, a
+ * sentence), then lines the test appends as the session would (two reads, an edit, Markdown, a
+ * turn's end, a command waiting for a permission), with the tab's status reported over MCP as the
+ * companion mod does. Leaves the session on its Terminal and the board in front, as it found them.
+ */
+async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken }) {
+  await page.locator('.session-row').first().click()
+  await until(() => page.locator('.session-view').isVisible())
+  const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
+  await views.getByRole('tab', { name: 'Conversation' }).click()
+  const conv = page.locator('.session-view .conversation')
+  const prompt = conv.locator('.ev-prompt')
+  check(!!(await until(async () => (await prompt.count()) === 1)), 'the conversation shows what the transcript holds')
+  check(
+    ((await prompt.locator('button').textContent()) ?? '').includes(`Tackle card ${cardId}`) && (await prompt.locator('pre').count()) === 0,
+    `the prompt is folded to its first line (${await prompt.locator('button').textContent()})`,
+  )
+  await prompt.locator('button').click()
+  check(!!(await until(async () => ((await prompt.locator('pre').textContent()) ?? '').includes('corkboard tools'))), 'and opens into the whole prompt')
+  await prompt.locator('button').click()
+  check(!!(await until(async () => (await prompt.locator('pre').count()) === 0)), 'and folds again')
+  const command = conv.locator('.ev-tool[data-tool="bash"]', { hasText: 'npm test' })
+  check(
+    (await command.locator('.tt').textContent()) === '$ npm test' && ((await command.locator('.tm').textContent()) ?? '').includes('Tests  3 passed (3)'),
+    `a command is one line: itself, and how it ended (${await command.locator('.tm').textContent()})`,
+  )
+  await command.locator('button').click()
+  check(!!(await until(async () => (await command.locator('.ev-detail .ln.d-out').allTextContents()).join() === 'Tests  3 passed (3)')), 'which opens into its output')
+  check((await conv.locator('.ev-text').allTextContents()).join('|') === 'On it.|The tests pass.', "the agent's text is there, as text")
+
+  // A turn runs: the working line shows while the status says so, until the transcript ends the turn.
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'working' })
+  check(!!(await until(async () => (await conv.locator('.ev-work').count()) === 1)), 'a working line shows while the agent works')
+  const line = (n, o) => JSON.stringify({ ...o, uuid: `${sessionId}-${n}`, sessionId }) + '\n'
+  const call = (n, id, name, input) => line(n, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } })
+  const answer = (n, id, content, toolUseResult) => line(n, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] }, toolUseResult })
+  appendFileSync(
+    file,
+    call(10, 'toolu_read1', 'Read', { file_path: 'src/one.ts' }) +
+      answer(11, 'toolu_read1', 'one', { type: 'text', file: { filePath: 'src/one.ts', numLines: 12 } }) +
+      call(12, 'toolu_read2', 'Read', { file_path: 'src/two.ts' }) +
+      answer(13, 'toolu_read2', 'two', { type: 'text', file: { filePath: 'src/two.ts', numLines: 7 } }) +
+      call(14, 'toolu_edit', 'Edit', { file_path: 'src/drill.ts', old_string: 'two', new_string: 'TWO' }) +
+      answer(15, 'toolu_edit', 'The file was updated.', { structuredPatch: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' one', '-two', '+TWO', ' three'] }] }) +
+      line(16, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Changed it, **in bold**:\n\n- one\n- two' }] } }),
+  )
+  const reads = conv.locator('.ev-tool', { hasText: 'Read 2 files' })
+  check(!!(await until(async () => (await reads.count()) === 1)), 'what the session writes next shows as it comes, two reads in a row as one line')
+  await reads.locator('button').click()
+  check(!!(await until(async () => (await reads.locator('.ln .tx').allTextContents()).join() === 'src/one.ts,src/two.ts')), 'which opens into the files read')
+  const edit = conv.locator('.ev-tool[data-tool="edit"]')
+  check(
+    (await edit.locator('.tt').textContent()) === 'Edited src/drill.ts' && (await edit.locator('.tm').textContent()) === '+1 −1',
+    `an edit is one line: its file, and the lines added and removed (${await edit.locator('.tm').textContent()})`,
+  )
+  await edit.locator('button').click()
+  check(
+    !!(await until(async () => (await edit.locator('.ln.d-del .tx').textContent()) === '-two' && (await edit.locator('.ln.d-add .tx').textContent()) === '+TWO')),
+    'which opens into its diff',
+  )
+  check((await edit.locator('.ln.d-add .no').textContent()) === '2', 'numbered from its hunk')
+  const markdown = conv.locator('.ev-text', { hasText: 'Changed it' })
+  check((await markdown.locator('strong').textContent()) === 'in bold' && (await markdown.locator('li').count()) === 2, 'the text is Markdown')
+  check((await conv.locator('.ev-work').count()) === 1, 'the turn still runs')
+  appendFileSync(file, line(17, { type: 'system', subtype: 'turn_duration', durationMs: 4200 }))
+  check(!!(await until(async () => (await conv.locator('.ev-work').count()) === 0)), "the working line goes at the turn's end, the status not caught up yet")
+
+  // A permission asked: the call waiting for it says so, with the way to the terminal.
+  appendFileSync(file, call(18, 'toolu_push', 'Bash', { command: 'git push' }))
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'permission' })
+  const push = conv.locator('.ev-tool', { hasText: 'git push' })
+  check(
+    !!(await until(async () => ((await push.getAttribute('class')) ?? '').includes('asking') && ((await push.locator('.ev-asking').textContent()) ?? '').includes('Waiting for your answer'))),
+    'a call waiting for a permission says so',
+  )
+  check((await conv.locator('.conv-compose').textContent())?.includes('the Terminal') ?? false, 'the foot says where to answer until there is a composer')
+  await push.getByRole('button', { name: 'Answer in the terminal' }).click()
+  check(
+    !!(await until(async () => (await conv.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)) &&
+      (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',
+    'Answer in the terminal switches to the Terminal',
+  )
+  await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'ended' })
+
+  // Away and back: the conversation is read again, as it was.
+  await views.getByRole('tab', { name: 'Conversation' }).click()
+  check(!!(await until(async () => (await conv.locator('.ev-tool[data-tool="edit"]').count()) === 1 && (await conv.locator('.ev-tool.asking').count()) === 0)), 'back from the Terminal, the conversation is all there, the ask gone with the status')
+  await views.getByRole('tab', { name: /^Changes/ }).click()
+  check(!!(await until(async () => (await page.locator('.session-view .changes').isVisible()) && (await conv.count()) === 0)), 'Changes takes its place')
+  await views.getByRole('tab', { name: 'Conversation' }).click()
+  check(!!(await until(async () => (await conv.locator('.ev-prompt').count()) === 1 && (await page.locator('.session-view .changes').count()) === 0)), 'and gives it back')
+  appendFileSync(file, line(19, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Back again.' }] } }))
+  check(!!(await until(async () => (await conv.locator('.ev-text', { hasText: 'Back again.' }).count()) === 1)), 'which follows the transcript again')
+  await views.getByRole('tab', { name: 'Terminal' }).click()
+  check(!!(await until(async () => (await conv.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)), 'Terminal brings the terminal back')
+  await page.locator('.tab.active').click()
+  await until(() => page.locator('.session-view').isHidden())
+}
+
+/**
  * The Changes view of the tackle's session, in front: the stand-in `claude` changes nothing, so the
  * test works in the scratch code repo as a session would (a commit, then an edit and a new file),
  * checks each scope and a diff, and puts the repo back as it was.
@@ -393,7 +494,10 @@ async function checkChangesView(cardId) {
   check(/^    bases:$/m.test(card) && card.includes(`: ${base}`), "the session's entry on its card records HEAD as its base")
   const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
   const tabs = await views.getByRole('tab').allTextContents()
-  check(tabs.length === 2 && /^Changes\d*$/.test(tabs[0]) && tabs[1] === 'Terminal', `an agent's session switches between its Changes and its Terminal (${tabs})`)
+  check(
+    tabs.length === 3 && tabs[0] === 'Conversation' && /^Changes\d*$/.test(tabs[1]) && tabs[2] === 'Terminal',
+    `an agent's session switches between its Conversation, its Changes and its Terminal (${tabs})`,
+  )
   // What the test left in the repo before: the switch counts it too.
   const before = gitHere('status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).length
   writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\ntwo\nthree\n')
@@ -2069,8 +2173,17 @@ try {
   await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
   await page.locator('.session-row').first().waitFor()
   check((await trustDialog.count()) === 0, 'once the folder is trusted, nothing is asked')
+  // Its agent keeps a transcript: the session opens on its Conversation, the terminal behind it.
+  const sessionViews = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
+  check(
+    !!(await until(async () => (await page.locator('.session-view .conversation').isVisible()) && (await page.locator('.session-view .terminal-body').isHidden()))) &&
+      (await sessionViews.getByRole('tab', { selected: true }).textContent()) === 'Conversation',
+    'a session of an agent that keeps a transcript opens on its Conversation',
+  )
+  check((await page.locator('.xterm-host').count()) >= 1, 'its terminal stays mounted behind it')
+  await sessionViews.getByRole('tab', { name: 'Terminal' }).click()
   const termText = await until(async () => {
-    const t = await page.locator('.xterm-rows').first().textContent()
+    const t = await page.locator('.xterm-host:visible .xterm-rows').textContent()
     return t?.includes('FAKE CLAUDE') ? t : ''
   }, 15000)
   check(!!termText, 'tackle opened a terminal running claude')
@@ -2094,7 +2207,7 @@ try {
   check((await page.locator('.xterm-host').count()) >= 1, 'and the session keeps its terminal behind it')
   await page.locator('.session-row').first().click()
   check(!!(await until(() => page.locator('.session-view').isVisible())), 'a click on its row in the side panel brings it back')
-  check(((await page.locator('.xterm-host:visible .xterm-rows').textContent()) ?? '').includes('FAKE CLAUDE'), 'with what it printed')
+  check(((await page.locator('.xterm-host:visible .xterm-rows').textContent()) ?? '').includes('FAKE CLAUDE'), 'with what it printed, on the view it was left on')
   await page.locator('.tab.active').click()
   await page.locator('.card-modal').waitFor()
   const firstKind = page.locator('.session-row').first().locator('.term-kind')
@@ -2226,6 +2339,7 @@ try {
     window.__transcriptOff()
     return window.corkboard.transcript.unwatch(id)
   }, sessionId)
+  await checkConversationView(tackleId, sessionId, transcriptOf(), { mcpUrl, mcpToken })
 
   // ---- a session takes a card, then lets go of it: the card file and the tab follow ----
   // The board's flow has no doing list, so the adopted card stays where it is.

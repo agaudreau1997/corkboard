@@ -5,8 +5,10 @@
 // Every session's xterm stays mounted while it isn't shown (hidden, not destroyed), so switching
 // keeps its screen, scrollback and selection; only a session in a window of its own leaves, its
 // window drawing it, and it is drawn here again from main's scrollback when it comes back.
-// An agent's session has more than one view of it, switched in its header: its Changes (what it
-// changed in its folders, ChangesView.tsx) and its Terminal; a shell or a run has its terminal alone.
+// An agent's session has more than one view of it, switched in its header: its Conversation (read
+// from its agent's transcript, ConversationView.tsx, for an agent that keeps one), its Changes (what
+// it changed in its folders, ChangesView.tsx) and its Terminal; a shell or a run has its terminal
+// alone. The Conversation is where such a session opens; the others open on their terminal.
 
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -14,12 +16,14 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentOf } from '@shared/agents'
 import { changeCount } from '@shared/changes'
+import { hasConversation } from '@shared/conversation'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
 import type { ProjectNode, ProjectTheme, PtyInfo, SessionRef, TerminalStatus } from '@shared/types'
 import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, useStore } from '../state'
 import { repaint, useProjectTheme } from '../theme'
 import { ChangesView } from './ChangesView'
 import { openContextMenu, type MenuItem } from './ContextMenu'
+import { ConversationView } from './ConversationView'
 import { ProjectMark } from './ProjectMark'
 
 /** The main area's sessions: the one in front under its header, the others hidden behind it. */
@@ -44,20 +48,16 @@ export function SessionStage() {
     bodyTerminal.current = shown?.id
     repaint('terminal-body', () => (el.style.background = shownBackground), sameTerminal && !shownPreviewing)
   }, [shownBackground, shown?.id])
-  // The view each session was left on; the terminal until another is picked.
+  // The view each session was left on; its first view until another is picked.
   const [views, setViews] = useState<Record<string, SessionViewId>>({})
   const view = shown ? viewOf(shown, views[shown.id]) : 'terminal'
-  // The changes of the session in front, followed while it is: its switch counts them.
-  const followed = shown && viewsOf(shown).some(v => v.id === 'changes') ? shown : null
-  useEffect(() => {
-    void actions.watchChanges(followed)
-    return () => void actions.watchChanges(null)
-  }, [followed?.id])
+  const onView = (v: SessionViewId) => shown && setViews(all => ({ ...all, [shown.id]: v }))
+  useFollowChanges(shown)
 
   return (
     <section className="session-view" hidden={!shown} aria-label={shown ? `Session: ${shown.title}` : undefined}>
-      {shown && <SessionHead info={shown} view={view} onView={v => setViews(all => ({ ...all, [shown.id]: v }))} />}
-      {shown && view === 'changes' && <ChangesView key={shown.id} info={shown} />}
+      {shown && <SessionHead info={shown} view={view} onView={onView} />}
+      {shown && <SessionPage info={shown} view={view} onView={onView} />}
       <div className="terminal-body" ref={body} hidden={view !== 'terminal'}>
         {terminals.map(t => (
           <XTerm key={t.id} info={t} visible={t.id === shown?.id && view === 'terminal'} />
@@ -68,13 +68,14 @@ export function SessionStage() {
 }
 
 /** A view of a session, as its header's switch names it. */
-type SessionViewId = 'changes' | 'terminal'
+type SessionViewId = 'conversation' | 'changes' | 'terminal'
 
 /**
  * The views a session's switch offers, in its order: each says which sessions have it. A view to
  * come goes in here, and the switch offers it. The terminal is always there.
  */
 const SESSION_VIEWS: { id: SessionViewId; label: string; has: (info: PtyInfo) => boolean }[] = [
+  { id: 'conversation', label: 'Conversation', has: info => hasConversation(info, agentOf(info.agent)) },
   { id: 'changes', label: 'Changes', has: info => info.kind !== 'shell' && info.kind !== 'run' },
   { id: 'terminal', label: 'Terminal', has: () => true },
 ]
@@ -83,9 +84,33 @@ function viewsOf(info: PtyInfo) {
   return SESSION_VIEWS.filter(v => v.has(info))
 }
 
-/** The view a session shows: the one picked while it still has it, else its terminal. */
+/**
+ * The view a session shows: the one picked while it still has it, else its Conversation when it
+ * has one, else its terminal.
+ */
 function viewOf(info: PtyInfo, picked: SessionViewId | undefined): SessionViewId {
-  return picked && viewsOf(info).some(v => v.id === picked) ? picked : 'terminal'
+  const views = viewsOf(info)
+  if (picked && views.some(v => v.id === picked)) return picked
+  return views[0].id === 'conversation' ? 'conversation' : 'terminal'
+}
+
+/** The changes of the session shown, followed while it is: its switch counts them. */
+function useFollowChanges(shown: PtyInfo | undefined) {
+  const followed = shown && viewsOf(shown).some(v => v.id === 'changes') ? shown : null
+  useEffect(() => {
+    void actions.watchChanges(followed)
+    return () => void actions.watchChanges(null)
+  }, [followed?.id])
+}
+
+/**
+ * The view picked of a session, other than its terminal (whose xterm stays mounted beside it). The
+ * Conversation follows the transcript while it is here, and lets go of it when it goes.
+ */
+function SessionPage({ info, view, onView }: { info: PtyInfo; view: SessionViewId; onView: (v: SessionViewId) => void }) {
+  if (view === 'conversation') return <ConversationView key={info.id} info={info} onTerminal={() => onView('terminal')} />
+  if (view === 'changes') return <ChangesView key={info.id} info={info} />
+  return null
 }
 
 /** The header's switch between a session's views; none for a session with its terminal alone. */
@@ -230,9 +255,10 @@ function openInDesktop(ref: SessionRef) {
 }
 
 /**
- * A session in a window of its own: the window shows that terminal alone, under a header with its
- * marks and *Back in the window*, which closes the window: main takes that as the session coming
- * back to the main window.
+ * A session in a window of its own: the window shows that session alone, under a header with its
+ * marks, the same switch between its views as in the main window, and *Back in the window*, which
+ * closes the window: main takes that as the session coming back to the main window. It opens on its
+ * first view, as a session does in the main window.
  */
 export function TerminalPopout() {
   const info = useStore(s => s.terminals[0])
@@ -241,7 +267,10 @@ export function TerminalPopout() {
   const project = useTerminalProject(info?.boardKey)
   const colors = terminalColors(useTerminalTheme(info?.boardKey))
   useProjectTheme(info?.boardKey ? projectIdOf(info.boardKey) : undefined)
+  const [picked, setPicked] = useState<SessionViewId>()
+  useFollowChanges(info)
   if (!info) return <div className="splash">Loading…</div>
+  const view = viewOf(info, picked)
   const state = sessionState(status, exitCode, false)
   const kind = sessionKind(info)
   return (
@@ -256,12 +285,14 @@ export function TerminalPopout() {
         <ProjectMark project={project} />
         <span className="session-title">{info.title}</span>
         <div className="spacer" />
+        <ViewSwitch info={info} view={view} onView={setPicked} />
         <button className="ghost small popout-dock" onClick={() => window.close()} title="Puts this session back in the main window">
           Back in the window
         </button>
       </header>
-      <div className="terminal-body">
-        <XTerm info={info} visible />
+      <SessionPage info={info} view={view} onView={setPicked} />
+      <div className="terminal-body" hidden={view !== 'terminal'}>
+        <XTerm info={info} visible={view === 'terminal'} />
       </div>
     </div>
   )

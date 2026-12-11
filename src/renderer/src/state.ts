@@ -1590,6 +1590,8 @@ export const actions = {
     followTerminalOutput()
     api.on.ptyStatus((t, status) => t === id && set(s => ({ terminalStatus: { ...s.terminalStatus, [t]: status } })))
     api.on.ptyExit((t, code) => t === id && set(s => ({ exited: { ...s.exited, [t]: code } })))
+    // Its Changes view, switched to in its header as in the main window.
+    api.on.changes((t, data) => set(s => (s.changes?.id === t ? { changes: { id: t, data } } : s)))
     void api.projects.list().then(projects => set({ projects }))
     // The xterm mounts once the tab is known, and attaching answers it: so the attach is its own.
     const { info, status } = await api.pty.attach(id)

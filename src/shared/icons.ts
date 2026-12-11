@@ -62,6 +62,10 @@ export const ICONS = {
   window: { shapes: [{ d: 'M9 2.5h4.5V7M13.5 2.5 8 8M11.5 10v3.5h-9v-9H6' }] },
   /** A box with its lid on: a project's Archive, in the side panel. */
   archive: { shapes: [{ rect: [2, 3, 12, 3.5, 1] }, { d: 'M3 6.5V13h10V6.5M6.5 9h3' }] },
+  /** A page with its corner turned: a file read, in a session's conversation. */
+  file: { shapes: [{ d: 'M4 2h5l3 3v9H4zM9 2v3h3' }] },
+  /** A pencil: a file edited, in a session's conversation. */
+  pencil: { shapes: [{ d: 'M10.5 2.5l3 3L6 13H3v-3z' }] },
   /** A menu of more actions. */
   more: { filled: true, shapes: [{ circle: [3.5, 8, 1.3] }, { circle: [8, 8, 1.3] }, { circle: [12.5, 8, 1.3] }] },
 } as const satisfies Record<string, IconDef>
