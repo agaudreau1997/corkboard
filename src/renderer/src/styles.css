@@ -1747,6 +1747,18 @@ button.copy-id:hover {
   border-bottom: 1px solid var(--line);
 }
 
+.table-boards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+}
+
+.table-boards > .muted {
+  margin-right: 4px;
+}
+
 .table-scroll {
   flex: 1;
   overflow: auto;
@@ -2810,6 +2822,233 @@ button.copy-id:hover {
   padding: 2px 4px 4px;
 }
 
+/* ---- a child board in its parent's flow ---------------------------------------------------
+   Its own shades, mixed from the theme's: a board a little deeper than a list, edged and inked
+   with a touch of purple, so it reads as a board among the lists rather than another list. */
+
+.board-preview,
+.board-card,
+.map-board {
+  --board-bg: color-mix(in srgb, var(--bg) 82%, var(--purple) 4%);
+  --board-line: color-mix(in srgb, var(--line-2) 70%, var(--purple));
+  --board-ink: color-mix(in srgb, var(--purple) 80%, var(--text));
+}
+
+.board-preview {
+  flex: none;
+  width: 252px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--board-bg);
+  background-image: linear-gradient(165deg, color-mix(in srgb, var(--board-ink) 10%, transparent), transparent 55%);
+  border: 1px solid var(--board-line);
+  border-radius: 10px;
+}
+
+.board-preview.lifted {
+  opacity: 0.35;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 6px 6px 6px;
+  cursor: grab;
+}
+
+.preview-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border: none;
+  background: transparent;
+  color: var(--board-ink);
+  text-align: left;
+}
+
+.preview-open:hover {
+  background: var(--hover);
+}
+
+.preview-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.preview-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.preview-key {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.preview-open .column-count {
+  margin-left: auto;
+}
+
+.preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.preview-loading {
+  padding: 4px;
+}
+
+.preview-list {
+  background: var(--column);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 4px 6px 6px;
+}
+
+.preview-list.over {
+  border-color: var(--blue);
+}
+
+.preview-list-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0 2px 2px;
+  border-left: 3px solid transparent;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.preview-fold {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.preview-fold:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.preview-fold svg {
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+  transition: transform 0.15s;
+}
+
+.preview-list.folded .preview-fold svg {
+  transform: none;
+}
+
+.preview-list-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-list-title:hover {
+  color: var(--text);
+}
+
+.preview-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.card.mini {
+  padding: 5px 8px 6px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.card.mini .card-meta {
+  margin-top: 3px;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.card.mini .card-id {
+  font-size: 10px;
+}
+
+.card.mini .card-cover {
+  width: calc(100% + 16px);
+  max-height: 48px;
+  margin: -5px -8px 5px;
+}
+
+.card.mini .card-labels {
+  font-size: 9.5px;
+}
+
+/* A child's child: one card for the whole board. */
+.board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px dashed var(--board-line);
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--board-ink) 6%, transparent) 6px 12px),
+    var(--board-bg);
+}
+
+.board-card:hover {
+  border-style: solid;
+}
+
+.board-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--board-ink);
+}
+
+.board-card-size {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.add-board-button {
+  border-top: 1px dashed var(--line-2);
+}
+
 .k-desktop {
   color: var(--accent);
 }
@@ -3256,4 +3495,35 @@ button.danger-fill:hover {
 .suggest small.muted {
   display: block;
   margin-top: 6px;
+}
+
+/* A child board nested in its parent's map: a backdrop of the board's shades, its lists inside. */
+.map-board {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--board-line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--board-bg) 85%, transparent);
+}
+
+.map-board-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 8px 10px 0;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: var(--board-ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.map-board-head:hover {
+  background: var(--hover);
+}
+
+.map-area.nested .area-head {
+  cursor: default;
 }

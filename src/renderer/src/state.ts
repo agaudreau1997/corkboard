@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { listColorAt, sortCards, withMoveComplete } from '@shared/cardfile'
+import { patchMeta } from '@shared/boardmeta'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
 import { linkSelection, pruneSelection, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
@@ -15,6 +16,7 @@ import type {
   ClaudeInfo,
   CodeCommit,
   DiscussIn,
+  FlowEntry,
   ListDef,
   ListSort,
   LoadedBoard,
@@ -53,6 +55,11 @@ type UiPrefs = {
   noGuide: string[]
   /** Collapsed list ids, per board path. */
   collapsed: Record<string, string[]>
+  /**
+   * The lists of a child board's preview folded or unfolded by hand, per board path; a list not
+   * in it is folded when it completes its cards.
+   */
+  folds: Record<string, Record<string, boolean>>
 }
 
 const PREFS_KEY = 'corkboard.ui'
@@ -71,6 +78,7 @@ function loadPrefs(): UiPrefs {
     foldedProjects: [],
     noGuide: [],
     collapsed: {},
+    folds: {},
   }
   try {
     return { ...fallback, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<UiPrefs>) }
@@ -191,6 +199,7 @@ useStore.subscribe(state => {
     foldedProjects: state.foldedProjects,
     noGuide: state.noGuide,
     collapsed: state.collapsed,
+    folds: state.folds,
   }
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
@@ -821,6 +830,25 @@ export const actions = {
     })
   },
 
+  /** Folds a list of a child board's preview, or unfolds it. */
+  setFold(boardPath: string, listId: string, folded: boolean) {
+    set(s => ({ folds: { ...s.folds, [boardPath]: { ...s.folds[boardPath], [listId]: folded } } }))
+  },
+
+  /** A new order of a board's lists and child boards: on screen at once, then written. */
+  async setFlow(boardPath: string, children: FlowEntry[]) {
+    set(s => {
+      const board = s.boards[boardPath]
+      return board ? { boards: { ...s.boards, [boardPath]: { ...board, meta: patchMeta(board.meta, { children }) } } } : s
+    })
+    try {
+      await api.boards.updateMeta(boardPath, { children })
+    } catch (error) {
+      actions.toast((error as Error).message, 'error')
+      await actions.loadBoard(boardPath)
+    }
+  },
+
   /** The order a list keeps its cards in, from now on. */
   async setListSort(boardPath: string, listId: string, sort: ListSort) {
     const board = get().boards[boardPath]
@@ -849,6 +877,23 @@ export const actions = {
         await actions.updateCard(fromPath, id, pos === undefined ? { list } : { list, pos })
         return
       }
+      // Shown on its new board at once (a drag into a child board's preview lands there), then written.
+      set(s => {
+        const from = s.boards[fromPath]
+        const to = s.boards[toPath]
+        const card = from?.cards.find(c => c.id === id)
+        if (!from || !to || !card) return s
+        const moved = { ...card, list, ...(pos === undefined ? {} : { pos }) }
+        return withBoards(
+          s,
+          {
+            ...s.boards,
+            [fromPath]: { ...from, cards: from.cards.filter(c => c.id !== id) },
+            [toPath]: { ...to, cards: sortCards([...to.cards.filter(c => c.id !== id), moved]) },
+          },
+          [fromPath, toPath],
+        )
+      })
       await api.cards.move(fromPath, id, toPath, list, pos)
       if (get().openCard?.id === id) set({ openCard: null })
       if (get().boards[toPath]) await actions.loadBoard(toPath)
@@ -856,6 +901,8 @@ export const actions = {
       actions.toast(`Moved ${id} to ${target?.title ?? toPath}`)
     } catch (error) {
       actions.toast((error as Error).message, 'error')
+      if (get().boards[fromPath]) await actions.loadBoard(fromPath)
+      if (get().boards[toPath]) await actions.loadBoard(toPath)
     }
   },
 
@@ -1066,6 +1113,11 @@ export function flatten(nodes: BoardNode[]): BoardNode[] {
 
 export function findNode(nodes: BoardNode[], path: string): BoardNode | undefined {
   return flatten(nodes).find(n => n.path === path)
+}
+
+/** A child board's folder, relative to its parent board's (the name `children` gives it). */
+export function folderOf(parentPath: string, childPath: string): string {
+  return childPath.slice(parentPath.length + 1)
 }
 
 /** Whether a board is archived, itself or with a parent board. */

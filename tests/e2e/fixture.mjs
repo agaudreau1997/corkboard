@@ -11,6 +11,13 @@ export const MAIN = { path: 'moon-base', title: 'Moon base', key: 'MB' }
 export const IDEAS = { path: 'moon-base/ideas', title: 'Ideas', key: 'IDEA' }
 /** Moon base's child boards, as the side panel lists them. */
 export const CHILDREN = ['Ideas', 'Story & lore', 'Performance']
+/**
+ * A child board shown in Moon base's flow: its Places list completes its cards, so its preview
+ * starts with it folded, and it has a child board of its own, one card in its preview.
+ */
+export const STORY = { path: 'moon-base/story', title: 'Story & lore', key: 'LORE', folded: 'places' }
+export const FACTIONS = { path: 'moon-base/story/factions', title: 'Factions', key: 'FAC' }
+export const PERFORMANCE = { path: 'moon-base/performance', title: 'Performance', key: 'PERF' }
 /** A board of its own, moved to another project and deleted there. */
 export const SPARE = { path: 'old-prototype', title: 'Old prototype', key: 'OP', files: 29 }
 /** The one open card in To fix: tackled, sent to the cloud, renamed by the other machine. */
@@ -175,16 +182,19 @@ export function writeFixture(root) {
   )
 
   board(
-    { path: 'moon-base/story', title: 'Story & lore', key: 'LORE' },
+    STORY,
     [
       ['threads', 'Threads'],
       ['crew', 'Crew'],
       ['places', 'Places'],
     ],
     [...many('threads', 4, { things: IDEA_THINGS }), ...many('crew', 4, { from: 4, things: IDEA_THINGS }), ...many('places', 2, { from: 8, things: IDEA_THINGS })],
+    { flow: { done: STORY.folded } },
   )
 
-  board({ path: 'moon-base/performance', title: 'Performance', key: 'PERF' }, [['measure', 'To measure']], many('measure', 3))
+  board(FACTIONS, [['open', 'Open']], many('open', 2, { things: IDEA_THINGS }))
+
+  board(PERFORMANCE, [['measure', 'To measure']], many('measure', 3))
 
   board(
     SPARE,

@@ -34,15 +34,17 @@ import {
   type RefObject,
 } from 'react'
 import { badgeChildren, badgeClass, cardBadges } from '@shared/badges'
-import { newListId } from '@shared/boardmeta'
-import { between, freezeListColors, isDivider, listSort, reorderLists } from '@shared/cardfile'
+import { boardFlow, isListEntry, moveInFlow, newListId } from '@shared/boardmeta'
+import { between, freezeListColors, isDivider, listCompletes, listSort, reorderLists } from '@shared/cardfile'
 import { imageUrl } from '@shared/images'
 import { boardColumns, boardOrder, UNLISTED, type Columns } from '@shared/selection'
-import type { Card, CodeCommit, ListDef, LoadedBoard } from '@shared/types'
+import type { BoardNode, Card, CodeCommit, FlowEntry, ListDef, LoadedBoard } from '@shared/types'
+import { useShallow } from 'zustand/react/shallow'
 import { useGrabScroll } from '../grabScroll'
 import { cardMenu, listMenu } from '../menus'
-import { actions, api, commitsFor, listColor, NONE, useStore } from '../state'
-import { openContextMenu } from './ContextMenu'
+import { actions, api, commitsFor, findNode, folderOf, listColor, NONE, useStore } from '../state'
+import { openContextMenu, type MenuItem } from './ContextMenu'
+import { Icon } from './Icon'
 import { FaceLabels } from './Labels'
 
 const COLUMN_LIMIT = 60
@@ -51,6 +53,26 @@ const ZONE_UNLIST = 'zone:unlist'
 const ZONE_ARCHIVE = 'zone:archive'
 /** A list is dragged by its header; its sortable id is `col:<list id>`. */
 const COL = 'col:'
+/** A child board's preview is dragged by its header too: `colb:<folder>`. */
+const BCOL = 'colb:'
+/** A list of a child board's preview, among the board view's columns: `pv:<board key>\n<list id>`. */
+const PV = 'pv:'
+/** The drop target of a preview's list (its whole box, so a folded one takes a card too). */
+const PV_DROP = 'pvd:'
+
+const NO_NODES: BoardNode[] = []
+
+/** A preview list's column key. */
+function pvKey(boardPath: string, listId: string): string {
+  return `${PV}${boardPath}\n${listId}`
+}
+
+/** Where a column of the board view puts a card: a board, and a list of it (null: the ideas). */
+function columnTarget(boardPath: string, key: string): { path: string; list: string | null } {
+  if (!key.startsWith(PV)) return { path: boardPath, list: key === UNLISTED ? null : key }
+  const cut = key.indexOf('\n')
+  return { path: key.slice(PV.length, cut), list: key.slice(cut + 1) }
+}
 
 /**
  * A Shift-click on a card of the board: selects the range up to it in the board's order as shown.
@@ -58,28 +80,68 @@ const COL = 'col:'
  */
 const SelectRange = createContext<((id: string) => void) | null>(null)
 
+const isColumnId = (id: unknown) => String(id).startsWith(COL) || String(id).startsWith(BCOL)
+
 /**
- * A dragged list only meets other lists. A dragged card meets the tray's zones when the pointer
- * is inside one, otherwise the nearest card or list body.
+ * A dragged list (or preview) only meets other lists and previews. A dragged card meets the tray's
+ * zones when the pointer is inside one, otherwise the nearest card or list body.
  */
 const collision: CollisionDetection = args => {
   const isZone = (id: unknown) => String(id).startsWith('zone:')
-  const isColumn = (id: unknown) => String(id).startsWith(COL)
-  if (isColumn(args.active.id)) {
-    return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter(c => isColumn(c.id)) })
+  if (isColumnId(args.active.id)) {
+    return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter(c => isColumnId(c.id)) })
   }
   const zones = pointerWithin({ ...args, droppableContainers: args.droppableContainers.filter(c => isZone(c.id)) })
   if (zones.length) return zones
   return closestCorners({
     ...args,
-    droppableContainers: args.droppableContainers.filter(c => !isZone(c.id) && !isColumn(c.id)),
+    droppableContainers: args.droppableContainers.filter(c => !isZone(c.id) && !isColumnId(c.id)),
   })
+}
+
+/**
+ * The stretch from a child board's preview to the board itself: where the preview and its lists
+ * stood when it was clicked, for the board's lists to grow from as it opens. One at a time, and
+ * only for a moment, so a board opened later some other way doesn't play it.
+ */
+let stretch: { path: string; origin: DOMRect; lists: Map<string, DOMRect>; at: number } | null = null
+
+/** Opens a child board from its preview, its lists stretching from the preview's to their places. */
+function openFromPreview(path: string, preview: HTMLElement | null) {
+  if (preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const lists = new Map<string, DOMRect>()
+    preview.querySelectorAll<HTMLElement>(':scope > .preview-body > [data-flip]').forEach(el => lists.set(el.dataset.flip!, el.getBoundingClientRect()))
+    stretch = { path, origin: preview.getBoundingClientRect(), lists, at: performance.now() }
+  }
+  void actions.openBoard(path, 'board')
+}
+
+/** Plays the stretch on a board view that just opened, when its preview was what opened it. */
+function playStretch(path: string, scroller: HTMLElement | null) {
+  const from = stretch
+  if (!from || from.path !== path) return
+  stretch = null
+  if (!scroller || performance.now() - from.at > 1500) return
+  const duration = 480
+  const easing = 'cubic-bezier(.22,.8,.24,1)'
+  for (const el of scroller.querySelectorAll<HTMLElement>(':scope > .column, :scope > .board-preview')) {
+    const to = el.getBoundingClientRect()
+    const was = (el.dataset.list && from.lists.get(el.dataset.list)) || from.origin
+    if (!to.width || !to.height) continue
+    const shift = `translate(${was.left - to.left}px, ${was.top - to.top}px) scale(${was.width / to.width}, ${was.height / to.height})`
+    el.animate([{ transform: shift, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration, easing })
+    // Their cards come in once the lists have most of their size, rather than squeezed with them.
+    for (const body of el.querySelectorAll(':scope > .column-body, :scope > .preview-body')) {
+      body.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], { duration })
+    }
+  }
 }
 
 export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c: Card) => boolean }) {
   const commits = useStore(s => s.commits[board.path])
   const selected = useStore(s => s.selected[board.path] ?? NONE)
   const collapsed = useStore(s => s.collapsed[board.path] ?? NONE)
+  const node = useStore(s => findNode(s.tree, board.path))
   const [draft, setDraft] = useState<Columns | null>(null)
   /** The card being dragged. */
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -88,7 +150,7 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
    * the card grabbed is part of it.
    */
   const [moving, setMoving] = useState<string[]>([])
-  /** The list being dragged by its header. */
+  /** The list or preview being dragged by its header, as its sortable id. */
   const [activeColumn, setActiveColumn] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [adding, setAdding] = useState<string | null>(null)
@@ -99,8 +161,53 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
   const grab = useGrabScroll(scroller, target => target.closest('.column.collapsed') || actions.clearSelection(board.path))
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
-  const byId = useMemo(() => new Map(board.cards.map(c => [c.id, c])), [board.cards])
-  const columns = useMemo(() => boardColumns(board, matches), [board, matches])
+  useLayoutEffect(() => playStretch(board.path, scroller.current), [board.path])
+
+  // The board's flow: its lists and child boards, archived ones left out of what is shown.
+  const kids = node?.children ?? NO_NODES
+  const folders = kids.map(k => folderOf(board.path, k.path)).join('\n')
+  const flow = useMemo(() => boardFlow(board.meta, folders ? folders.split('\n') : []), [board.meta, folders])
+  const kidOf = useMemo(() => new Map(kids.map(k => [folderOf(board.path, k.path), k])), [kids, board.path])
+  const hidden = useCallback(
+    (e: FlowEntry) => (isListEntry(e) ? !!board.meta.lists.find(l => l.id === e.list)?.archived : !!kidOf.get(e.board)?.archived),
+    [board.meta.lists, kidOf],
+  )
+  const shownFlow = flow.filter(e => !hidden(e))
+  const kidPaths = shownFlow.flatMap(e => (isListEntry(e) ? [] : [kidOf.get(e.board)!.path]))
+  const kidBoards = useStore(useShallow(s => kidPaths.map(p => s.boards[p])))
+  // The child boards' lists and cards come from their own files, loaded as the board shows them.
+  const kidKeys = kidPaths.join('\n')
+  useEffect(() => {
+    for (const path of kidKeys ? kidKeys.split('\n') : []) {
+      if (!useStore.getState().boards[path]) void actions.loadBoard(path).catch(() => {})
+    }
+  }, [kidKeys])
+
+  /** The board and the child boards shown, by key: where a card is, and where it can go. */
+  const boards = useMemo(() => {
+    const out = new Map<string, LoadedBoard>([[board.path, board]])
+    for (const kid of kidBoards) if (kid) out.set(kid.path, kid)
+    return out
+  }, [board, kidBoards])
+  const byId = useMemo(() => {
+    const out = new Map<string, Card>()
+    for (const b of boards.values()) for (const c of b.cards) out.set(c.id, c)
+    return out
+  }, [boards])
+  const homeOf = useMemo(() => {
+    const out = new Map<string, string>()
+    for (const b of boards.values()) for (const c of b.cards) out.set(c.id, b.path)
+    return out
+  }, [boards])
+  const columns = useMemo(() => {
+    const cols = boardColumns(board, matches)
+    for (const kid of kidBoards) {
+      if (!kid) continue
+      const own = boardColumns(kid, matches)
+      for (const list of kid.meta.lists) cols[pvKey(kid.path, list.id)] = own[list.id]
+    }
+    return cols
+  }, [board, kidBoards, matches])
   const shown = draft ?? columns
   // The cards in the order a Shift-click's range runs: as shown, so not past a list's first 60.
   const order = useRef<string[]>([])
@@ -113,16 +220,20 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
 
   const containerOf = (cols: Columns, id: string): string | undefined => {
     if (id.startsWith('list:')) return id.slice(5)
+    if (id.startsWith(PV_DROP)) return id.slice(PV_DROP.length)
     return Object.keys(cols).find(key => cols[key].includes(id))
   }
 
   const onDragStart = (e: DragStartEvent) => {
     const id = String(e.active.id)
-    if (id.startsWith(COL)) {
-      setActiveColumn(id.slice(COL.length))
+    if (isColumnId(id)) {
+      setActiveColumn(id)
       return
     }
-    const group = selected.includes(id) ? Object.values(columns).flat().filter(c => selected.includes(c)) : [id]
+    // A card of a child board drags its own board's selection, as it would on that board.
+    const home = homeOf.get(id) ?? board.path
+    const picked = home === board.path ? selected : (useStore.getState().selected[home] ?? NONE)
+    const group = picked.includes(id) ? Object.values(columns).flat().filter(c => picked.includes(c)) : [id]
     setActiveId(id)
     setMoving(group)
     // The rest of the selection folds into the dragged card until the drop lays them out after it.
@@ -133,13 +244,13 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
   }
 
   const onDragOver = ({ active, over }: DragOverEvent) => {
-    if (!over || !draft || String(over.id).startsWith('zone:') || String(active.id).startsWith(COL)) return
+    if (!over || !draft || String(over.id).startsWith('zone:') || isColumnId(active.id)) return
     const from = containerOf(draft, String(active.id))
     const to = containerOf(draft, String(over.id))
     if (!from || !to || from === to) return
     setDraft(cols => {
       if (!cols) return cols
-      const next = { ...cols, [from]: cols[from].filter(id => id !== active.id), [to]: [...cols[to]] }
+      const next = { ...cols, [from]: cols[from].filter(id => id !== active.id), [to]: [...(cols[to] ?? [])] }
       const overIndex = next[to].indexOf(String(over.id))
       next[to].splice(overIndex < 0 ? next[to].length : overIndex, 0, String(active.id))
       return next
@@ -147,9 +258,9 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
   }
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (String(active.id).startsWith(COL)) {
+    if (isColumnId(active.id)) {
       setActiveColumn(null)
-      if (over && String(over.id).startsWith(COL)) reorderList(String(active.id).slice(COL.length), String(over.id).slice(COL.length))
+      if (over && isColumnId(over.id)) moveColumn(String(active.id), String(over.id))
       return
     }
     const cols = draft
@@ -162,12 +273,13 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
     const card = byId.get(id)
     if (!card) return
     const cards = group.map(c => byId.get(c)).filter((c): c is Card => !!c)
+    const home = (c: Card) => homeOf.get(c.id) ?? board.path
     if (over.id === ZONE_UNLIST) {
-      for (const c of cards) if (c.list !== null) void actions.updateCard(board.path, c.id, { list: null })
+      for (const c of cards) if (c.list !== null) void actions.updateCard(home(c), c.id, { list: null })
       return
     }
     if (over.id === ZONE_ARCHIVE) {
-      for (const c of cards) void actions.updateCard(board.path, c.id, { archived: true })
+      for (const c of cards) void actions.updateCard(home(c), c.id, { archived: true })
       actions.toast(cards.length > 1 ? `Archived ${cards.length} cards` : `Archived ${id}`)
       return
     }
@@ -175,26 +287,36 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
     if (!to) return
     let list = cols[to]
     const overId = String(over.id)
-    if (!overId.startsWith('list:') && list.includes(overId) && overId !== id) {
+    if (!overId.startsWith('list:') && !overId.startsWith(PV_DROP) && list.includes(overId) && overId !== id) {
       list = arrayMove(list, list.indexOf(id), list.indexOf(overId))
     }
     const index = list.indexOf(id)
-    const targetList = to === UNLISTED ? null : to
-    const sorted = targetList !== null && listSort(board.meta, board.meta.lists.find(l => l.id === targetList)) !== 'manual'
+    const target = columnTarget(board.path, to)
+    const targetBoard = boards.get(target.path)
+    if (!targetBoard) return
+    const sorted = target.list !== null && listSort(targetBoard.meta, targetBoard.meta.lists.find(l => l.id === target.list)) !== 'manual'
     if (cards.length > 1) {
-      dropGroup(cards, targetList, sorted, list, index)
+      dropGroup(cards, target, sorted, list, index)
       return
     }
-    if (card.list === targetList && columns[to]?.indexOf(id) === index) return
-    if (sorted && card.list === targetList) {
+    const stays = home(card) === target.path && card.list === target.list
+    if (stays && columns[to]?.indexOf(id) === index) return
+    if (sorted && stays) {
       // Renumbering the list to keep the drop would rewrite (and restamp) every card in it.
       actions.toast('This list sorts itself; choose Sort cards by › Manual in its menu to order it by hand')
       return
     }
     // A sorted list places a card that lands in it itself; its pos only matters if it goes manual.
-    const prev = sorted ? sortedEnd(targetList) : index > 0 ? byId.get(list[index - 1])?.pos : undefined
+    const prev = sorted ? sortedEnd(target) : index > 0 ? byId.get(list[index - 1])?.pos : undefined
     const next = sorted ? undefined : index < list.length - 1 ? byId.get(list[index + 1])?.pos : undefined
-    void actions.updateCard(board.path, id, { list: targetList, pos: between(prev, next) })
+    place(card, target, between(prev, next))
+  }
+
+  /** A card to a list of the board or of a child board: a change of its list, or a move of its file. */
+  const place = (card: Card, target: { path: string; list: string | null }, pos: number) => {
+    const from = homeOf.get(card.id) ?? board.path
+    if (from === target.path) void actions.updateCard(from, card.id, { list: target.list, pos })
+    else void actions.moveCard(from, card.id, target.path, target.list, pos)
   }
 
   /**
@@ -203,17 +325,23 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
    * in it. A sorted list takes the cards new to it at the end of its manual order and leaves the
    * ones already in it alone, as it does a single card.
    */
-  const dropGroup = (cards: Card[], targetList: string | null, sorted: boolean, list: string[], index: number) => {
-    if (sorted && targetList !== null) {
-      const arriving = cards.filter(c => c.list !== targetList)
+  const dropGroup = (
+    cards: Card[],
+    target: { path: string; list: string | null },
+    sorted: boolean,
+    list: string[],
+    index: number,
+  ) => {
+    if (sorted && target.list !== null) {
+      const arriving = cards.filter(c => c.list !== target.list || homeOf.get(c.id) !== target.path)
       if (!arriving.length) {
         actions.toast('This list sorts itself; choose Sort cards by › Manual in its menu to order it by hand')
         return
       }
-      let pos = sortedEnd(targetList)
+      let pos = sortedEnd(target)
       for (const c of arriving) {
         pos = between(pos, undefined)
-        void actions.updateCard(board.path, c.id, { list: targetList, pos })
+        place(c, target, pos)
       }
       return
     }
@@ -221,29 +349,79 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
     const next = index < list.length - 1 ? byId.get(list[index + 1])?.pos : undefined
     for (const c of cards) {
       prev = between(prev, next)
-      void actions.updateCard(board.path, c.id, { list: targetList, pos: prev })
+      place(c, target, prev)
     }
   }
 
   /** The highest pos in a list, so a card landing in a sorted one goes last in its manual order. */
-  const sortedEnd = (listId: string): number | undefined => {
-    const pos = board.cards.filter(c => c.list === listId && !c.archived).map(c => c.pos)
+  const sortedEnd = (target: { path: string; list: string | null }): number | undefined => {
+    const pos = (boards.get(target.path)?.cards ?? []).filter(c => c.list === target.list && !c.archived).map(c => c.pos)
     return pos.length ? Math.max(...pos) : undefined
   }
 
-  /** Moves a list to where another one stood (archived lists keep their places in board.json). */
-  const reorderList = (from: string, to: string) => {
-    const lists = reorderLists(board.meta.lists, from, to)
-    if (lists) void actions.setLists(board.path, lists)
+  /**
+   * Moves a list or a child board to where another one stood, archived ones keeping their places.
+   * A board with no child boards and no flow written keeps to its lists alone, as before flows.
+   */
+  const moveColumn = (from: string, to: string) => {
+    const key = (id: string) => (id.startsWith(BCOL) ? `board:${id.slice(BCOL.length)}` : `list:${id.slice(COL.length)}`)
+    if (board.meta.children === undefined && flow.every(isListEntry)) {
+      const lists = reorderLists(board.meta.lists, from.slice(COL.length), to.slice(COL.length))
+      if (lists) void actions.setLists(board.path, lists)
+      return
+    }
+    const moved = moveInFlow(flow, key(from), key(to), hidden)
+    if (moved) void actions.setFlow(board.path, moved)
   }
 
-  // Ideas get a column only when there are some: it must never appear mid-drag and shift the board.
-  const lists: (ListDef & { unlisted?: boolean })[] = [
-    ...(columns[UNLISTED].length ? [{ id: UNLISTED, title: 'Map only (ideas)', unlisted: true }] : []),
-    ...board.meta.lists.filter(l => !l.archived),
-  ]
-  const columnIds = lists.filter(l => !l.unlisted).map(l => `${COL}${l.id}`)
-  const draggedList = activeColumn ? lists.find(l => l.id === activeColumn) : undefined
+  const listOf = new Map(board.meta.lists.map(l => [l.id, l]))
+  const columnIds = shownFlow.map(e => (isListEntry(e) ? `${COL}${e.list}` : `${BCOL}${e.board}`))
+  const draggedList = activeColumn?.startsWith(COL) ? listOf.get(activeColumn.slice(COL.length)) : undefined
+  const draggedKid = activeColumn?.startsWith(BCOL) ? kidOf.get(activeColumn.slice(BCOL.length)) : undefined
+  const draggedHome = activeId ? boards.get(homeOf.get(activeId) ?? board.path) : undefined
+
+  const renderList = (list: ListDef & { unlisted?: boolean }) => {
+    const ids = shown[list.id] ?? []
+    if (collapsed.includes(list.id) && !activeId) {
+      return (
+        <CollapsedColumn
+          key={list.id}
+          board={board}
+          list={list}
+          count={ids.length}
+          color={listColor(board, list.unlisted ? null : list.id)}
+        />
+      )
+    }
+    const limited = ids.length > COLUMN_LIMIT && !expanded.has(list.id) && !activeId
+    const visible = limited ? ids.slice(0, COLUMN_LIMIT) : ids
+    const ColumnKind = list.unlisted ? Column : SortableColumn
+    return (
+      <ColumnKind
+        key={list.id}
+        board={board}
+        list={list}
+        ids={ids}
+        color={listColor(board, list.unlisted ? null : list.id)}
+        adding={adding === list.id}
+        setAdding={on => setAdding(on ? list.id : null)}
+        renaming={renaming === list.id}
+        setRenaming={on => setRenaming(on ? list.id : null)}
+      >
+        <SortableContext items={visible} strategy={verticalListSortingStrategy}>
+          {visible.map(id => {
+            const card = byId.get(id)
+            return card ? <SortableCard key={id} board={board} card={card} commits={commits} selected={selected.includes(id)} /> : null
+          })}
+        </SortableContext>
+        {limited && (
+          <button className="show-more" onClick={() => setExpanded(s => new Set(s).add(list.id))}>
+            Show all {ids.length}
+          </button>
+        )}
+      </ColumnKind>
+    )
+  }
 
   return (
     <SelectRange.Provider value={selectRange}>
@@ -260,61 +438,33 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
       >
         <div className="kanban-wrap">
           <div className={`kanban${grab.grabbing ? ' grabbing' : ''}`} ref={scroller} {...grab.handlers}>
+            {/* Ideas get a column only when there are some: it must never appear mid-drag and shift the board. */}
+            {columns[UNLISTED].length > 0 && renderList({ id: UNLISTED, title: 'Map only (ideas)', unlisted: true })}
             <SortableContext items={columnIds} strategy={horizontalListSortingStrategy}>
-            {lists.map(list => {
-              const ids = shown[list.id] ?? []
-              if (collapsed.includes(list.id) && !activeId) {
+              {shownFlow.map(entry => {
+                if (isListEntry(entry)) return renderList(listOf.get(entry.list)!)
+                const kid = kidOf.get(entry.board)!
                 return (
-                  <CollapsedColumn
-                    key={list.id}
-                    board={board}
-                    list={list}
-                    count={ids.length}
-                    color={listColor(board, list.unlisted ? null : list.id)}
+                  <BoardPreview
+                    key={kid.path}
+                    node={kid}
+                    folder={entry.board}
+                    board={boards.get(kid.path)}
+                    columns={shown}
+                    dragging={!!activeId}
                   />
                 )
-              }
-              const limited = ids.length > COLUMN_LIMIT && !expanded.has(list.id) && !activeId
-              const visible = limited ? ids.slice(0, COLUMN_LIMIT) : ids
-              const ColumnKind = list.unlisted ? Column : SortableColumn
-              return (
-                <ColumnKind
-                  key={list.id}
-                  board={board}
-                  list={list}
-                  ids={ids}
-                  color={listColor(board, list.unlisted ? null : list.id)}
-                  adding={adding === list.id}
-                  setAdding={on => setAdding(on ? list.id : null)}
-                  renaming={renaming === list.id}
-                  setRenaming={on => setRenaming(on ? list.id : null)}
-                >
-                  <SortableContext items={visible} strategy={verticalListSortingStrategy}>
-                    {visible.map(id => {
-                      const card = byId.get(id)
-                      return card ? (
-                        <SortableCard key={id} board={board} card={card} commits={commits} selected={selected.includes(id)} />
-                      ) : null
-                    })}
-                  </SortableContext>
-                  {limited && (
-                    <button className="show-more" onClick={() => setExpanded(s => new Set(s).add(list.id))}>
-                      Show all {ids.length}
-                    </button>
-                  )}
-                </ColumnKind>
-              )
-            })}
+              })}
             </SortableContext>
-            <AddListColumn board={board} />
+            <AddListColumn board={board} flow={flow} />
           </div>
           <BoardScrollbar scroller={scroller} />
           <DragTray active={!!activeId} />
         </div>
         <DragOverlay dropAnimation={null}>
-          {activeId && byId.get(activeId) ? (
+          {activeId && byId.get(activeId) && draggedHome ? (
             <div className={moving.length > 1 ? 'drag-stack' : undefined}>
-              <CardFace board={board} card={byId.get(activeId)!} commits={commits} selected={false} dragging />
+              <CardFace board={draggedHome} card={byId.get(activeId)!} commits={commits} selected={false} dragging mini={draggedHome !== board} />
               {moving.length > 1 && <span className="drag-count">{moving.length}</span>}
             </div>
           ) : draggedList ? (
@@ -323,11 +473,233 @@ export function KanbanView({ board, matches }: { board: LoadedBoard; matches: (c
               color={listColor(board, draggedList.id)}
               cards={(columns[draggedList.id] ?? []).map(id => byId.get(id)).filter((c): c is Card => !!c)}
             />
+          ) : draggedKid ? (
+            <div className="board-preview column-preview">
+              <div className="preview-head">
+                <span className="preview-open">
+                  <Icon name="board" className="preview-icon" />
+                  <span className="preview-title">{draggedKid.title}</span>
+                </span>
+              </div>
+            </div>
           ) : null}
         </DragOverlay>
       </DndContext>
     </SelectRange.Provider>
   )
+}
+
+/**
+ * A child board in its parent's flow: its lists stacked, each folding by its caret (one that
+ * completes its cards starts folded), with its cards as they look on the board, only narrower:
+ * they open, select, drag and take right-clicks as on the board. A child's child is one card for
+ * the board. The header opens the board, its lists stretching from here to their places, and
+ * drags the preview along the flow.
+ */
+function BoardPreview({
+  node,
+  folder,
+  board,
+  columns,
+  dragging,
+}: {
+  node: BoardNode
+  folder: string
+  board: LoadedBoard | undefined
+  columns: Columns
+  dragging: boolean
+}) {
+  const { setNodeRef, setActivatorNodeRef, listeners, attributes, transform, transition, isDragging } = useSortable({
+    id: `${BCOL}${folder}`,
+  })
+  const box = useRef<HTMLElement | null>(null)
+  const selected = useStore(s => s.selected[node.path] ?? NONE)
+  const commits = useStore(s => s.commits[node.path])
+  const folds = useStore(s => s.folds[node.path])
+  const [adding, setAdding] = useState<string | null>(null)
+  const grandkids = node.children
+  const flow = useMemo(
+    () => (board ? boardFlow(board.meta, grandkids.map(k => folderOf(node.path, k.path))) : []),
+    [board, grandkids, node.path],
+  )
+  const lists = new Map((board?.meta.lists ?? []).map(l => [l.id, l]))
+  const grandkidOf = new Map(grandkids.map(k => [folderOf(node.path, k.path), k]))
+  const shownFlow = flow.filter(e => (isListEntry(e) ? !lists.get(e.list)?.archived : !grandkidOf.get(e.board)?.archived))
+  const folded = (listId: string) => folds?.[listId] ?? (board ? listCompletes(board.meta, listId) : false)
+  const dividers = new Set((board?.cards ?? []).filter(isDivider).map(c => c.id))
+  // A Shift-click selects among the child board's cards as the preview shows them.
+  const order = useRef<string[]>([])
+  order.current = shownFlow.flatMap(e =>
+    isListEntry(e) && !folded(e.list) ? (columns[pvKey(node.path, e.list)] ?? []).filter(id => !dividers.has(id)) : [],
+  )
+  const selectRange = useCallback((id: string) => actions.selectRange(node.path, order.current, id), [node.path])
+  const count = board ? board.cards.filter(c => !c.archived && !isDivider(c) && c.list !== null).length : node.cardCount
+  const open = () => openFromPreview(node.path, box.current)
+  const menu = (e: React.MouseEvent) => openContextMenu(e, previewMenu(node))
+  const byId = new Map((board?.cards ?? []).map(c => [c.id, c]))
+
+  return (
+    <section
+      ref={el => {
+        setNodeRef(el)
+        box.current = el
+      }}
+      className={`board-preview${isDragging ? ' lifted' : ''}`}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      data-board={node.path}
+    >
+      <div
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        className="preview-head"
+        title="Drag to move the board along the flow"
+        onContextMenu={menu}
+      >
+        <button className="preview-open" title={`Open ${node.title}`} onClick={open}>
+          <Icon name="board" className="preview-icon" />
+          <span className="preview-title">{node.title}</span>
+          <span className="preview-key">{node.key}</span>
+          <span className="column-count">{count}</span>
+        </button>
+        <button className="icon-button small column-menu" aria-label={`${node.title} actions`} onClick={menu}>
+          ⋯
+        </button>
+      </div>
+      <SelectRange.Provider value={selectRange}>
+        <div className="preview-body">
+          {!board && <div className="muted small preview-loading">Loading…</div>}
+          {board &&
+            shownFlow.map(entry => {
+              if (!isListEntry(entry)) {
+                const kid = grandkidOf.get(entry.board)!
+                return <BoardCard key={kid.path} node={kid} />
+              }
+              const list = lists.get(entry.list)!
+              const ids = columns[pvKey(node.path, list.id)] ?? []
+              return (
+                <PreviewList
+                  key={list.id}
+                  board={board}
+                  list={list}
+                  ids={ids}
+                  folded={folded(list.id)}
+                  dragging={dragging}
+                  adding={adding === list.id}
+                  setAdding={on => setAdding(on ? list.id : null)}
+                  onOpen={open}
+                >
+                  <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+                    {ids.map(id => {
+                      const card = byId.get(id)
+                      return card ? (
+                        <SortableCard key={id} board={board} card={card} commits={commits} selected={selected.includes(id)} mini />
+                      ) : null
+                    })}
+                  </SortableContext>
+                </PreviewList>
+              )
+            })}
+        </div>
+      </SelectRange.Provider>
+    </section>
+  )
+}
+
+/** One list of a child board's preview: its caret folds it, its title opens the board. */
+function PreviewList({
+  board,
+  list,
+  ids,
+  folded,
+  dragging,
+  adding,
+  setAdding,
+  onOpen,
+  children,
+}: {
+  board: LoadedBoard
+  list: ListDef
+  ids: string[]
+  folded: boolean
+  dragging: boolean
+  adding: boolean
+  setAdding: (on: boolean) => void
+  onOpen: () => void
+  children: React.ReactNode
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: `${PV_DROP}${pvKey(board.path, list.id)}` })
+  const work = ids.filter(id => {
+    const card = board.cards.find(c => c.id === id)
+    return card && !isDivider(card)
+  })
+  const menu = (e: React.MouseEvent) => openContextMenu(e, listMenu(board, list, { addCard: () => setAdding(true), rename: onOpen }))
+  // Folded, it still takes a card dropped on it, and shows it there while it is over it.
+  const open = !folded || (dragging && isOver)
+  return (
+    <div ref={setNodeRef} className={`preview-list${isOver ? ' over' : ''}${folded ? ' folded' : ''}`} data-flip={list.id} data-list={list.id}>
+      <div className="preview-list-head" style={{ borderLeftColor: listColor(board, list.id) }} onContextMenu={menu}>
+        <button
+          className="preview-fold"
+          aria-expanded={!folded}
+          aria-label={`${folded ? 'Unfold' : 'Fold'} ${list.title}`}
+          onClick={() => actions.setFold(board.path, list.id, !folded)}
+        >
+          <Icon name="chevron-right" />
+        </button>
+        <button className="preview-list-title" title={`Open ${board.meta.title}`} onClick={onOpen}>
+          {list.title}
+        </button>
+        <span className="column-count">{work.length}</span>
+      </div>
+      {open && ids.length > 0 && <div className="preview-cards">{children}</div>}
+      {adding && <AddCard board={board} listId={list.id} onDone={() => setAdding(false)} />}
+    </div>
+  )
+}
+
+/** A child's child, in its parent's preview: its title and size; a click opens it. */
+function BoardCard({ node }: { node: BoardNode }) {
+  const lists = node.lists.filter(l => !l.archived).length
+  return (
+    <button
+      className="board-card"
+      data-board={node.path}
+      title={`Open ${node.title}`}
+      onClick={() => void actions.openBoard(node.path, 'board')}
+      onContextMenu={e => openContextMenu(e, previewMenu(node))}
+    >
+      <span className="board-card-title">
+        <Icon name="board" className="preview-icon" />
+        <span>{node.title}</span>
+      </span>
+      <span className="board-card-size">
+        {lists} list{lists === 1 ? '' : 's'} · {node.cardCount} card{node.cardCount === 1 ? '' : 's'}
+      </span>
+    </button>
+  )
+}
+
+/** A child board's menu, on its preview or its card. */
+function previewMenu(node: BoardNode): MenuItem[] {
+  return [
+    { heading: node.title },
+    { label: 'Open', onSelect: () => void actions.openBoard(node.path, 'board') },
+    { label: 'Open map', onSelect: () => void actions.openBoard(node.path, 'map') },
+    { label: 'Open table', onSelect: () => void actions.openBoard(node.path, 'table') },
+    'separator',
+    { label: 'New board inside…', onSelect: () => actions.setModal({ kind: 'newBoard', parent: node.path }) },
+    {
+      label: 'Board settings…',
+      onSelect: async () => {
+        if (!useStore.getState().boards[node.path]) await actions.loadBoard(node.path)
+        actions.setModal({ kind: 'settings', path: node.path })
+      },
+    },
+    { label: 'Copy key', hint: node.key, onSelect: () => actions.copy(node.key) },
+    'separator',
+    { label: 'Archive board', hint: 'it leaves the flow', danger: true, onSelect: () => void actions.archiveBoard(node.path, true) },
+  ]
 }
 
 /**
@@ -606,7 +978,11 @@ function RenameList({ board, list, onDone }: { board: LoadedBoard; list: ListDef
   )
 }
 
-function AddListColumn({ board }: { board: LoadedBoard }) {
+/**
+ * The end of the flow: a new list, or a new child board. Either goes at the end, after the child
+ * boards too; a list added by an older build goes after the last list instead.
+ */
+function AddListColumn({ board, flow }: { board: LoadedBoard; flow: FlowEntry[] }) {
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
   const ref = useRef<HTMLDivElement>(null)
@@ -621,7 +997,8 @@ function AddListColumn({ board }: { board: LoadedBoard }) {
     setTitle('')
     // Its colour is written down with it, so later moves never change it.
     const lists = freezeListColors([...board.meta.lists, { id, title: text }])
-    await api.boards.updateMeta(board.path, { lists })
+    const boards = board.meta.children !== undefined || !flow.every(isListEntry)
+    await api.boards.updateMeta(board.path, boards ? { lists, children: [...flow, { list: id }] } : { lists })
     await actions.loadBoard(board.path)
   }
 
@@ -645,9 +1022,18 @@ function AddListColumn({ board }: { board: LoadedBoard }) {
           />
         </div>
       ) : (
-        <button className="add-list-button" onClick={() => setOpen(true)}>
-          + Add a list
-        </button>
+        <>
+          <button className="add-list-button" onClick={() => setOpen(true)}>
+            + Add a list
+          </button>
+          <button
+            className="add-list-button add-board-button"
+            title="A child board: it shows here, among the lists"
+            onClick={() => actions.setModal({ kind: 'newBoard', parent: board.path })}
+          >
+            + Add a board
+          </button>
+        </>
       )}
     </div>
   )
@@ -693,6 +1079,8 @@ const SortableCard = memo(function SortableCard(props: {
   card: Card
   commits: CodeCommit[] | undefined
   selected: boolean
+  /** On a child board's preview: the same face, narrower. */
+  mini?: boolean
 }) {
   const [renaming, setRenaming] = useState(false)
   // Not draggable while its title is being edited, so selecting text in the field moves nothing.
@@ -766,6 +1154,7 @@ export function CardFace({
   commits,
   selected,
   dragging,
+  mini,
   renaming,
   setRenaming,
 }: {
@@ -774,6 +1163,7 @@ export function CardFace({
   commits: CodeCommit[] | undefined
   selected: boolean
   dragging?: boolean
+  mini?: boolean
   renaming?: boolean
   setRenaming?: (on: boolean) => void
 }) {
@@ -795,7 +1185,7 @@ export function CardFace({
   const badges = cardBadges(card, board, { commits: commitsFor(commits, card).length })
   return (
     <div
-      className={`card${selected ? ' selected' : ''}${open ? ' open' : ''}${dragging ? ' dragging' : ''}${card.complete ? ' complete' : ''}${renaming ? ' renaming' : ''}`}
+      className={`card${mini ? ' mini' : ''}${selected ? ' selected' : ''}${open ? ' open' : ''}${dragging ? ' dragging' : ''}${card.complete ? ' complete' : ''}${renaming ? ' renaming' : ''}`}
       data-card={card.id}
       // Shift-click selects a range: without this the browser would select the text across it.
       onMouseDown={e => e.shiftKey && e.preventDefault()}

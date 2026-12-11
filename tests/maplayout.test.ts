@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   AREA_HEAD,
+  AREA_MIN_H,
+  AREA_MIN_W,
   AREA_PAD,
   areaAt,
   estimateHeight,
   fitArea,
   growArea,
   layoutArea,
+  layoutNested,
   NODE_W,
   resolveLayout,
 } from '@shared/maplayout'
@@ -112,5 +115,45 @@ describe('backdrop layout', () => {
     const map = { nodes: { 'G-1': { x: 1000, y: 50 } }, areas: { todo: { x: 0, y: 0, w: 300, h: 400 } } }
     const { areas } = resolveLayout(map, lists, cards(1))
     expect(areas.doing.x).toBeGreaterThan(areas.todo.x + areas.todo.w)
+  })
+})
+
+describe('child boards on the map', () => {
+  it('nests a child board’s lists and its own child boards inside its backdrop, in its flow', () => {
+    const cards = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ id: `C-${from + i}`, title: 'A card' }))
+    const laid = layoutNested(
+      {
+        path: 'p:a/qa',
+        flow: [
+          { list: 'todo', cards: cards(3) },
+          { board: { path: 'p:a/qa/deep', flow: [{ list: 'x', cards: cards(1, 10) }] } },
+          { list: 'done', cards: [] },
+        ],
+      },
+      100,
+      50,
+    )
+    const qa = laid.boards['p:a/qa']
+    const deep = laid.boards['p:a/qa/deep']
+    const todo = laid.lists['p:a/qa\ntodo']
+    const done = laid.lists['p:a/qa\ndone']
+    const x = laid.lists['p:a/qa/deep\nx']
+    expect(qa).toMatchObject({ x: 100, y: 50 })
+    // Left to right in the flow, each inside the one that holds it.
+    expect(todo.x).toBeLessThan(deep.x)
+    expect(deep.x).toBeLessThan(done.x)
+    const inside = (a: { x: number; y: number; w: number; h: number }, b: typeof a) =>
+      a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
+    for (const area of [todo, deep, done]) expect(inside(area, qa)).toBe(true)
+    expect(inside(x, deep)).toBe(true)
+    for (const id of ['C-0', 'C-1', 'C-2']) expect(inside({ ...laid.nodes[id], w: NODE_W, h: 10 }, todo)).toBe(true)
+    expect(inside({ ...laid.nodes['C-10'], w: NODE_W, h: 10 }, x)).toBe(true)
+    expect(done.h).toBe(AREA_MIN_H)
+  })
+
+  it('gives an empty child board a backdrop of its own', () => {
+    const laid = layoutNested({ path: 'p:e', flow: [] }, 0, 0)
+    expect(laid.boards['p:e'].w).toBeGreaterThanOrEqual(AREA_MIN_W)
+    expect(laid.boards['p:e'].h).toBeGreaterThanOrEqual(AREA_MIN_H)
   })
 })

@@ -18,7 +18,24 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
-import { CHILDREN, COMMITTED, IDEAS, KEYED, LABELS, MAIN, ORDERED, SPARE, TO_FIX, UNKEYED, WORK, writeFixture, writeWorkFixture } from './fixture.mjs'
+import {
+  CHILDREN,
+  COMMITTED,
+  FACTIONS,
+  IDEAS,
+  KEYED,
+  LABELS,
+  MAIN,
+  ORDERED,
+  PERFORMANCE,
+  SPARE,
+  STORY,
+  TO_FIX,
+  UNKEYED,
+  WORK,
+  writeFixture,
+  writeWorkFixture,
+} from './fixture.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const appDir = path.resolve(here, '../..')
@@ -526,6 +543,124 @@ try {
   await page.locator('.kanban').evaluate(el => (el.scrollLeft = 0))
   await page.setViewportSize({ width: 1500, height: 940 }).catch(() => {})
   await shot('01-kanban')
+
+  // ---- child boards in the flow: a preview of each among the lists ----
+  const flowOrder = () =>
+    page.locator('.kanban > .column[data-list], .kanban > .board-preview').evaluateAll(els => els.map(e => e.dataset.list ?? `@${e.dataset.board}`))
+  await page.locator('.kanban > .board-preview').first().waitFor()
+  const flowAtStart = await flowOrder()
+  const lastList = flowAtStart.findLastIndex(k => !k.startsWith('@'))
+  const previewKeys = flowAtStart.filter(k => k.startsWith('@'))
+  check(
+    previewKeys.length === CHILDREN.length && flowAtStart.findIndex(k => k.startsWith('@')) > lastList,
+    `with no flow in board.json, the child boards come after the lists (${flowAtStart.join(', ')})`,
+  )
+  const story = page.locator(`.board-preview[data-board$=":${STORY.path}"]`)
+  const storyLists = await story.locator('.preview-list').evaluateAll(els => els.map(e => e.dataset.list))
+  check(storyLists.join() === 'threads,crew,places', `a preview stacks its board's lists (${storyLists.join(', ')})`)
+  const places = story.locator(`.preview-list[data-list="${STORY.folded}"]`)
+  check(
+    (await places.getAttribute('class')).includes('folded') && (await places.locator('.card').count()) === 0,
+    'the list that completes its cards starts folded',
+  )
+  check((await story.locator('.preview-list[data-list="threads"] .card.mini').count()) === 4, "the others show their cards, as cards, narrower")
+  const storyFace = await story.locator('.preview-list[data-list="threads"] .card').first().evaluate(el => ({
+    id: !!el.querySelector('.card-id'),
+    width: el.getBoundingClientRect().width,
+  }))
+  const boardFace = await page.locator('.column[data-list="todo"] .card').first().evaluate(el => el.getBoundingClientRect().width)
+  check(storyFace.id && storyFace.width < boardFace, `a preview's card has the board's face, narrower (${Math.round(storyFace.width)} < ${Math.round(boardFace)} px)`)
+  await places.locator('.preview-fold').click()
+  check(!!(await until(async () => (await places.locator('.card').count()) === 2)), 'its caret unfolds it')
+  await story.scrollIntoViewIfNeeded()
+  await shot('01-flow')
+  const factions = story.locator('.board-card')
+  check(
+    (await factions.count()) === 1 && (await factions.textContent()).includes(FACTIONS.title) && (await factions.textContent()).includes('1 list · 2 cards'),
+    `a child's child is one card: its title, lists and cards (${await factions.textContent()})`,
+  )
+
+  // A card dragged out of a preview's list into one of the board's, and back into another list of
+  // the preview: its file moves between the boards' folders each time.
+  const loreCard = `${STORY.key}-1`
+  const dragTo = async (from, to) => {
+    await from.scrollIntoViewIfNeeded()
+    const a = await from.boundingBox()
+    await page.mouse.move(a.x + 30, a.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(a.x + 40, a.y + 20, { steps: 4 })
+    await to.scrollIntoViewIfNeeded()
+    const b = await to.boundingBox()
+    await page.mouse.move(b.x + 40, b.y + b.height / 2, { steps: 20 })
+    await sleep(100)
+    await page.mouse.up()
+    await sleep(150)
+  }
+  const nextUp = page.locator('.column[data-list="next"] .column-body')
+  await dragTo(story.locator(`.card[data-card="${loreCard}"]`), nextUp)
+  const outOf = await until(() => {
+    const file = path.join(root, MAIN.path, 'cards', `${loreCard}.md`)
+    return existsSync(file) && readFileSync(file, 'utf8').includes('list: next')
+  })
+  check(outOf && !existsSync(path.join(root, STORY.path, 'cards', `${loreCard}.md`)), `a card dragged out of the preview moves to the board (${loreCard} into Next up)`)
+  check(!!(await until(async () => (await nextUp.locator(`.card[data-card="${loreCard}"]`).count()) === 1)), 'and shows in its list')
+  await dragTo(nextUp.locator(`.card[data-card="${loreCard}"]`), story.locator('.preview-list[data-list="crew"]'))
+  const into = await until(() => {
+    const file = path.join(root, STORY.path, 'cards', `${loreCard}.md`)
+    return existsSync(file) && readFileSync(file, 'utf8').includes('list: crew')
+  })
+  check(into && !existsSync(path.join(root, MAIN.path, 'cards', `${loreCard}.md`)), `a card dragged into a preview's list moves to that board and list (${loreCard} into Crew)`)
+  check(!!(await until(async () => (await story.locator(`.preview-list[data-list="crew"] .card[data-card="${loreCard}"]`).count()) === 1)), 'and shows there')
+
+  // A preview dragged by its header moves along the flow: board.json gets `children`, its lists
+  // still written in the flow's order for an older build.
+  const performance = page.locator(`.board-preview[data-board$=":${PERFORMANCE.path}"]`)
+  const thoughtsHead = page.locator('.column[data-list="thoughts"] .column-head')
+  await performance.locator('.preview-head').scrollIntoViewIfNeeded()
+  const ph = await performance.locator('.preview-head').boundingBox()
+  await page.mouse.move(ph.x + ph.width - 30, ph.y + ph.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(ph.x + ph.width - 40, ph.y + 20, { steps: 4 })
+  const th = await thoughtsHead.boundingBox()
+  await page.mouse.move(th.x + 10, th.y + 20, { steps: 20 })
+  await sleep(150)
+  await page.mouse.up()
+  await sleep(150)
+  const mainBoardJson = () => JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8'))
+  const children = await until(() => {
+    const keys = (mainBoardJson().children ?? []).map(e => e.list ?? `board:${e.board}`)
+    return keys.indexOf('board:performance') >= 0 && keys.indexOf('board:performance') < keys.indexOf('thoughts') ? keys : null
+  })
+  check(!!children, `dragging a preview's header before a list writes the flow (${children?.join(', ')})`)
+  const lists = mainBoardJson().lists.map(l => l.id)
+  check(lists.join() === children?.filter(k => !k.startsWith('board:')).join(), `and lists in its order (${lists.join(', ')})`)
+  const flowNow = await flowOrder()
+  check(flowNow.findIndex(k => k.endsWith(`:${PERFORMANCE.path}`)) < flowNow.indexOf('thoughts'), `and the board shows it (${flowNow.join(', ')})`)
+
+  // The header opens the board, its lists stretching from the preview's to their places.
+  await story.locator('.preview-open').click()
+  check(!!(await until(async () => ((await page.locator('.tab.active').getAttribute('title')) ?? '').endsWith(`:${STORY.path}`))), "a click on a preview's header opens its board")
+  const stretched = await page.locator('.kanban > .column').first().evaluate(el => el.getAnimations().length)
+  check(stretched > 0, `its lists stretch into place (${stretched} animation)`)
+  const storyColumns = await page.locator('.kanban > .column[data-list]').evaluateAll(els => els.map(e => e.dataset.list))
+  check(storyColumns.join() === 'threads,crew,places', `the board shows its lists (${storyColumns.join(', ')})`)
+  check((await page.locator('.kanban > .board-preview .board-card').count()) === 0 && (await page.locator(`.kanban > .board-preview[data-board$=":${FACTIONS.path}"]`).count()) === 1, 'its own child board is a preview there')
+
+  // Its table lists its cards and its child board's, with a filter for the boards.
+  await page.getByRole('tab', { name: 'Table', exact: true }).click()
+  await page.locator('.table-view tbody tr').first().waitFor()
+  const tableIds = await page.locator('.table-view tbody tr').evaluateAll(rows => rows.map(r => r.dataset.card))
+  check(tableIds.some(id => id.startsWith(`${FACTIONS.key}-`)) && tableIds.some(id => id.startsWith(`${STORY.key}-`)), `the table lists the board's cards and its child board's (${tableIds.length})`)
+  await page.locator('.table-boards').getByRole('button', { name: FACTIONS.title }).click()
+  const onlyFactions = await page.locator('.table-view tbody tr').evaluateAll(rows => rows.map(r => r.dataset.card))
+  check(onlyFactions.length === 2 && onlyFactions.every(id => id.startsWith(`${FACTIONS.key}-`)), `the board filter lists one board's cards (${onlyFactions.join(', ')})`)
+  // Its map nests the child board as a backdrop.
+  await page.getByRole('tab', { name: 'Map', exact: true }).click()
+  check(!!(await until(async () => (await page.locator(`.map-board[data-board$=":${FACTIONS.path}"]`).count()) === 1)), 'the map nests the child board as a backdrop')
+  check(!!(await until(async () => (await page.locator('.map-node', { hasText: `${FACTIONS.key}-1` }).count()) === 1)), 'with its cards in it')
+  await page.getByRole('tab', { name: 'Board', exact: true }).click()
+  await projectRow.click()
+  await page.locator('.kanban > .board-preview').first().waitFor()
 
   // Another board of the project, map view: one tab per project is on to begin with, so it takes
   // the project's tab.
@@ -1247,7 +1382,7 @@ try {
   // Shift-click selects a range in the board's order as shown (lists left to right, collapsed
   // ones and dividers left out), here from the card open in the drawer, into the next list.
   const rangeCards = await page
-    .locator('.kanban .card[data-card]')
+    .locator('.kanban .column .card[data-card]')
     .evaluateAll(els => els.map(e => ({ id: e.dataset.card, list: e.closest('.column').dataset.list })))
   const rangeFrom = rangeCards.findIndex(c => c.id === openId)
   const rangeTo = rangeCards.findIndex((c, i) => i > rangeFrom && c.list !== rangeCards[rangeFrom].list) + 1
@@ -3024,8 +3159,10 @@ try {
   const viewTh = await page.locator('.table-view th').first().evaluate(th => ({ wrap: getComputedStyle(th).whiteSpace, position: getComputedStyle(th).position }))
   check(viewTh.wrap === 'nowrap' && viewTh.position === 'sticky', `the Table view's headers keep their own rules (${JSON.stringify(viewTh)})`)
   await shot('07-table')
-  // Shift-click selects the rows from the last one Ctrl-clicked, as sorted.
+  // Shift-click selects the rows from the last one Ctrl-clicked, as sorted: among one board's, as a
+  // selection is a board's, so the child boards' cards are filtered out first.
   if (await page.locator('.drawer').count()) await page.locator('.drawer').getByRole('button', { name: 'Close', exact: true }).click()
+  await page.locator('.table-boards').getByRole('button', { name: MAIN.title, exact: true }).click()
   const tableRows = page.locator('.table-view tbody tr')
   const tableRangeIds = await tableRows.evaluateAll(rows => rows.slice(1, 5).map(r => r.querySelector('td').textContent))
   await tableRows.nth(1).click({ modifiers: ['ControlOrMeta'] })

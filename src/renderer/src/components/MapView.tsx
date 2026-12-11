@@ -23,25 +23,33 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { boardFlow, isListEntry } from '@shared/boardmeta'
 import { isDivider } from '@shared/cardfile'
 import {
+  AREA_GAP,
   AREA_MIN_H,
   AREA_MIN_W,
   areaAt,
   estimateHeight,
   fitArea,
   layoutArea,
+  layoutNested,
   NODE_W,
   resolveLayout,
+  type NestedBoard,
+  type NestedLayout,
 } from '@shared/maplayout'
-import type { BoardMap, Card, LoadedBoard, MapArea, MapNodePos } from '@shared/types'
+import type { BoardMap, BoardNode, Card, LoadedBoard, MapArea, MapNodePos } from '@shared/types'
 import type { CardChange } from '@shared/mapundo'
 import { cardMenu } from '../menus'
 import { recordStep, redoMap, undoMap } from '../mapUndo'
-import { actions, api, listColor, NONE, useStore } from '../state'
+import { actions, api, findNode, flatten, folderOf, listColor, NONE, useStore } from '../state'
 import { openContextMenu, type MenuItem } from './ContextMenu'
+import { Icon } from './Icon'
 
-type CardNodeData = { card: Card; color: string; listTitle: string; selectedForTackle: boolean }
+/** `home`: the child board a card is on, when it isn't the map's own board's. */
+type CardNodeData = { card: Card; color: string; listTitle: string; selectedForTackle: boolean; home?: string }
 type AreaNodeData = {
   listId: string
   title: string
@@ -51,9 +59,21 @@ type AreaNodeData = {
   onMenu: (e: React.MouseEvent) => void
   onResizeEnd: (area: MapArea) => void
 }
+/** A child board's backdrop, or one of its lists', nested in the parent's map where it is laid out. */
+type NestNodeData = { kind: 'board' | 'list'; path: string; title: string; key?: string; color: string; count: number }
 type CardNode = Node<CardNodeData, 'card'>
 type AreaNode = Node<AreaNodeData, 'area'>
-type MapNode = CardNode | AreaNode
+type NestNode = Node<NestNodeData, 'nest'>
+type MapNode = CardNode | AreaNode | NestNode
+
+const NO_NODES: BoardNode[] = []
+
+/** The child boards a board's map nests, in its flow, archived ones left out. */
+function flowKids(board: LoadedBoard, node: BoardNode | undefined): BoardNode[] {
+  const kids = (node?.children ?? NO_NODES).filter(k => !k.archived)
+  const of = new Map(kids.map(k => [folderOf(board.path, k.path), k]))
+  return boardFlow(board.meta, [...of.keys()]).flatMap(e => (isListEntry(e) ? [] : [of.get(e.board)!]))
+}
 
 /** A card being written on the map: where its input sits, and what it joins and links. */
 type Draft = { screen: { x: number; y: number }; at: MapNodePos; list: string | null; linkFrom?: string }
@@ -94,6 +114,47 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
     [board.cards, matches, showUnlisted, shownLists],
   )
   const layout = useMemo(() => resolveLayout(board.map, shownLists, visible), [board.map, shownLists, visible])
+
+  // The child boards, nested as backdrops to the right of the board's own lists, however deep:
+  // their cards open, select and take right-clicks on their own boards, and stay where laid out.
+  const node = useStore(s => findNode(s.tree, board.path))
+  const nested = useMemo(() => flatten((node?.children ?? NO_NODES).filter(k => !k.archived)).filter(k => !k.archived), [node])
+  const nestedKeys = nested.map(n => n.path).join('\n')
+  const nestedBoards = useStore(useShallow(s => nested.map(n => s.boards[n.path])))
+  useEffect(() => {
+    for (const path of nestedKeys ? nestedKeys.split('\n') : []) {
+      if (!useStore.getState().boards[path]) void actions.loadBoard(path).catch(() => {})
+    }
+  }, [nestedKeys])
+  const nest = useMemo(() => {
+    const loaded = new Map(nestedBoards.filter((b): b is LoadedBoard => !!b).map(b => [b.path, b]))
+    const cards: { card: Card; home: LoadedBoard }[] = []
+    const shape = (kid: BoardNode): NestedBoard => {
+      const b = loaded.get(kid.path)
+      if (!b) return { path: kid.path, flow: [] }
+      const lists = new Map(b.meta.lists.map(l => [l.id, l]))
+      const kids = new Map(flowKids(b, kid).map(k => [folderOf(b.path, k.path), k]))
+      return {
+        path: b.path,
+        flow: boardFlow(b.meta, [...kids.keys()]).flatMap((e): NestedBoard['flow'] => {
+          if (!isListEntry(e)) return kids.has(e.board) ? [{ board: shape(kids.get(e.board)!) }] : []
+          if (lists.get(e.list)?.archived) return []
+          const inList = b.cards.filter(c => c.list === e.list && !c.archived && !isDivider(c) && matches(c))
+          for (const card of inList) cards.push({ card, home: b })
+          return [{ list: e.list, cards: inList }]
+        }),
+      }
+    }
+    const placed = Object.values(layout.areas)
+    let x = placed.length ? Math.max(...placed.map(a => a.x + a.w)) + AREA_GAP : 0
+    const y = placed.length ? Math.min(...placed.map(a => a.y)) : 0
+    const out: NestedLayout = { boards: {}, lists: {}, nodes: {} }
+    for (const kid of flowKids(board, node)) {
+      layoutNested(shape(kid), x, y, out)
+      x = out.boards[kid.path].x + out.boards[kid.path].w + AREA_GAP
+    }
+    return { layout: out, cards, loaded, order: nested }
+  }, [nestedBoards, nested, layout, board, node, matches])
 
   const saveMap = useCallback(
     (map: BoardMap) => {
@@ -145,7 +206,7 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
     for (const n of ns) {
       if (n.type === 'area') {
         areas[n.data.listId] = { x: n.position.x, y: n.position.y, w: n.width ?? AREA_MIN_W, h: n.height ?? AREA_MIN_H }
-      } else nodes[n.id] = { x: n.position.x, y: n.position.y }
+      } else if (n.type === 'card' && !n.data.home) nodes[n.id] = { x: n.position.x, y: n.position.y }
     }
     return { areas, nodes }
   }
@@ -254,8 +315,71 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
         selectedForTackle: selected.includes(card.id),
       },
     }))
-    return [...areaNodes, ...cardNodes]
-  }, [board, shownLists, visible, layout, selected])
+    // Outer boards before the ones they hold, lists over their boards, cards over everything.
+    const nestNodes: NestNode[] = []
+    for (const kid of nest.order) {
+      const area = nest.layout.boards[kid.path]
+      const b = nest.loaded.get(kid.path)
+      if (!area) continue
+      nestNodes.push({
+        id: `board:${kid.path}`,
+        type: 'nest',
+        position: { x: area.x, y: area.y },
+        width: area.w,
+        height: area.h,
+        zIndex: 0,
+        draggable: false,
+        selectable: false,
+        deletable: false,
+        data: {
+          kind: 'board',
+          path: kid.path,
+          title: kid.title,
+          key: kid.key,
+          color: '',
+          count: b ? b.cards.filter(c => !c.archived && c.list !== null && !isDivider(c)).length : kid.cardCount,
+        },
+      })
+      for (const list of b?.meta.lists ?? []) {
+        const at = nest.layout.lists[`${kid.path}\n${list.id}`]
+        if (!at || !b) continue
+        nestNodes.push({
+          id: `list:${kid.path}\n${list.id}`,
+          type: 'nest',
+          position: { x: at.x, y: at.y },
+          width: at.w,
+          height: at.h,
+          zIndex: 0,
+          draggable: false,
+          selectable: false,
+          deletable: false,
+          data: {
+            kind: 'list',
+            path: kid.path,
+            title: list.title,
+            color: listColor(b, list.id),
+            count: nest.cards.filter(c => c.home === b && c.card.list === list.id).length,
+          },
+        })
+      }
+    }
+    const nestCards: CardNode[] = nest.cards.map(({ card, home }) => ({
+      id: card.id,
+      type: 'card',
+      position: nest.layout.nodes[card.id],
+      zIndex: 1,
+      draggable: false,
+      deletable: false,
+      data: {
+        card,
+        color: listColor(home, card.list),
+        listTitle: `${home.meta.title} · ${home.meta.lists.find(l => l.id === card.list)?.title ?? card.list}`,
+        selectedForTackle: false,
+        home: home.path,
+      },
+    }))
+    return [...nestNodes, ...areaNodes, ...cardNodes, ...nestCards]
+  }, [board, shownLists, visible, layout, selected, nest])
 
   const [nodes, setNodes] = useState<MapNode[]>(computed)
   useEffect(() => {
@@ -302,29 +426,33 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
   )
 
   const edges = useMemo<Edge[]>(() => {
-    const ids = new Set(visible.map(c => c.id))
+    // A child board's cards are linked and ordered on their own boards: their lines show here, and
+    // only the lines the map's own board's cards hold can be taken away from it.
+    const own = new Set(visible.map(c => c.id))
+    const all = [...visible, ...nest.cards.map(c => c.card)]
+    const ids = new Set(all.map(c => c.id))
     const seen = new Set<string>()
     const out: Edge[] = []
     // An order is drawn as an arrow from the card to do first; a link between the same two cards
     // would lie under it, so the arrow stands for both.
-    for (const card of visible) {
+    for (const card of all) {
       for (const first of card.after) {
         if (!ids.has(first) || first === card.id) continue
         seen.add([card.id, first].sort().join('~'))
-        out.push({ id: `after:${first}>${card.id}`, source: first, target: card.id, type: 'order' })
+        out.push({ id: `after:${first}>${card.id}`, source: first, target: card.id, type: 'order', deletable: own.has(card.id) })
       }
     }
-    for (const card of visible) {
+    for (const card of all) {
       for (const link of card.links) {
         if (!ids.has(link)) continue
         const key = [card.id, link].sort().join('~')
         if (seen.has(key)) continue
         seen.add(key)
-        out.push({ id: key, source: card.id, target: link, type: 'floating' })
+        out.push({ id: key, source: card.id, target: link, type: 'floating', deletable: own.has(card.id) })
       }
     }
     return out
-  }, [visible])
+  }, [visible, nest])
 
   const onNodesChange = useCallback((changes: NodeChange<MapNode>[]) => setNodes(ns => applyNodeChanges(changes, ns)), [])
 
@@ -355,6 +483,7 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
       )
       return
     }
+    if (node.type !== 'card') return
     const target = areaAt(current(nodes).areas, centerOf(node))
     setOverArea(target && target !== node.data.card.list ? target : null)
   }
@@ -502,12 +631,14 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
             })
             change(label, null, [...ids].map(id => ({ id, patch: patch(id) })))
           }}
-          onNodeDoubleClick={(_, node) => node.type === 'card' && actions.openCard(board.path, node.id)}
+          onNodeDoubleClick={(_, node) => node.type === 'card' && actions.openCard(node.data.home ?? board.path, node.id)}
           onNodeClick={(e, node) => {
-            if (node.type === 'card' && (e.ctrlKey || e.metaKey || e.shiftKey)) actions.toggleSelected(board.path, node.id)
+            if (node.type === 'card' && (e.ctrlKey || e.metaKey || e.shiftKey)) actions.toggleSelected(node.data.home ?? board.path, node.id)
           }}
           onNodeContextMenu={(e, node) => {
-            if (node.type === 'card') openContextMenu(e, cardMenu(board, node.data.card))
+            if (node.type !== 'card') return
+            const home = node.data.home ? nest.loaded.get(node.data.home) : board
+            if (home) openContextMenu(e, cardMenu(home, node.data.card))
           }}
           onPaneClick={e => {
             // A click on the background clears the selection (a pan ends without one).
@@ -537,7 +668,13 @@ function MapCanvas({ board, matches }: { board: LoadedBoard; matches: (c: Card) 
           <MiniMap
             pannable
             zoomable
-            nodeColor={n => (n.type === 'area' ? `${(n.data as AreaNodeData).color}40` : (n.data as CardNodeData).color)}
+            nodeColor={n =>
+              n.type === 'nest'
+                ? 'var(--line-2)'
+                : n.type === 'area'
+                  ? `${(n.data as AreaNodeData).color}40`
+                  : (n.data as CardNodeData).color
+            }
             maskColor="color-mix(in srgb, var(--bg) 70%, transparent)"
           />
         </ReactFlow>
@@ -709,5 +846,29 @@ function borderPoint(node: InternalNode, other: InternalNode): [number, number] 
   return [cx + dx * scale, cy + dy * scale]
 }
 
-const NODE_TYPES = { card: CardNodeView, area: AreaNodeView }
+/** A child board's backdrop, or a list's inside it: where its cards are, laid out, not moved here. */
+const NestNodeView = memo(function NestNodeView({ data }: NodeProps<NestNode>) {
+  if (data.kind === 'list') {
+    return (
+      <div className="map-area nested" style={{ background: `${data.color}12`, borderColor: `${data.color}66` }}>
+        <div className="area-head" style={{ color: data.color }}>
+          <span className="area-title">{data.title}</span>
+          <span className="area-count">{data.count}</span>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="map-board" data-board={data.path}>
+      <button className="map-board-head nodrag" title={`Open ${data.title}`} onClick={() => void actions.openBoard(data.path, 'map')}>
+        <Icon name="board" className="preview-icon" />
+        <span className="preview-title">{data.title}</span>
+        <span className="preview-key">{data.key}</span>
+        <span className="area-count">{data.count}</span>
+      </button>
+    </div>
+  )
+})
+
+const NODE_TYPES = { card: CardNodeView, area: AreaNodeView, nest: NestNodeView }
 const EDGE_TYPES = { floating: FloatingEdge, order: OrderEdge }
