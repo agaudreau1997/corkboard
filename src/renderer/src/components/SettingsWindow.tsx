@@ -1,6 +1,6 @@
 // The settings: one window for the three scopes a setting can belong to. Corkboard's own (this
 // machine's app config: General, Agents, Notifications), the project's (its board repo and this
-// machine's entry for it: General, Colours, Agent, Work mode) and the board's (its board.json and
+// machine's entry for it: General, Colours, Agent, Work mode, and its Archive) and the board's (its board.json and
 // this machine's paths: General, Code repos, Run, Lists, Flow and prompts). The nav on the left
 // lists the sections; every entry point (the gear, the board header's Project and Board buttons,
 // the menus' Settings…) opens the window on its own section.
@@ -35,6 +35,7 @@ import type {
 } from '@shared/types'
 import { actions, api, flatten, useStore, type SettingsSection } from '../state'
 import { Icon } from './Icon'
+import { ArchiveSection } from './ArchiveSection'
 import { iconFromFile, ProjectMark } from './ProjectMark'
 import { SuggestTheme } from './SuggestTheme'
 import { ThemeColors, ThemeTiles } from './ThemeEditor'
@@ -311,6 +312,7 @@ export const PROJECT_NAV: NavItem[] = [
   { section: 'colours', label: 'Colours', icon: 'palette' },
   { section: 'agent', label: 'Agent', icon: 'prompt' },
   { section: 'work', label: 'Work mode', icon: 'briefcase' },
+  { section: 'archive', label: 'Archive', icon: 'archive' },
 ]
 export const BOARD_NAV: NavItem[] = [
   { section: 'board', label: 'General', icon: 'board' },
@@ -480,6 +482,12 @@ function pageOf(section: SettingsSection, p: PageProps): { title: string; sub?: 
         title: 'Work mode',
         sub: "For a project whose code repos are shared with teammates or clients: no card id goes into the code repo.",
         body: <WorkMode project={p.project} />,
+      }
+    case 'archive':
+      return {
+        title: 'Archive',
+        sub: `What ${name} has archived, from every one of its boards, each with Restore.`,
+        body: <ArchiveSection project={p.project.project!.id} />,
       }
     case 'board':
       return { title: boardTitle, sub: `A board of ${name}.`, body: <BoardGeneral board={p.board} project={p.project.project} setSection={p.setSection} /> }

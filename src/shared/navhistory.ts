@@ -1,8 +1,7 @@
 // Where the window has been, for going back and forward with mouse buttons 4 and 5 as in a
-// browser: each place is a tab and the view it showed (or its project's Archive page, shown over
-// it, as a view of its own). A visit after going back drops the places ahead, and a step passes
-// over the places whose tab has since been closed rather than forgetting them, so a board opened
-// again is somewhere to go back to. It lives only while the app runs.
+// browser: each place is a tab and the view it showed. A visit after going back drops the places
+// ahead, and a step passes over the places whose tab has since been closed rather than forgetting
+// them, so a board opened again is somewhere to go back to. It lives only while the app runs.
 
 export type Place = { path: string; view: string }
 export type NavHistory = { places: Place[]; index: number }

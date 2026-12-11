@@ -277,7 +277,7 @@ function actionItems(
   if (project) {
     out.push(
       action('archive', 'Show the archive', <Icon name="archive" />, () => void actions.showArchive(project.id), {
-        where: project.name,
+        where: `${project.name}'s settings`,
         words: ['archived', 'restore'],
       }),
     )
@@ -297,7 +297,8 @@ function actionItems(
     out.push(action(`app-${n.section}`, `Corkboard settings › ${n.label}`, <Icon name="gear" />, () => void actions.openSettings(n.section), { where: 'this machine', words: settings }))
   }
   if (project) {
-    for (const n of PROJECT_NAV) {
+    // The archive is offered above, as Show the archive.
+    for (const n of PROJECT_NAV.filter(n => n.section !== 'archive')) {
       out.push(
         action(`project-${n.section}`, `Project settings › ${n.label}`, <Icon name="gear" />, () => void actions.openSettings(n.section, { project: project.id }), {
           where: project.name,

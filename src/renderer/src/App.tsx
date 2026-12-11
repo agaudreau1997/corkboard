@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { ArchivePage } from './components/ArchivePage'
 import { BoardPane } from './components/BoardPane'
 import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
@@ -9,14 +8,13 @@ import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { SESSION_DRAG, SessionStage } from './components/SessionView'
 import { StatusBar } from './components/StatusBar'
-import { actions, archiveInFront, sessionInFront, useStore } from './state'
+import { actions, sessionInFront, useStore } from './state'
 import { useProjectTheme } from './theme'
 
 export function App() {
   const config = useStore(s => s.config)
   const activeTab = useStore(s => s.activeTab)
   const session = useStore(sessionInFront)
-  const archive = useStore(archiveInFront)
   const [dropping, setDropping] = useState(false)
   const tabOver = useStore(s => s.tabDragOut)
   const toast = useStore(s => s.toast)
@@ -44,8 +42,7 @@ export function App() {
       <Sidebar />
       <main className="main">
         <TabBar />
-        {/* The board and the sessions take turns here: a session in front fills it all. A
-            project's Archive page takes its board's place in the tab. */}
+        {/* The board and the sessions take turns here: a session in front fills it all. */}
         <div
           className={`workspace${dropping ? ' drop-session' : ''}${tabOver ? ' drop-tab' : ''}`}
           // A session's row dropped here moves the session into a window of its own.
@@ -64,14 +61,7 @@ export function App() {
             actions.popOutTerminal(id)
           }}
         >
-          {!session &&
-            (archive ? (
-              <ArchivePage project={archive} />
-            ) : activeTab ? (
-              <BoardPane key={activeTab} path={activeTab} />
-            ) : (
-              <EmptyState />
-            ))}
+          {!session && (activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />)}
           {!session && <CardDetail />}
           <SessionStage />
         </div>

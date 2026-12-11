@@ -7,7 +7,7 @@ import { inOrder } from '@shared/sideorder'
 import { projectTab } from '@shared/tabs'
 import { archiveCount } from '@shared/archive'
 import type { ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
-import { actions, api, archiveInFront, projectIdOf, sessionInFront, useStore } from '../state'
+import { actions, api, projectIdOf, sessionInFront, useStore } from '../state'
 import { useSyncNotice } from '../syncnotice'
 import { untangleCards } from '../tackle'
 import { openContextMenu, type MenuItem } from './ContextMenu'
@@ -171,15 +171,14 @@ function SyncBadge({ sync }: { sync: SyncStatus }) {
 /**
  * A project: one board repo, its sync state, and the sessions opened for it below it. Its boards
  * aren't listed: the row is the way in to its main board, whose flow holds the child boards (and
- * the board header's *Boards* menu every one of them). The arrow folds the sessions and
- * the *Archive* entry, and only them.
+ * the board header's *Boards* menu every one of them). The arrow folds the sessions, and only them.
  */
 function ProjectRow({ project }: { project: ProjectNode }) {
   const folded = useStore(s => s.foldedProjects.includes(project.id))
   const lastCommit = useStore(s => (s.lastCommit?.projectId === project.id ? s.lastCommit : null))
   const declined = useStore(s => s.noGuide.includes(project.id))
-  // In front: the project's tab is, and no session is, nor its Archive page.
-  const active = useStore(s => !!s.activeTab && projectIdOf(s.activeTab) === project.id && !sessionInFront(s) && !archiveInFront(s))
+  // In front: the project's tab is, and no session is.
+  const active = useStore(s => !!s.activeTab && projectIdOf(s.activeTab) === project.id && !sessionInFront(s))
   const open = useStore(s => s.tabs.some(t => projectIdOf(t.path) === project.id))
   const away = useStore(s => !!s.projectsOut[project.id])
   const drag = useReorderable(project.id)
@@ -241,7 +240,6 @@ function ProjectRow({ project }: { project: ProjectNode }) {
       {!folded && (
         <div role="group">
           <SessionList project={project.id} />
-          <ArchiveEntry project={project.id} />
           {/* A project added now always has its main board: only a repo emptied by hand, or made
               by an older build, has none and needs this way in. */}
           {!project.boards.length && (
@@ -367,27 +365,8 @@ function SessionRow({ info }: { info: PtyInfo }) {
   )
 }
 
-
-/**
- * A project's *Archive*, after its sessions: what it has archived, counted, and a click away on
- * its Archive page, in the project's tab.
- */
-function ArchiveEntry({ project }: { project: string }) {
-  const count = useStore(s => archiveCount(s.archives[project]))
-  const active = useStore(s => archiveInFront(s) === project)
-  return (
-    <button
-      className={`archive-entry${active ? ' active' : ''}`}
-      data-archive={project}
-      title="The project's archived boards, lists and cards, each with Restore"
-      onClick={() => void actions.showArchive(project)}
-    >
-      <Icon name="archive" />
-      <span className="archive-label">Archive</span>
-      <span className="tree-count">{count}</span>
-    </button>
-  )
-}
+/** How much a project has archived, for its menu's *Archive…*. */
+const archivedHint = (n: number) => (n ? `${n} archived` : 'nothing archived')
 
 const renumberText = (r: Renumber) => `${r.from}, made here, is now ${r.to}: another machine had made a card under ${r.from} too.`
 
@@ -485,6 +464,11 @@ export function projectMenu(project: ProjectNode, window = true): MenuItem[] {
       label: 'Project settings…',
       hint: 'name, main board, colours',
       onSelect: () => void actions.openSettings('project', { project: project.id }),
+    },
+    {
+      label: 'Archive…',
+      hint: archivedHint(archiveCount(useStore.getState().archives[project.id])),
+      onSelect: () => void actions.showArchive(project.id),
     },
     { label: 'Open the board repo folder', onSelect: () => api.shell.openPath(project.root) },
     ...(!project.guide
