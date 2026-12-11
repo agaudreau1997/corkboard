@@ -45,6 +45,11 @@
   --agent-ink: #111318;
   /* The main area while a session's row is dragged over it: a drop opens its own window. */
   --drop-ring: rgb(240 198 116 / 55%);
+  /* A diff's added and removed lines and its hunk headers, in a session's Changes view: the
+     background tinted with the success, danger and link colours. */
+  --diff-add: #1d2d2a;
+  --diff-del: #312327;
+  --diff-hunk: #1b202d;
   /* The type and corners, shared with the companion (src/shared/fonts.ts): keep the two equal. */
   --font: Inter, 'Segoe UI', 'Noto Sans', system-ui, sans-serif;
   --radius: 8px;
@@ -3455,6 +3460,238 @@ select.quiet {
   flex: 1;
   min-height: 0;
   position: relative;
+}
+
+.terminal-body[hidden] {
+  display: none;
+}
+
+/* The switch between a session's views, in its header; the Changes button counts them. */
+.session-views button {
+  padding: 2px 10px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-views .count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ---- a session's Changes view (ChangesView.tsx) ------------------------------------------ */
+
+/* On the window's background rather than the terminal's: it is text the theme paints. */
+.changes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.ch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+  flex: none;
+}
+
+.ch-bar .spacer {
+  flex: 1;
+}
+
+.ch-bar .segmented {
+  flex-wrap: wrap;
+}
+
+.ch-bar .segmented button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.ch-bar .segmented button.mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.ch-branch,
+.ch-sha {
+  font-family: var(--mono);
+  color: var(--text-2);
+}
+
+.ch-commit {
+  padding-block: 6px;
+}
+
+.ch-subject {
+  color: var(--text);
+}
+
+.ch-sum .add,
+.ch-nums .add {
+  color: var(--green);
+}
+
+.ch-sum .del,
+.ch-nums .del {
+  color: var(--red);
+}
+
+.ch-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 280px) minmax(0, 1fr);
+}
+
+.ch-files {
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ch-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: 12px var(--mono);
+  color: var(--text-2);
+  text-align: left;
+  min-width: 0;
+  flex: none;
+}
+
+.ch-file:hover {
+  background: var(--hover);
+}
+
+.ch-file.on {
+  background: var(--active);
+  color: var(--text);
+}
+
+/* The end of a long path is the part that tells files apart: it is the end that stays. */
+.ch-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.ch-status {
+  width: 12px;
+  flex: none;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.ch-status.s-M,
+.ch-status.s-T {
+  color: var(--accent);
+}
+
+.ch-status.s-A,
+.ch-status.s-new,
+.ch-status.s-C {
+  color: var(--green);
+}
+
+.ch-status.s-D,
+.ch-status.s-U {
+  color: var(--red);
+}
+
+.ch-status.s-R {
+  color: var(--blue);
+}
+
+.ch-nums {
+  font-size: 11px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.ch-diff {
+  overflow: auto;
+  padding-bottom: 20px;
+  font: 12px/1.6 var(--mono);
+  color: var(--text);
+}
+
+.ch-diff-head {
+  position: sticky;
+  top: 0;
+  left: 0;
+  padding: 7px 14px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  font-weight: 500;
+  z-index: 1;
+}
+
+.ch-diff .ln {
+  display: flex;
+  gap: 10px;
+  padding-right: 14px;
+  white-space: pre;
+  width: max-content;
+  min-width: 100%;
+}
+
+.ch-diff .ln .no {
+  width: 36px;
+  flex: none;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+
+.ch-diff .ln.d-add {
+  background: var(--diff-add);
+}
+
+.ch-diff .ln.d-del {
+  background: var(--diff-del);
+}
+
+.ch-diff .ln.d-hunk {
+  background: var(--diff-hunk);
+  color: var(--cyan);
+}
+
+.ch-diff .ln.d-note {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.ch-note,
+.ch-empty {
+  padding: 14px;
+  color: var(--muted);
+  font-family: var(--font);
+}
+
+.ch-empty {
+  padding: 30px;
+  text-align: center;
 }
 
 /* A session in a window of its own: its header, then the terminal filling the rest. */

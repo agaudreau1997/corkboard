@@ -355,6 +355,68 @@ async function tackleIn(place, agent) {
   await item(place).last().click()
 }
 
+/**
+ * The Changes view of the tackle's session, in front: the stand-in `claude` changes nothing, so the
+ * test works in the scratch code repo as a session would (a commit, then an edit and a new file),
+ * checks each scope and a diff, and puts the repo back as it was.
+ */
+async function checkChangesView(cardId) {
+  const gitHere = (...args) => execFileSync('git', args, { cwd: codeRepo, encoding: 'utf8', env: { ...process.env, ...gitIdentity } })
+  const base = gitHere('rev-parse', 'HEAD').trim()
+  const card = readFileSync(path.join(root, MAIN.path, 'cards', `${cardId}.md`), 'utf8')
+  check(/^    bases:$/m.test(card) && card.includes(`: ${base}`), "the session's entry on its card records HEAD as its base")
+  const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
+  const tabs = await views.getByRole('tab').allTextContents()
+  check(tabs.length === 2 && /^Changes\d*$/.test(tabs[0]) && tabs[1] === 'Terminal', `an agent's session switches between its Changes and its Terminal (${tabs})`)
+  // What the test left in the repo before: the switch counts it too.
+  const before = gitHere('status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).length
+  writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\ntwo\nthree\n')
+  gitHere('add', 'drill.txt')
+  gitHere('commit', '-q', '-m', 'Note the drill sounds')
+  const short = gitHere('rev-parse', '--short', 'HEAD').trim()
+  writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\nTWO\nthree\n')
+  writeFileSync(path.join(codeRepo, 'notes.md'), 'a\nb\n')
+  try {
+    await views.getByRole('tab', { name: /^Changes/ }).click()
+    const changes = page.locator('.session-view .changes')
+    check(!!(await until(async () => (await changes.isVisible()) && (await page.locator('.session-view .terminal-body').isHidden()))), 'Changes shows in place of the terminal')
+    const scopes = changes.getByRole('tablist', { name: 'Scope' })
+    const fileRow = name => changes.locator('.ch-file', { hasText: name })
+    check(
+      !!(await until(async () => (await fileRow('drill.txt').count()) === 1 && (await fileRow('notes.md').count()) === 1, 10000)),
+      `uncommitted: the edited file and the new one, with no commit to wake it (${await changes.locator('.ch-files').textContent().catch(() => '')})`,
+    )
+    check((await scopes.getByRole('tab', { selected: true }).textContent())?.startsWith('Uncommitted') ?? false, 'it opens on what is uncommitted')
+    check((await fileRow('drill.txt').locator('.ch-nums').textContent()) === '+1 −1' && (await fileRow('notes.md').locator('.ch-status').textContent()) === 'U', 'each with its lines added and removed, the new one untracked')
+    await fileRow('drill.txt').click()
+    const diff = changes.locator('.ch-diff')
+    check(
+      !!(await until(async () => (await diff.locator('.ln.d-del').count()) === 1 && (await diff.locator('.ln.d-add').count()) === 1)),
+      'the diff of the file picked: one line removed, one added',
+    )
+    const added = diff.locator('.ln.d-add')
+    check((await added.locator('.tx').textContent()) === '+TWO' && (await added.locator('.no').nth(1).textContent()) === '2', 'with its line number in the new file')
+    await scopes.getByRole('tab', { name: short }).click()
+    check(
+      !!(await until(async () => (await changes.locator('.ch-commit').textContent())?.includes('Note the drill sounds') && (await changes.locator('.ch-file').count()) === 1)),
+      'a commit since the base: its subject, and the file it added',
+    )
+    check(!!(await until(async () => (await diff.locator('.ln.d-add .tx').allTextContents()).join() === '+one,+two,+three')), 'its diff, as it was committed')
+    await scopes.getByRole('tab', { name: /^Whole branch vs / }).click()
+    check(
+      !!(await until(async () => (await fileRow('drill.txt').locator('.ch-status').textContent()) === 'A' && (await fileRow('notes.md').count()) === 1)),
+      'the whole branch: the working tree against the base, committed or not',
+    )
+    check(!!(await until(async () => (await diff.locator('.ln.d-add .tx').allTextContents()).join() === '+one,+TWO,+three')), 'its diff runs from the base to the file as it is now')
+    check((await views.getByRole('tab', { name: /^Changes/ }).textContent()) === `Changes${before + 3}`, `the switch counts the changes (${await views.getByRole('tab', { name: /^Changes/ }).textContent()})`)
+    await views.getByRole('tab', { name: 'Terminal' }).click()
+    check(!!(await until(async () => (await changes.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)), 'Terminal brings the terminal back')
+  } finally {
+    gitHere('reset', '-q', '--hard', base)
+    rmSync(path.join(codeRepo, 'notes.md'), { force: true })
+  }
+}
+
 async function until(fn, ms = 6000) {
   const end = Date.now() + ms
   for (;;) {
@@ -1941,6 +2003,7 @@ try {
   const sessionBox = await page.locator('.session-view').boundingBox()
   const workspaceBox = await page.locator('.workspace').boundingBox()
   check(Math.abs(sessionBox.height - workspaceBox.height) <= 1, 'the session takes the whole height of the main area')
+  await checkChangesView(tackleId)
   await page.locator('.tab.active').click()
   check(!!(await until(async () => (await page.locator('.card-modal').count()) === 1 && (await page.locator('.session-view').isHidden()))), "a click on the project's tab goes back to the board, the card still open")
   check((await page.locator('.xterm-host').count()) >= 1, 'and the session keeps its terminal behind it')

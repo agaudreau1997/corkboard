@@ -84,6 +84,10 @@ const api: CorkboardApi = {
   map: {
     save: (boardPath, map) => invoke('map:save', boardPath, map),
   },
+  changes: {
+    watch: info => invoke('changes:watch', info),
+    diff: (info, dir, scope, file, from) => invoke('changes:diff', info, dir, scope, file, from),
+  },
   git: {
     cardCommits: boardPath => invoke('git:cardCommits', boardPath),
     commitFiles: (boardPath, sha, repo) => invoke('git:commitFiles', boardPath, sha, repo),
@@ -149,6 +153,7 @@ const api: CorkboardApi = {
     navigate: cb => subscribe('nav:step', cb),
     layoutChanged: cb => subscribe('layout:changed', cb),
     repoStatus: cb => subscribe('git:repoStatus', cb),
+    changes: cb => subscribe('changes:changed', cb),
   },
 }
 

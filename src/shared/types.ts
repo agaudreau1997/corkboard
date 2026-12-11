@@ -115,6 +115,11 @@ export type SessionRef = {
   purpose?: 'discuss' | 'untangle'
   /** The agent CLI it ran (src/shared/agents.ts), so a resume starts the same one; none: Claude Code. */
   agent?: string
+  /**
+   * HEAD's sha in each of its folders (`cwd`, then `dirs`) when it started, by folder: where its
+   * Changes view's commits and whole branch start. An older build recorded none.
+   */
+  bases?: Record<string, string>
 }
 
 export type Card = {

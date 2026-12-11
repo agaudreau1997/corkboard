@@ -229,6 +229,10 @@ const TOKENS: { name: string; from: ThemeColor[]; value: (c: Bases) => string }[
   { name: '--idea', from: ['background', 'text'], value: c => (c.light ? hex(mix(rgb('#c9b458'), BLACK, 0.35)) : '#c9b458') },
   // The code repos' colour edges: each takes its own hue at this one's lightness and strength.
   { name: '--repo-edge', from: ['background', 'text'], value: c => (c.light ? hex(mix(rgb('#d99a84'), BLACK, 0.4)) : '#d99a84') },
+  // A diff's lines in a session's Changes view, which sits on the background.
+  { name: '--diff-add', from: ['background', 'success'], value: c => hex(mix(c.background, c.success, 0.14)) },
+  { name: '--diff-del', from: ['background', 'danger'], value: c => hex(mix(c.background, c.danger, 0.14)) },
+  { name: '--diff-hunk', from: ['background', 'link'], value: c => hex(mix(c.background, c.link, 0.08)) },
 ]
 
 /** Every token a theme may set, in the stylesheet's order. */

@@ -8,6 +8,7 @@ import { inOrder, reordered } from '@shared/sideorder'
 import { nextWaiting, needsYou, sessionProject, sessionsByProject } from '@shared/sessions'
 import { foldTabs, hasPlace, projectTab, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
+import type { SessionChanges } from '@shared/changes'
 import type { ProjectArchive } from '@shared/archive'
 import { type AgentDefinition, AGENTS, chosenAgent } from '@shared/agents'
 import type {
@@ -205,6 +206,8 @@ type State = UiPrefs & {
    * code repos stands (main first), and a push or pull under way, in the repo it names.
    */
   repo: { path: string; statuses: RepoStatus[]; busy?: { repo: string; op: 'push' | 'pull' } } | null
+  /** The session in front's changes, for its Changes view: its terminal's id, and them (none yet: null). */
+  changes: { id: string; data: SessionChanges | null } | null
   /** Runs being stopped (or restarted), as `runKey`s, so their Run button waits. */
   runStopping: string[]
   /** Search everywhere (Ctrl+K) is open over the window. */
@@ -266,6 +269,7 @@ export const useStore = create<State>(() => ({
   focusLinks: 0,
   themePreview: null,
   repo: null,
+  changes: null,
   searchOpen: false,
 }))
 
@@ -540,6 +544,7 @@ export const actions = {
       for (const type of ['mousedown', 'mouseup', 'auxclick']) window.addEventListener(type, navButtons as EventListener, true)
     }
     api.on.repoStatus((path, statuses) => set(s => (s.repo?.path === path ? { repo: { ...s.repo, statuses } } : s)))
+    api.on.changes((id, data) => set(s => (s.changes?.id === id ? { changes: { id, data } } : s)))
     void actions.refreshClaude()
     void api.updates.status().then(update => set({ update }))
     void api.claude.desktopAvailable().then(desktop => set({ desktop }))
@@ -1083,6 +1088,13 @@ export const actions = {
     }
   },
 
+  /** Follows a session's changes for its Changes view (null: none shown). */
+  async watchChanges(info: PtyInfo | null) {
+    set({ changes: info ? { id: info.id, data: get().changes?.id === info.id ? get().changes!.data : null } : null })
+    const data = await api.changes.watch(info).catch(() => null)
+    if (info && get().changes?.id === info.id) set({ changes: { id: info.id, data } })
+  },
+
   /** Follows a board's code repos in the status bar (null: none shown). */
   async watchRepo(path: string | null) {
     set({ repo: path ? { path, statuses: get().repo?.path === path ? (get().repo?.statuses ?? []) : [] } : null })
@@ -1504,6 +1516,7 @@ export const actions = {
       for (const type of ['mousedown', 'mouseup', 'auxclick']) window.addEventListener(type, navButtons as EventListener, true)
     }
     api.on.repoStatus((path, statuses) => set(s => (s.repo?.path === path ? { repo: { ...s.repo, statuses } } : s)))
+    api.on.changes((id, data) => set(s => (s.changes?.id === id ? { changes: { id, data } } : s)))
     void actions.refreshClaude()
     void api.claude.desktopAvailable().then(desktop => set({ desktop }))
     void actions.refreshAgents()

@@ -5,16 +5,20 @@
 // Every session's xterm stays mounted while it isn't shown (hidden, not destroyed), so switching
 // keeps its screen, scrollback and selection; only a session in a window of its own leaves, its
 // window drawing it, and it is drawn here again from main's scrollback when it comes back.
+// An agent's session has more than one view of it, switched in its header: its Changes (what it
+// changed in its folders, ChangesView.tsx) and its Terminal; a shell or a run has its terminal alone.
 
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentOf } from '@shared/agents'
+import { changeCount } from '@shared/changes'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
 import type { ProjectNode, ProjectTheme, PtyInfo, SessionRef, TerminalStatus } from '@shared/types'
 import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, useStore } from '../state'
 import { repaint, useProjectTheme } from '../theme'
+import { ChangesView } from './ChangesView'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { ProjectMark } from './ProjectMark'
 
@@ -40,16 +44,64 @@ export function SessionStage() {
     bodyTerminal.current = shown?.id
     repaint('terminal-body', () => (el.style.background = shownBackground), sameTerminal && !shownPreviewing)
   }, [shownBackground, shown?.id])
+  // The view each session was left on; the terminal until another is picked.
+  const [views, setViews] = useState<Record<string, SessionViewId>>({})
+  const view = shown ? viewOf(shown, views[shown.id]) : 'terminal'
+  // The changes of the session in front, followed while it is: its switch counts them.
+  const followed = shown && viewsOf(shown).some(v => v.id === 'changes') ? shown : null
+  useEffect(() => {
+    void actions.watchChanges(followed)
+    return () => void actions.watchChanges(null)
+  }, [followed?.id])
 
   return (
     <section className="session-view" hidden={!shown} aria-label={shown ? `Session: ${shown.title}` : undefined}>
-      {shown && <SessionHead info={shown} />}
-      <div className="terminal-body" ref={body}>
+      {shown && <SessionHead info={shown} view={view} onView={v => setViews(all => ({ ...all, [shown.id]: v }))} />}
+      {shown && view === 'changes' && <ChangesView key={shown.id} info={shown} />}
+      <div className="terminal-body" ref={body} hidden={view !== 'terminal'}>
         {terminals.map(t => (
-          <XTerm key={t.id} info={t} visible={t.id === shown?.id} />
+          <XTerm key={t.id} info={t} visible={t.id === shown?.id && view === 'terminal'} />
         ))}
       </div>
     </section>
+  )
+}
+
+/** A view of a session, as its header's switch names it. */
+type SessionViewId = 'changes' | 'terminal'
+
+/**
+ * The views a session's switch offers, in its order: each says which sessions have it. A view to
+ * come goes in here, and the switch offers it. The terminal is always there.
+ */
+const SESSION_VIEWS: { id: SessionViewId; label: string; has: (info: PtyInfo) => boolean }[] = [
+  { id: 'changes', label: 'Changes', has: info => info.kind !== 'shell' && info.kind !== 'run' },
+  { id: 'terminal', label: 'Terminal', has: () => true },
+]
+
+function viewsOf(info: PtyInfo) {
+  return SESSION_VIEWS.filter(v => v.has(info))
+}
+
+/** The view a session shows: the one picked while it still has it, else its terminal. */
+function viewOf(info: PtyInfo, picked: SessionViewId | undefined): SessionViewId {
+  return picked && viewsOf(info).some(v => v.id === picked) ? picked : 'terminal'
+}
+
+/** The header's switch between a session's views; none for a session with its terminal alone. */
+function ViewSwitch({ info, view, onView }: { info: PtyInfo; view: SessionViewId; onView: (v: SessionViewId) => void }) {
+  const count = useStore(s => (s.changes?.id === info.id ? changeCount(s.changes.data) : 0))
+  const views = viewsOf(info)
+  if (views.length < 2) return null
+  return (
+    <div className="segmented session-views" role="tablist" aria-label="Session view">
+      {views.map(v => (
+        <button key={v.id} role="tab" aria-selected={v.id === view} className={v.id === view ? 'on' : ''} onClick={() => onView(v.id)}>
+          {v.label}
+          {v.id === 'changes' && count > 0 && <span className="count">{count}</span>}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -57,7 +109,7 @@ export function SessionStage() {
  * Over the session in front: what it is and how it stands, the cards it works on, and its own
  * window, Claude desktop and its menu. Clicking the project's tab goes back to the board.
  */
-function SessionHead({ info }: { info: PtyInfo }) {
+function SessionHead({ info, view, onView }: { info: PtyInfo; view: SessionViewId; onView: (v: SessionViewId) => void }) {
   const status = useStore(s => s.terminalStatus[info.id])
   const exitCode = useStore(s => s.exited[info.id])
   const project = useTerminalProject(info.boardKey)
@@ -86,6 +138,7 @@ function SessionHead({ info }: { info: PtyInfo }) {
           </button>
         ))}
       <div className="spacer" />
+      <ViewSwitch info={info} view={view} onView={onView} />
       {ref && desktop && agentOf(info.agent).desktop && (
         <button className="ghost small" title="Opens this session in the Claude desktop app" onClick={() => openInDesktop(ref)}>
           Claude desktop

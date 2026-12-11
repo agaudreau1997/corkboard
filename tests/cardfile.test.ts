@@ -61,6 +61,17 @@ describe('card files', () => {
     expect(parseCard(text).sessions[0].agent).toBeUndefined()
   })
 
+  it("keeps a session's bases, HEAD in each of its folders, and reads an older entry without them", () => {
+    const ran = { id: 'abc', kind: 'local' as const, started: '2026-12-10T10:00:00.000Z', cwd: '/c', dirs: ['/e'], bases: { '/c': 'a'.repeat(40), '/e': 'b'.repeat(40) } }
+    const older = { id: 'def', kind: 'local' as const, started: '2026-12-01T10:00:00.000Z', cwd: '/c' }
+    const card: Card = { ...base, sessions: [older, ran], extra: { mine: 1 } }
+    const text = serializeCard(card)
+    expect(text).toContain(`bases:\n      /c: ${'a'.repeat(40)}`)
+    expect(parseCard(text)).toEqual(card)
+    expect(serializeCard(parseCard(text))).toBe(text)
+    expect(parseCard(text).sessions[0].bases).toBeUndefined()
+  })
+
   it('writes the known keys first and leaves empty ones out', () => {
     const text = serializeCard(base)
     expect(text).toBe(

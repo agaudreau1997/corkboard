@@ -40,7 +40,7 @@ moon-base/                  the board repo
   after: [MB-9]         # cards of this board to be done before it: a tackle of several works them first
   cover: MB-12/3f2a9c01d4e5b6a7.png   # an image of its folder (in the description or not), on its face on the board
   jira: SPDI-42         # a work project's Jira key
-  sessions: [...]       # the Claude sessions started for it
+  sessions: [...]       # the sessions started for it (below)
   uid: 0f8e2c1a-5b7d-4e3f-9a6b-2c4d8e1f0a3b   # its own random identifier, never changed
   renumbered: [...]     # the ids a sync took from it (below), and when
   repos: [engine]       # on a board with several code repos, those its work touches; none: all
@@ -49,6 +49,7 @@ moon-base/                  the board repo
   ```
 
   The app writes the keys it knows in a fixed order and leaves out empty ones, so a move is a one-line diff and a file edited by hand comes back unchanged. A key it doesn't know is kept as it is. Every change stamps `updated`, which settles a sync conflict (below). `uid` is written when the card is made and never changes, through a renumber or a move to another board: it is how a sync tells two cards made under one id apart. A card without one (made by hand, or by an older build) gets one the next time the app opens the repo or syncs, without its `updated` stamped, so a new card written by hand may leave it out; one that has it keeps it.
+  Each of `sessions:` is one session started for the card: `id`, `kind` (`local`, `local-worktree`, `cloud`, `desktop`), `started`, `cwd` (where it runs), `cards` (every card it was given), `dirs` (the other code repos' folders it was handed), `name`, `agent` (none: Claude Code) and `purpose` (`discuss`, `untangle`; none: a tackle), so it can be resumed. `bases` maps each of its folders to HEAD's sha there when it started: where its [Changes view](tackling.md#a-sessions-changes) starts its commits and its whole branch. An entry from an older build has no `bases`, and any key on an entry the app doesn't know is kept.
 - **`cards/<ID>/`**: the card's images, pasted or dropped into its description, each named by a hash of its bytes. The description names them relative to the card file (`![](MB-12/3f2a9c01d4e5b6a7.png)`), so a Claude session reads them at that path, and they go with the card when it moves to another board (archiving leaves them where they are). The app keeps PNG, JPEG, GIF and WebP up to 1 MB each, since an image stays in the history for good: a bigger one is scaled down to WebP until it fits. An image the description names that isn't on this machine yet (not pulled) shows as a placeholder with its path.
 - **`map.json`**: the map view's node positions, list backdrops and filters.
 - **`theme.json`**: the project's colours (see [Project colours](using.md#project-colours)).
