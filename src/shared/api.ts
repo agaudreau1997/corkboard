@@ -33,6 +33,7 @@ import type {
 } from './types'
 import type { ProjectArchive } from './archive'
 import type { LayoutChange } from './layout'
+import type { TranscriptSnapshot, TranscriptUpdate } from './transcript'
 
 /** A card as the card index lists it (`boards.index`). */
 export type CardIndexEntry = {
@@ -222,6 +223,18 @@ export type CorkboardApi = {
     /** Brings a session to the front, in its own window or in the main window's main area. */
     show(id: string): Promise<void>
   }
+  /** A session's conversation, read from its agent's transcript (src/main/transcripts.ts). */
+  transcript: {
+    /**
+     * This window starts showing a session's conversation: its events so far (the last ones of a
+     * long session, and how many came before), then `on.transcript` with what is new. Null for an
+     * agent that keeps no transcript. A file not written yet gives no events, and its first ones
+     * follow.
+     */
+    watch(sessionId: string, agent?: string): Promise<TranscriptSnapshot | null>
+    /** This window stops showing it; the file is no longer followed once no window shows it. */
+    unwatch(sessionId: string): Promise<void>
+  }
   windows: {
     /** Moves a project into a window of its own, at a place; one already out has its window brought up. */
     popOutProject(place: ProjectPlace): Promise<void>
@@ -310,6 +323,11 @@ export type CorkboardApi = {
     layoutChanged(cb: (change: LayoutChange) => void): () => void
     /** The watched code repo changed (a commit, a checkout, a fetch). */
     repoStatus(cb: (boardPath: string, statuses: RepoStatus[]) => void): () => void
+    /**
+     * New events of a conversation this window watches: upserts by id (`EventLog`), a fresh
+     * snapshot with `reset`, or `ended` when the session's tab ended (watch again once it runs).
+     */
+    transcript(cb: (update: TranscriptUpdate) => void): () => void
     /** The followed session's changes changed (a file saved, a commit, a checkout). */
     changes(cb: (id: string, changes: SessionChanges) => void): () => void
   }

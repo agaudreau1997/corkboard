@@ -1,0 +1,235 @@
+// The rich view's reading of a session's transcript: Claude Code's parser, pinned to lines captured
+// from a real run (tests/fixtures/claude-transcript.jsonl: a `claude -p` of 2.1.332 that read,
+// edited and ran commands, then lines of the shapes real transcripts hold that a short run doesn't
+// make), and the event log the tail and the view keep.
+
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { AGENTS, ANTIGRAVITY, CLAUDE_CODE, CODEX } from '../src/shared/agents'
+import { claudeTranscriptParser } from '../src/shared/claudetranscript'
+import { EventLog, LineSplitter, type TranscriptEvent } from '../src/shared/transcript'
+
+const FIXTURE = readFileSync(path.join(__dirname, 'fixtures', 'claude-transcript.jsonl'), 'utf8')
+
+/** The events a whole text makes, as a view keeps them: each id once, at its latest. */
+function eventsOf(chunks: string[]): TranscriptEvent[] {
+  const parser = claudeTranscriptParser()
+  const log = new EventLog()
+  for (const chunk of chunks) log.apply(parser.push(chunk))
+  return log.snapshot().events
+}
+
+/** What a test compares: the event without its id and time. */
+const shape = ({ id: _id, at: _at, ...rest }: TranscriptEvent) => rest
+
+describe("Claude Code's transcript", () => {
+  const events = eventsOf([FIXTURE])
+
+  it('reads the first prompt as the folded prompt, and the run that followed', () => {
+    expect(events.slice(0, 6).map(shape)).toEqual([
+      {
+        t: 'prompt',
+        text: "In notes.txt, change the line 'two' to 'TWO'. Then run: wc -l notes.txt. Then try to run: rm notes.txt (it may be refus…",
+        full: "In notes.txt, change the line 'two' to 'TWO'. Then run: wc -l notes.txt. Then try to run: rm notes.txt (it may be refused; that is fine). Reply with one short sentence.",
+      },
+      { t: 'tool', kind: 'read', name: 'Read', title: 'notes.txt', ok: true, meta: '4 lines', permission: { allowed: true, by: 'rule' } },
+      {
+        t: 'tool',
+        kind: 'edit',
+        name: 'Edit',
+        title: 'notes.txt',
+        ok: true,
+        permission: { allowed: true, by: 'rule' },
+        diff: ['@@ -1,3 +1,3 @@', ' one', '-two', '+TWO', ' three'],
+        add: 1,
+        del: 1,
+      },
+      { t: 'tool', kind: 'bash', name: 'Bash', title: 'wc -l notes.txt', ok: true, permission: { allowed: true, by: 'rule' }, detail: ['3 notes.txt'], meta: '3 notes.txt' },
+      { t: 'tool', kind: 'bash', name: 'Bash', title: 'rm notes.txt', ok: true, permission: { allowed: true, by: 'rule' } },
+      {
+        t: 'text',
+        text: 'I changed `two` to `TWO` in notes.txt, `wc -l` reported 3 lines, and `rm notes.txt` succeeded without a refusal, so the file is now deleted.',
+      },
+    ])
+  })
+
+  it('keeps the ids and times the file gives, the tool call its own', () => {
+    expect(events[0]).toMatchObject({ id: '53fc2bdb-27ec-4490-9296-5160032d5dcf:0', at: '2026-12-11T03:51:23.341Z' })
+    expect(events[1].id).toBe('toolu_01Afv6Wz5UxxT9wZ36TanACe')
+  })
+
+  it('reads the end of a turn, a slash command, a compaction and what the person said next', () => {
+    expect(events.slice(6, 10).map(shape)).toEqual([
+      { t: 'turn', ms: 7012 },
+      { t: 'user', text: '/compact keep the tests' },
+      { t: 'note', kind: 'compact', text: 'The conversation was compacted' },
+      // The file the editor had open, which Claude Code adds to the person's turn, isn't theirs.
+      { t: 'user', text: 'Now add a file, and look at the card.' },
+    ])
+  })
+
+  it('reads a new file as all added, and a board tool by its server, tool and card', () => {
+    expect(events.slice(10, 12).map(shape)).toEqual([
+      {
+        t: 'tool',
+        kind: 'edit',
+        name: 'Write',
+        title: 'hello.txt',
+        ok: true,
+        permission: { allowed: true, by: 'user' },
+        diff: ['@@ -0,0 +1,2 @@', '+hello', '+world'],
+        add: 2,
+        del: 0,
+      },
+      {
+        t: 'tool',
+        kind: 'mcp',
+        name: 'mcp__corkboard__get_card',
+        title: 'corkboard · get_card CORK-1',
+        ok: true,
+        permission: { allowed: true, by: 'rule' },
+        detail: ['CORK-1 "A card" in Doing'],
+        meta: 'CORK-1 "A card" in Doing',
+      },
+    ])
+  })
+
+  it('reads a call the person refused, an interrupt, a failed command and an API error', () => {
+    expect(events.slice(12, 16).map(shape)).toEqual([
+      { t: 'tool', kind: 'bash', name: 'Bash', title: 'rm -rf build', ok: false, permission: { allowed: false, by: 'user' }, meta: 'Refused' },
+      { t: 'note', kind: 'interrupt', text: 'Interrupted at a tool call' },
+      {
+        t: 'tool',
+        kind: 'bash',
+        name: 'Bash',
+        title: 'npm test',
+        ok: false,
+        permission: { allowed: true, by: 'hook' },
+        meta: 'Exit code 1',
+        detail: ['Exit code 1', ' FAIL  tests/a.test.ts', ' Tests  1 failed (1)'],
+      },
+      { t: 'error', text: "You've hit your session limit · resets 3:10pm" },
+    ])
+  })
+
+  it('leaves a call with no result yet pending, and skips everything else', () => {
+    // Skipped: bookkeeping, thinking, a local command's output, the compaction's summary, a
+    // subagent's lines, a background task's notification, a skill's text, a notice, a line of an
+    // unknown type and one cut short.
+    expect(events.slice(16).map(shape)).toEqual([{ t: 'tool', kind: 'bash', name: 'Bash', title: 'npm run e2e', pending: true }])
+  })
+
+  it('sends a tool call when it is made, then again, under the same id, with its result', () => {
+    const parser = claudeTranscriptParser()
+    const lines = FIXTURE.split('\n')
+    const call = lines.findIndex(l => l.includes('"name":"Edit"'))
+    expect(parser.push(lines.slice(0, call + 1).join('\n') + '\n').at(-1)).toMatchObject({ t: 'tool', name: 'Edit', pending: true })
+    const [result] = parser.push(lines[call + 1] + '\n')
+    expect(result).toMatchObject({ t: 'tool', name: 'Edit', ok: true, add: 1 })
+    expect(result).not.toHaveProperty('pending')
+  })
+
+  it('gives the same events whatever the file was cut into as it was read', () => {
+    const whole = eventsOf([FIXTURE])
+    for (const size of [1, 7, 100, 4096]) {
+      const chunks: string[] = []
+      for (let i = 0; i < FIXTURE.length; i += size) chunks.push(FIXTURE.slice(i, i + size))
+      expect(eventsOf(chunks)).toEqual(whole)
+    }
+  })
+
+  it('never throws on lines of shapes it does not know', () => {
+    const parser = claudeTranscriptParser()
+    const odd = [
+      'null',
+      '[]',
+      '"text"',
+      '{"type":"assistant"}',
+      '{"type":"assistant","message":{"content":"just a string"}}',
+      '{"type":"assistant","message":{"content":[null,5,{"type":"tool_use"},{"type":"tool_use","id":"x","input":"no"}]}}',
+      '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"nobody"}]}}',
+      '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":7}]},"toolUseResult":{"structuredPatch":[null,{"lines":"no"}]}}',
+      '{"type":"user","origin":"human","message":{"content":42}}',
+      '{"type":"system","subtype":"turn_duration","durationMs":"soon"}',
+      '{"type":"system","level":"error","content":{"no":"text"}}',
+    ]
+    expect(() => parser.push(odd.join('\n') + '\n')).not.toThrow()
+  })
+
+  it('reads a long transcript once: each line parsed one time, bookkeeping not at all', () => {
+    // About 20 MB, the size of a long session's transcript, most of it api-request blobs.
+    const blob = JSON.stringify({ type: 'api-request-blob', sessionId: 's', message: { content: 'x'.repeat(4000) } })
+    const lines: string[] = []
+    let turns = 0
+    for (let i = 0; i < 2500; i++) {
+      lines.push(JSON.stringify({ type: 'assistant', uuid: `a${i}`, message: { content: [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: `echo ${i}` } }] } }))
+      lines.push(JSON.stringify({ type: 'user', uuid: `u${i}`, message: { content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: String(i) }] }, toolUseResult: { stdout: String(i), stderr: '' } }))
+      lines.push(blob, blob)
+      if (i % 50 === 49) {
+        lines.push(JSON.stringify({ type: 'system', subtype: 'turn_duration', uuid: `d${i}`, durationMs: 1 }))
+        turns++
+      }
+    }
+    const text = lines.join('\n') + '\n'
+    expect(text.length).toBeGreaterThan(20_000_000)
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      const parser = claudeTranscriptParser()
+      let sent = 0
+      for (let i = 0; i < text.length; i += 1 << 20) sent += parser.push(text.slice(i, i + (1 << 20))).length
+      // Each call once, its result once, each turn's end once: nothing sent twice.
+      expect(sent).toBe(2500 * 2 + turns)
+      expect(parse).toHaveBeenCalledTimes(2500 * 2 + turns)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+})
+
+describe('EventLog', () => {
+  const text = (id: string, t = id): TranscriptEvent => ({ id, t: 'text', text: t })
+  const tool = (id: string, pending: boolean): TranscriptEvent => ({ id, t: 'tool', kind: 'bash', name: 'Bash', title: id, ...(pending ? { pending } : { ok: true }) })
+
+  it('replaces an event it has where it is, and adds a new one at the end', () => {
+    const log = new EventLog()
+    log.apply([text('a'), tool('b', true), text('c')])
+    log.apply([tool('b', false), text('d')])
+    expect(log.snapshot()).toEqual({ events: [text('a'), tool('b', false), text('c'), text('d')], earlier: 0 })
+  })
+
+  it('keeps the last ones past its cap, counting those let go of', () => {
+    const log = new EventLog(2)
+    log.apply([text('a'), text('b'), text('c')])
+    expect(log.snapshot()).toEqual({ events: [text('b'), text('c')], earlier: 1 })
+  })
+
+  it('lets go of the result of a call it already let go of, rather than add it at the end', () => {
+    const log = new EventLog(2)
+    log.apply([tool('a', true), text('b'), text('c')])
+    log.apply([tool('a', false), text('d')])
+    expect(log.snapshot()).toEqual({ events: [text('c'), text('d')], earlier: 2 })
+  })
+})
+
+describe('LineSplitter', () => {
+  it('keeps a line with no newline yet for the next read', () => {
+    const split = new LineSplitter()
+    expect(split.push('one\ntw')).toEqual(['one'])
+    expect(split.push('o')).toEqual([])
+    expect(split.push('\nthree\n')).toEqual(['two', 'three'])
+  })
+})
+
+describe('the transcript capability', () => {
+  it("is Claude Code's alone for now, a file named after the session in a project's folder", () => {
+    expect(AGENTS.filter(a => a.transcript)).toEqual([CLAUDE_CODE])
+    expect(ANTIGRAVITY.transcript).toBeUndefined()
+    expect(CODEX.transcript).toBeUndefined()
+    const source = CLAUDE_CODE.transcript!
+    expect(source).toMatchObject({ home: { dir: '.claude', envVar: 'CLAUDE_CONFIG_DIR' }, folder: 'projects', depth: 1 })
+    expect(source.isFile('abc.jsonl', 'abc')).toBe(true)
+    expect(source.isFile('abcd.jsonl', 'abc')).toBe(false)
+    expect(source.home.envVar).toBe(CLAUDE_CODE.account?.configVar)
+  })
+})

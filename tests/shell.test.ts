@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { legacyArg, shellLaunch, shellLine, shellRun } from '../src/main/shell'
+import { inheritedEnv, legacyArg, shellLaunch, shellLine, shellRun } from '../src/main/shell'
 
 describe('legacyArg', () => {
   it('leaves an argument with no quote alone, but doubles a trailing backslash it will quote', () => {
@@ -19,6 +19,39 @@ describe('legacyArg', () => {
 
   it('keeps an empty argument', () => {
     expect(legacyArg('')).toBe('""')
+  })
+})
+
+describe('inheritedEnv', () => {
+  it("leaves out a Claude Code session's variables when the app runs from one", () => {
+    const env = inheritedEnv({
+      PATH: '/bin',
+      CLAUDECODE: '1',
+      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      CLAUDE_CODE_SESSION_ID: 'x',
+      CLAUDE_CONFIG_DIR: '/work',
+    })
+    expect(env).toEqual({ PATH: '/bin', CLAUDE_CONFIG_DIR: '/work' })
+  })
+
+  it("keeps the person's own CLAUDE_CODE_ settings otherwise", () => {
+    expect(inheritedEnv({ PATH: '/bin', CLAUDE_CODE_USE_BEDROCK: '1' })).toEqual({ PATH: '/bin', CLAUDE_CODE_USE_BEDROCK: '1' })
+  })
+
+  it('still gives a session what the app adds for it', () => {
+    const saved = { ...process.env }
+    process.env.CLAUDECODE = '1'
+    process.env.CLAUDE_CODE_SESSION_ID = 'parent'
+    try {
+      const { env } = shellLaunch(['claude'], { CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1' })
+      expect(env.CLAUDECODE).toBeUndefined()
+      expect(env.CLAUDE_CODE_SESSION_ID).toBeUndefined()
+      expect(env.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS).toBe('1')
+      expect(shellRun(['claude', '-p', 'x']).env.CLAUDECODE).toBeUndefined()
+      expect(shellLine('npm run dev').env.CLAUDE_CODE_SESSION_ID).toBeUndefined()
+    } finally {
+      process.env = saved
+    }
   })
 })
 

@@ -1,0 +1,328 @@
+// Claude Code's transcript, turned into the rich view's events (src/shared/transcript.ts).
+//
+// Claude Code writes `<config folder>/projects/<cwd slug>/<session id>.jsonl` as it goes, from the
+// interactive TUI as much as from `-p`, about a second behind the screen: one JSON object a line
+// (read from 2.1.332). The lines that matter have `type` `user`, `assistant` or `system`; the rest
+// (`attachment`, `api-request-blob`, `data-flow-records`, `mode`, `last-prompt`, ...) are
+// bookkeeping, and most of the file. The format is Claude Code's own and changes without notice, so
+// everything here is read defensively: an unknown type of line, a missing field or a line that
+// isn't JSON is skipped, never thrown on, and the tests pin what is read to captured lines.
+//
+// - An assistant line holds one content block: text, thinking (not shown), or a tool call. A tool
+//   call is written as soon as the model makes it, before any permission prompt is answered.
+// - Its result comes in a later user line, matched by `tool_use_id`, with `toolUseResult` (an
+//   edit's `structuredPatch`, a command's stdout) and `permissionDecision` (who allowed it). A call
+//   refused at the prompt has no decision, and `User rejected tool use` for a result.
+// - A user line is the person's only when it isn't `isMeta`, its `origin` (when it has one) is
+//   `human`, and it isn't one of the tags Claude Code wraps what it injects in (a system reminder,
+//   a background task's notification, a local command's output).
+// - `system` lines end a turn (`turn_duration`), mark a compaction (`compact_boundary`), or carry an
+//   error; the rest are notices.
+// - `isSidechain` lines are a subagent's own, folded into its tool call.
+
+import type { ToolEvent, ToolKind, ToolPermission, TranscriptEvent, TranscriptParser } from './transcript'
+import { LineSplitter } from './transcript'
+
+/** Lines of a command's output, or of a diff, that one event carries; the rest are counted. */
+const MAX_LINES = 400
+/** Characters of one such line. */
+const MAX_LINE = 400
+/** Calls whose result is still to come that the parser remembers (an interrupted turn leaves some). */
+const MAX_OPEN = 200
+
+type Block = { type?: unknown; [k: string]: unknown }
+type Line = {
+  type?: unknown
+  subtype?: unknown
+  uuid?: unknown
+  timestamp?: unknown
+  cwd?: unknown
+  level?: unknown
+  content?: unknown
+  durationMs?: unknown
+  isMeta?: unknown
+  isSidechain?: unknown
+  isCompactSummary?: unknown
+  isVisibleInTranscriptOnly?: unknown
+  isApiErrorMessage?: unknown
+  origin?: { kind?: unknown }
+  message?: { content?: unknown }
+  toolUseResult?: unknown
+  permissionDecision?: { decision?: unknown; source?: unknown }
+}
+
+// What Claude Code wraps the text it puts in the person's turn in: never the person's own words.
+const INJECTED =
+  /^\s*<(system-reminder|local-command-[\w-]+|bash-stdout|bash-stderr|task-notification|ci-monitor-event|ide_[\w-]+|scheduled-task|artifact-content[\w-]*|command-message|command-args)\b/
+// A line whose type is a bookkeeping one, told from its start without parsing it: most of a long
+// transcript's bytes are these (`api-request-blob` lines reach a megabyte).
+const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system")/
+const INTERRUPTED = /^\[Request interrupted by user( for tool use)?\]/
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+const obj = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
+const blocks = (v: unknown): Block[] => (Array.isArray(v) ? v.filter((b): b is Block => !!obj(b)) : [])
+
+function firstLine(text: string, max = 120): string {
+  const line = text.trim().split('\n')[0] ?? ''
+  return line.length > max ? line.slice(0, max - 1) + '…' : line
+}
+
+/** Lines, each and all of them cut to what an event carries, and how many were left out. */
+function capLines(lines: string[]): { lines: string[]; cut: number } {
+  const kept = lines.slice(0, MAX_LINES).map(l => (l.length > MAX_LINE ? l.slice(0, MAX_LINE - 1) + '…' : l))
+  return { lines: kept, cut: Math.max(0, lines.length - MAX_LINES) }
+}
+
+/** The kind of a Claude Code tool, by its name: how its folded line looks. */
+export function claudeToolKind(name: string): ToolKind {
+  if (['Read', 'Glob', 'Grep', 'LS'].includes(name)) return 'read'
+  if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return 'edit'
+  if (name === 'Bash' || name === 'PowerShell') return 'bash'
+  if (name.startsWith('mcp__')) return 'mcp'
+  return 'other'
+}
+
+/** A tool call's folded line, paths shown from the session's folder. */
+function toolTitle(name: string, input: Record<string, unknown>, cwd: string): string {
+  const rel = (p: unknown) => {
+    const s = str(p)
+    return cwd && s.startsWith(cwd + '/') ? s.slice(cwd.length + 1) : s
+  }
+  switch (claudeToolKind(name)) {
+    case 'bash':
+      return firstLine(str(input.command))
+    case 'read':
+      if (name === 'Read') return rel(input.file_path)
+      return `${name} ${str(input.pattern) || rel(input.path)}`.trim()
+    case 'edit':
+      return rel(input.file_path ?? input.notebook_path)
+    case 'mcp': {
+      const [, server = '', tool = ''] = name.split('__')
+      const what = str(input.id) || str(input.card) || str(input.query)
+      return `${server} · ${tool}${what ? ' ' + firstLine(what, 60) : ''}`
+    }
+    default: {
+      const what = str(input.description) || str(input.skill) || str(input.prompt) || str(input.url)
+      return what ? `${name} ${firstLine(what, 80)}` : name
+    }
+  }
+}
+
+/** The text of a tool result's content: a string, or blocks of text (images are left out). */
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content
+  return blocks(content)
+    .map(b => (b.type === 'text' ? str(b.text) : ''))
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** An edit's diff: Claude Code's `structuredPatch`, else a new file's lines, else the strings swapped. */
+function editDiff(result: Record<string, unknown> | undefined, input: Record<string, unknown>): string[] | undefined {
+  const hunks = Array.isArray(result?.structuredPatch) ? result.structuredPatch.map(obj).filter(h => !!h) : []
+  if (hunks.length) {
+    return hunks.flatMap(h => [
+      `@@ -${Number(h.oldStart) || 0},${Number(h.oldLines) || 0} +${Number(h.newStart) || 0},${Number(h.newLines) || 0} @@`,
+      ...(Array.isArray(h.lines) ? h.lines.map(str) : []),
+    ])
+  }
+  const created = str(result?.content) || str(input.content)
+  if (created) {
+    const lines = created.replace(/\n$/, '').split('\n')
+    return [`@@ -0,0 +1,${lines.length} @@`, ...lines.map(l => '+' + l)]
+  }
+  const before = str(input.old_string)
+  const after = str(input.new_string)
+  if (before || after) return [...before.split('\n').map(l => '-' + l), ...after.split('\n').map(l => '+' + l)]
+  return undefined
+}
+
+/** Who allowed a call, from its result line; a call refused at the prompt has no decision of its own. */
+function permissionOf(line: Line, rejected: boolean): ToolPermission | undefined {
+  if (rejected) return { allowed: false, by: 'user' }
+  const d = obj(line.permissionDecision)
+  if (!d) return undefined
+  const source = str(d.source)
+  const by = source.startsWith('user') ? 'user' : source === 'hook' ? 'hook' : 'rule'
+  return { allowed: d.decision !== 'reject', by }
+}
+
+/** A call that awaits its result: the event as sent, and its input, for a diff the result lacks. */
+type Open = { event: ToolEvent; input: Record<string, unknown> }
+
+/** A parser for one Claude Code transcript, from its first line. */
+export function claudeTranscriptParser(): TranscriptParser {
+  const splitter = new LineSplitter()
+  const open = new Map<string, Open>()
+  let cwd = ''
+  let prompted = false
+  let count = 0
+
+  /** An id for an event that has none of its own: the line's, with the block's place in it. */
+  const idOf = (line: Line, i: number) => (str(line.uuid) ? `${str(line.uuid)}:${i}` : `n${count++}`)
+  const atOf = (line: Line) => (str(line.timestamp) ? { at: str(line.timestamp) } : {})
+
+  function said(line: Line, i: number, text: string, out: TranscriptEvent[]): void {
+    if (!text.trim()) return
+    const event = { id: idOf(line, i), ...atOf(line) }
+    if (INTERRUPTED.test(text)) {
+      const tool = !!/for tool use/.exec(text)
+      out.push({ ...event, t: 'note', kind: 'interrupt', text: tool ? 'Interrupted at a tool call' : 'Interrupted' })
+    } else if (!prompted) {
+      prompted = true
+      out.push({ ...event, t: 'prompt', text: firstLine(text, 120), full: text })
+    } else out.push({ ...event, t: 'user', text })
+  }
+
+  /** A string the person's turn holds: their words, a slash command, a shell line, or something injected. */
+  function userString(line: Line, content: string, out: TranscriptEvent[]): void {
+    const command = /<command-name>([\s\S]*?)<\/command-name>/.exec(content)
+    if (command) {
+      const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(content)?.[1] ?? ''
+      const name = command[1].trim()
+      out.push({ id: idOf(line, 0), ...atOf(line), t: 'user', text: `${name.startsWith('/') ? name : '/' + name} ${args.trim()}`.trim() })
+      return
+    }
+    const bash = /^<bash-input>([\s\S]*?)<\/bash-input>/.exec(content)
+    if (bash) {
+      out.push({ id: idOf(line, 0), ...atOf(line), t: 'user', text: `! ${bash[1].trim()}` })
+      return
+    }
+    if (INJECTED.test(content)) return
+    said(line, 0, content, out)
+  }
+
+  function result(line: Line, block: Block, out: TranscriptEvent[]): void {
+    const call = open.get(str(block.tool_use_id))
+    if (!call) return
+    open.delete(call.event.id)
+    const result = obj(line.toolUseResult)
+    const rejected = line.toolUseResult === 'User rejected tool use'
+    const failed = block.is_error === true || rejected
+    const text = resultText(block.content)
+    const event: ToolEvent = { ...call.event, ok: !failed }
+    delete event.pending
+    const permission = permissionOf(line, rejected)
+    if (permission) event.permission = permission
+    if (rejected) event.meta = 'Refused'
+    else if (failed) event.meta = firstLine(text.replace(/^Error: /, ''), 80)
+    if (event.kind === 'edit') {
+      const diff = !failed ? editDiff(result, call.input) : undefined
+      if (diff) {
+        const { lines, cut } = capLines(diff)
+        event.diff = lines
+        if (cut) event.cut = cut
+        event.add = diff.filter(l => l.startsWith('+')).length
+        event.del = diff.filter(l => l.startsWith('-')).length
+      }
+    } else if (!rejected) {
+      const file = obj(result?.file)
+      if (event.name === 'Read' && file) {
+        // A file read: its line count, not its text.
+        if (!failed) event.meta = `${Number(file.numLines) || 0} lines`
+      } else {
+        const output =
+          result && typeof result.stdout === 'string'
+            ? [str(result.stdout), str(result.stderr)].filter(Boolean).join('\n')
+            : text
+        const all = output.replace(/\n+$/, '').split('\n')
+        if (output.trim()) {
+          const { lines, cut } = capLines(all)
+          event.detail = lines
+          if (cut) event.cut = cut
+        }
+        if (!failed) {
+          const last = all.filter(l => l.trim()).at(-1)
+          if (last) event.meta = firstLine(last, 80)
+        }
+      }
+    }
+    out.push(event)
+  }
+
+  function user(line: Line, out: TranscriptEvent[]): void {
+    if (line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true) return
+    const origin = str(obj(line.origin)?.kind)
+    if (origin && origin !== 'human') return
+    const content = line.message?.content
+    if (typeof content === 'string') return userString(line, content, out)
+    const texts: string[] = []
+    let i = 0
+    for (const block of blocks(content)) {
+      if (block.type === 'tool_result') result(line, block, out)
+      else if (block.type === 'text') {
+        const text = str(block.text)
+        if (INTERRUPTED.test(text)) said(line, ++i, text, out)
+        else if (!INJECTED.test(text) && text.trim()) texts.push(text)
+      }
+    }
+    if (texts.length) said(line, 0, texts.join('\n\n'), out)
+  }
+
+  function assistant(line: Line, out: TranscriptEvent[]): void {
+    const content = blocks(line.message?.content)
+    if (line.isApiErrorMessage === true) {
+      const text = content.map(b => str(b.text)).join('\n') || 'The request failed.'
+      out.push({ id: idOf(line, 0), ...atOf(line), t: 'error', text: firstLine(text, 300) })
+      return
+    }
+    content.forEach((block, i) => {
+      if (block.type === 'text' && str(block.text).trim()) {
+        out.push({ id: idOf(line, i), ...atOf(line), t: 'text', text: str(block.text) })
+      } else if (block.type === 'tool_use' && str(block.id)) {
+        const name = str(block.name)
+        const input = obj(block.input) ?? {}
+        const event: ToolEvent = {
+          id: str(block.id),
+          ...atOf(line),
+          t: 'tool',
+          kind: claudeToolKind(name),
+          name,
+          title: toolTitle(name, input, cwd),
+          pending: true,
+        }
+        open.set(event.id, { event, input })
+        if (open.size > MAX_OPEN) open.delete(open.keys().next().value as string)
+        out.push(event)
+      }
+    })
+  }
+
+  function system(line: Line, out: TranscriptEvent[]): void {
+    const event = { id: idOf(line, 0), ...atOf(line) }
+    if (line.subtype === 'turn_duration') {
+      out.push({ ...event, t: 'turn', ...(typeof line.durationMs === 'number' ? { ms: line.durationMs } : {}) })
+    } else if (line.subtype === 'compact_boundary') {
+      out.push({ ...event, t: 'note', kind: 'compact', text: 'The conversation was compacted' })
+    } else if (line.level === 'error' && str(line.content)) {
+      out.push({ ...event, t: 'error', text: firstLine(str(line.content), 300) })
+    }
+  }
+
+  return {
+    push(text) {
+      const out: TranscriptEvent[] = []
+      for (const raw of splitter.push(text)) {
+        if (!raw || BOOKKEEPING.test(raw)) continue
+        let line: Line
+        try {
+          line = JSON.parse(raw)
+        } catch {
+          continue
+        }
+        if (!obj(line) || line.isSidechain === true) continue
+        if (str(line.cwd)) cwd = str(line.cwd)
+        try {
+          if (line.type === 'user') user(line, out)
+          else if (line.type === 'assistant') assistant(line, out)
+          else if (line.type === 'system') system(line, out)
+        } catch {
+          // A line of a shape this build doesn't know: skipped, as an unknown type is.
+        }
+      }
+      return out
+    },
+  }
+}

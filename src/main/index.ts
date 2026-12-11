@@ -53,6 +53,7 @@ import { shellProbe } from './shell'
 import { moveCardBetween, moveListBetween } from './store'
 import { suggestTheme } from './suggest'
 import { addDirsFor, CLAUDE, openInDesktop, promptFor, resume, resumeAddDirs, stopDesktopWatches, tackle } from './tackle'
+import { transcriptDirs, TranscriptTails } from './transcripts'
 import { trustTarget, untrustedDirs } from './trust'
 import { releasesPage, updateMode, Updates } from './updates'
 
@@ -170,12 +171,20 @@ const popouts = new Popouts({
 const sendPopout = (id: string, channel: string, ...args: unknown[]) =>
   popouts.windowOf(id)?.webContents.send(channel, id, ...args)
 
+// The sessions' transcripts some window shows the conversation of (src/main/transcripts.ts): each
+// window hears only the sessions it asked for, and only what is new.
+const transcripts = new TranscriptTails<WebContents>({
+  send: (contents, update) => !contents.isDestroyed() && contents.send('transcript:update', update),
+})
+const transcriptWindows = new WeakSet<WebContents>()
+
 const ptys = new PtyManager({
   created: info => broadcast('pty:created', info),
   data: (id, data) => popouts.target(id)?.send('pty:data', id, data),
   exit: (id, code, info, status) => {
     broadcast('pty:exit', id, code)
     sendPopout(id, 'pty:exit', code)
+    if (info.sessionId) void transcripts.ended(info.sessionId)
     notices.get(id)?.close()
     void notifyTerminal({ event: 'exit', previous: status, terminal: info, exitCode: code })
   },
@@ -882,6 +891,20 @@ function registerIpc(): void {
     return { info, status: ptys.info(id)?.status, scrollback: ptys.scrollback(id) }
   })
   ipcMain.handle('pty:list', () => ptys.list())
+  // A window starts or stops showing a session's conversation (src/main/transcripts.ts). An agent
+  // that keeps no transcript has none: null.
+  ipcMain.handle('transcript:watch', async (e, sessionId: string, agentId?: string) => {
+    const agent = agentOf(agentId)
+    if (!agent.transcript || typeof sessionId !== 'string' || !sessionId) return null
+    const contents = e.sender
+    if (!transcriptWindows.has(contents)) {
+      transcriptWindows.add(contents)
+      contents.once('destroyed', () => transcripts.drop(contents))
+    }
+    const dirs = transcriptDirs(agent, await workClaudeDir())
+    return transcripts.watch(contents, { sessionId, source: agent.transcript, dirs })
+  })
+  ipcMain.handle('transcript:unwatch', (e, sessionId: string) => transcripts.unwatch(e.sender, sessionId))
   ipcMain.handle('pty:show', (_e, id: string) => showTerminal(id))
 
   // A project in a window of its own (projectwindows.ts), and where a board is shown: in the
@@ -1232,6 +1255,7 @@ function prepareQuit(): Promise<void> {
   shutdown ??= (async () => {
     try {
       ptys.killAll()
+      transcripts.stopAll()
       stopDesktopWatches()
       repoWatch.stop()
       updates?.stop()

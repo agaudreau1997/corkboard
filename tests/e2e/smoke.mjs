@@ -12,7 +12,7 @@
 // e.g. dist/linux-unpacked/corkboard after `npm run dist:linux`.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -154,6 +154,7 @@ writeFileSync(
 )
 writeFileSync(path.join(standInMod, 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./hooks.ts'] }, null, 2))
 writeFileSync(path.join(standInMod, 'hooks', 'hooks.ts'), 'export function register() {}\n')
+const transcriptsDir = path.join(scratch, 'transcripts')
 const fakeScript = path.join(scratch, 'fake-claude.mjs')
 writeFileSync(
   fakeScript,
@@ -183,6 +184,20 @@ writeFileSync(
     '  const signedIn = !dir || existsSync(mark)',
     "  console.log(JSON.stringify(signedIn ? { loggedIn: true, email: dir ? 'work@example.com' : 'personal@example.com', subscriptionType: dir ? 'team' : 'max' } : { loggedIn: false, authMethod: 'none' }))",
     '  process.exit(signedIn ? 0 : 1)',
+    '}',
+    // A session started with an id writes a transcript, as Claude Code does, where the app looks
+    // for it (CORKBOARD_TRANSCRIPTS_DIR): its prompt, a sentence, and a command still running.
+    "const sid = argv.includes('--session-id') ? argv[argv.indexOf('--session-id') + 1] : ''",
+    "if (sid && process.env.CORKBOARD_TRANSCRIPTS_DIR) {",
+    "  const tdir = nodePath.join(process.env.CORKBOARD_TRANSCRIPTS_DIR, process.cwd().replace(/[^A-Za-z0-9]/g, '-'))",
+    '  mkdirSync(tdir, { recursive: true })',
+    "  const line = (n, o) => JSON.stringify({ ...o, uuid: sid + '-' + n, sessionId: sid, cwd: process.cwd() }) + '\\n'",
+    "  const said = (n, content) => line(n, { type: 'assistant', message: { role: 'assistant', content } })",
+    "  appendFileSync(nodePath.join(tdir, sid + '.jsonl'),",
+    "    JSON.stringify({ type: 'queue-operation', operation: 'enqueue' }) + '\\n' +",
+    "    line(1, { type: 'user', message: { role: 'user', content: argv.at(-1) } }) +",
+    "    said(2, [{ type: 'text', text: 'On it.' }]) +",
+    "    said(3, [{ type: 'tool_use', id: 'toolu_' + sid, name: 'Bash', input: { command: 'npm test' } }]))",
     '}',
     "const cloud = argv[0] === '--cloud'",
     "let prompt = 'none'",
@@ -507,6 +522,8 @@ const launchApp = () => electron.launch({
     CORKBOARD_OPEN_URL_LOG: urlLog,
     CORKBOARD_DESKTOP_SESSIONS_DIR: path.join(scratch, 'desktop-sessions'),
     CORKBOARD_CLAUDE_PROJECTS_DIR: path.join(scratch, 'claude-projects'),
+    // Where the rich view looks for a session's transcript, which the stand-in `claude` writes.
+    CORKBOARD_TRANSCRIPTS_DIR: transcriptsDir,
     CORKBOARD_CLAUDE_JSON: claudeJson,
     CORKBOARD_DESKTOP_POLL_MS: '300',
     // Never looks for Corkboard updates, even as a packaged app.
@@ -2165,6 +2182,39 @@ try {
   check(!!(await until(async () => (await tackleIcon()).includes('shell'))), 'a session that ends hands the tab back to the titles')
   const stranger = await mcpTool(mcpUrl, mcpToken, 'report_status', { session: 'no-such-session', status: 'working' })
   check(stranger.error?.includes('no-such-session') ?? false, `a session no tab runs is refused (${stranger.error})`)
+
+  // ---- the session's conversation, read from the transcript the stand-in wrote ----
+  // No view shows it yet: the window asks through the bridge, as the Conversation view will.
+  const transcriptOf = () => {
+    for (const folder of existsSync(transcriptsDir) ? readdirSync(transcriptsDir) : []) {
+      const file = path.join(transcriptsDir, folder, `${sessionId}.jsonl`)
+      if (existsSync(file)) return file
+    }
+  }
+  check(!!(await until(() => transcriptOf())), 'the stand-in wrote the session a transcript')
+  const watched = await page.evaluate(async id => {
+    window.__transcript = []
+    window.__transcriptOff = window.corkboard.on.transcript(update => update.sessionId === id && window.__transcript.push(update))
+    return window.corkboard.transcript.watch(id)
+  }, sessionId)
+  const shapes = events => events.map(e => `${e.t}${e.t === 'tool' ? `:${e.title}:${e.pending ? 'pending' : e.ok}` : ''}`).join(' ')
+  check(shapes(watched?.events ?? []) === 'prompt text tool:npm test:pending' && watched.earlier === 0, `the window gets the conversation so far (${shapes(watched?.events ?? [])})`)
+  check(watched?.events[0].full?.includes(tackleId) ?? false, 'its first event is the tackle prompt')
+  appendFileSync(
+    transcriptOf(),
+    JSON.stringify({ type: 'user', uuid: `${sessionId}-4`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${sessionId}`, content: 'Tests  3 passed (3)' }] }, toolUseResult: { stdout: 'Tests  3 passed (3)', stderr: '' } }) + '\n' +
+      JSON.stringify({ type: 'assistant', uuid: `${sessionId}-5`, message: { role: 'assistant', content: [{ type: 'text', text: 'The tests pass.' }] } }) + '\n',
+  )
+  const transcriptHeard = () => page.evaluate(() => window.__transcript.flatMap(u => u.events))
+  check(!!(await until(async () => (await transcriptHeard()).length >= 2)), 'what the session writes next reaches the window')
+  const next = await transcriptHeard()
+  check(shapes(next) === 'tool:npm test:true text', `only what is new: the command's result, under its id, and the text after it (${shapes(next)})`)
+  check(next[0]?.id === watched?.events[2]?.id && next[0]?.meta === 'Tests  3 passed (3)', `the result replaces the call it answers (${next[0]?.meta})`)
+  check((await page.evaluate(id => window.corkboard.transcript.watch(id, 'agy'), sessionId)) === null, 'an agent that keeps no transcript has no conversation')
+  await page.evaluate(id => {
+    window.__transcriptOff()
+    return window.corkboard.transcript.unwatch(id)
+  }, sessionId)
 
   // ---- a session takes a card, then lets go of it: the card file and the tab follow ----
   // The board's flow has no doing list, so the adopted card stays where it is.
