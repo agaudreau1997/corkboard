@@ -20,6 +20,7 @@
 // into a fork of someone else's repo too, where it stays in the fork's history.
 
 import { sharedPrefixKeys } from './project'
+import { foldIds } from './sessioncards'
 import type { BoardMeta, Card } from './types'
 
 export type PromptContext = {
@@ -67,13 +68,14 @@ export type PromptRepo = { name: string; path?: string; about?: string }
 
 export type Purpose = 'tackle' | 'discuss' | 'untangle'
 
+/** A session's name: its card and title, its list's title, or its cards' ids folded (`G-1 +2`). */
 export function sessionName(cards: Card[], groupTitle?: string, purpose: Purpose = 'tackle'): string {
   const name =
     cards.length === 1
       ? `${cards[0].id} ${truncate(cards[0].title, 48)}`
       : groupTitle
         ? `${groupTitle} (${cards.length} cards)`
-        : `${cards.map(c => c.id).join(' ')}`
+        : foldIds(cards.map(c => c.id))
   if (purpose === 'tackle') return name
   if (purpose === 'untangle') return `Untangle ${name}`
   return cards.length > 1 ? `Triage ${name}` : `Discuss ${name}`

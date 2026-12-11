@@ -3907,6 +3907,8 @@ select.quiet {
   min-height: 0;
   overflow: auto;
   padding: 22px max(24px, 6%) 30px;
+  /* Its size is what the session's cards bar asks of the room beside the column (`.conv-cards`). */
+  container: conv-scroll / size;
 }
 
 .conv-col {
@@ -4350,16 +4352,15 @@ select.quiet {
 
 /* The session's cards (ConversationCards.tsx), at the top of the column and staying there as it
    scrolls: the board kept in sight while the agent works. It stays under the column's top padding,
-   which its shadow fills, so the lines scrolled past don't show above it. */
+   which its shadow fills, so the lines scrolled past don't show above it. A session holding more
+   than a few cards folds it to one line (`.folds`), its list under that line once opened. Where
+   the gutter beside the column has room for it, it floats there instead (the container query
+   below). */
 .conv-cards {
   position: sticky;
   top: 0;
   z-index: 2;
   box-shadow: 0 -22px 0 var(--term-bg);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -4369,8 +4370,135 @@ select.quiet {
   color: var(--muted);
 }
 
+.conv-cards-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.conv-cards-head,
+.conv-cards-list,
+.conv-cards-actions {
+  display: contents;
+}
+
+.conv-cards-count {
+  display: none;
+}
+
 .conv-cards .gap {
   flex: 1;
+}
+
+.conv-cards-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.conv-cards-fold .caret {
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+
+.conv-cards.open .conv-cards-fold .caret {
+  transform: rotate(90deg);
+}
+
+/* Folded, the list is under the line, and scrolls within itself past half the view's height. */
+.conv-cards.folds .conv-cards-list {
+  display: none;
+}
+
+.conv-cards.folds.open .conv-cards-list {
+  order: 1;
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-height: 45cqh;
+  overflow: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* A wide window: the gutter left of the column fits a narrow list, sticky at the top of the
+   view and as tall as it at most, scrolling within itself; the column keeps its whole width. The
+   bar itself takes no room in the column, its list hung out of it to the left. */
+@container conv-scroll (min-width: 1190px) {
+  .conv-cards {
+    top: 8px;
+    height: 0;
+    margin-bottom: -14px;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .conv-cards-panel {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 14px);
+    width: 200px;
+    max-height: calc(100cqh - 16px);
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: linear-gradient(180deg, var(--sheen), transparent), var(--bg);
+  }
+
+  .conv-cards-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 4px;
+  }
+
+  .conv-cards-fold,
+  .conv-cards .gap {
+    display: none;
+  }
+
+  .conv-cards-count {
+    display: inline;
+  }
+
+  .conv-cards .conv-cards-list,
+  .conv-cards.folds .conv-cards-list {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .conv-cards .conv-card {
+    display: block;
+    white-space: normal;
+  }
+
+  .conv-cards-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
 }
 
 .conv-card {
@@ -4589,6 +4717,9 @@ select.quiet {
 }
 
 .set-nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   padding: 6px 10px;
   border: 0;
   border-radius: 7px;
@@ -4596,6 +4727,13 @@ select.quiet {
   color: var(--text-2);
   font-size: 13px;
   text-align: left;
+}
+
+.set-nav button svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
 }
 
 .set-nav button:hover {
@@ -5606,81 +5744,10 @@ button.danger-fill:hover {
   gap: 8px;
 }
 
-/* A project's *Archive*, after its sessions: quieter than they are, with its count. */
-.archive-entry {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 26px;
-  padding: 0 2px 0 30px;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  font-size: 12.5px;
-  text-align: left;
-}
-
-.archive-entry svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-
-.archive-entry .archive-label {
-  flex: 1;
-}
-
-.archive-entry:hover {
-  background: var(--bg-3);
-  color: var(--text);
-}
-
-.archive-entry.active {
-  background: var(--active);
-  color: var(--text);
-}
-
-/* A project's Archive page, in its tab in place of the board. */
-.archive-page {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-.archive-body {
-  flex: 1;
-  overflow: auto;
-  padding: 16px 20px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-}
-
-.archive-body > * {
-  max-width: 760px;
-}
-
-.archive-intro {
-  margin: 0;
-  max-width: 62ch;
-  font-size: 13px;
-}
-
-.archive-section h3 {
-  margin: 0 0 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
+/* A project's archive, in its settings: each kind a group, each thing archived a row of it. */
 .archive-empty {
   margin: 0;
+  padding: 12px 14px;
   font-size: 12.5px;
 }
 
@@ -5688,14 +5755,12 @@ button.danger-fill:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg-2);
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
 }
 
-.archive-row + .archive-row {
-  margin-top: 6px;
+.archive-row:first-child {
+  border-top: 0;
 }
 
 .archive-row > button {

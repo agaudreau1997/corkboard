@@ -1143,7 +1143,7 @@ function openProjectWindow(place: ProjectPlace): BrowserWindow {
 }
 
 /**
- * Shows a board (a card on it, or its project's Archive page) in the window its project is in (its
+ * Shows a board (a card on it, or its project's archive) in the window its project is in (its
  * own, else the main window), and brings that window to the front.
  */
 function showBoard(key: string, opts: BoardShow = {}): void {

@@ -1,6 +1,6 @@
-// A project's Archive page reads `projectArchive`: every board's archived boards, lists and cards,
-// child boards included, with what is archived inside an archived thing counted on its row rather
-// than listed on its own.
+// A project's archive, in its settings, reads `projectArchive`: every board's archived boards,
+// lists and cards, child boards included, with what is archived inside an archived thing counted on
+// its row rather than listed on its own.
 
 import { describe, expect, it } from 'vitest'
 import { archiveCount, projectArchive, type ArchiveSource } from '@shared/archive'

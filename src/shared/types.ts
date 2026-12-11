@@ -596,5 +596,5 @@ export type UpdateStatus = {
  */
 export type ProjectPlace = { project: string; board: string; view: string }
 
-/** What a window is asked to show of a board: a view, a card on it, or its project's Archive page. */
+/** What a window is asked to show of a board: a view, a card on it, or its project's archive (in its settings). */
 export type BoardShow = { view?: string; card?: string; archive?: boolean }

@@ -6,8 +6,9 @@
 // into a window of its own; its tab leaves the bar until that window closes.
 
 import { useRef } from 'react'
+import { foldName, nameTooltip } from '@shared/sessioncards'
 import { sessionProject } from '@shared/sessions'
-import { actions, archiveInFront, findNode, projectIdOf, sessionInFront, useStore, waitingSessions, type Tab } from '../state'
+import { actions, findNode, projectIdOf, sessionInFront, useStore, waitingSessions, type Tab } from '../state'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
@@ -57,13 +58,11 @@ function ProjectTab({ tab, active }: { tab: Tab; active: boolean }) {
     const id = active ? sessionInFront(s) : null
     return id ? s.terminals.find(t => t.id === id) : undefined
   })
-  const session = front && sessionProject(front) === projectIdOf(tab.path) ? front.title : undefined
-  const archive = useStore(s => active && archiveInFront(s) === projectIdOf(tab.path))
+  const session = front && sessionProject(front) === projectIdOf(tab.path) ? foldName(front.title) : undefined
   const drag = useTabDrag(tab.path)
   const node = findNode(tree, tab.path)
-  // The main board goes by the project's name alone; another board, a session, or the project's
-  // Archive page follows it.
-  const sub = session ?? (archive ? 'Archive' : tab.path === project?.mainBoard ? undefined : (node?.title ?? tab.path))
+  // The main board goes by the project's name alone; another board, or a session, follows it.
+  const sub = session ?? (tab.path === project?.mainBoard ? undefined : (node?.title ?? tab.path))
   return (
     <div
       ref={drag.ref}
@@ -80,7 +79,11 @@ function ProjectTab({ tab, active }: { tab: Tab; active: boolean }) {
     >
       <ProjectMark project={project} />
       <span className="tab-project">{project?.name ?? node?.title ?? tab.path}</span>
-      {sub !== undefined && <span className="tab-sub">› {sub}</span>}
+      {sub !== undefined && (
+        <span className="tab-sub" title={session !== undefined && front ? nameTooltip(front.title, front.cardIds) : undefined}>
+          › {sub}
+        </span>
+      )}
       <button
         className="tab-popout"
         aria-label="Open in its own window"

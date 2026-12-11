@@ -151,7 +151,7 @@ async function archiveBoard(node: BoardNode) {
   const children = node.children.length ? ' Its child boards go with it.' : ''
   const ok = await actions.confirm(
     `Archive “${node.title}”?`,
-    `It leaves its parent's flow and the menus; its folder, its key and its cards stay in the board repo as they are.${children} The project's Archive page, in the side panel, opens it read-only and restores it.`,
+    `It leaves its parent's flow and the menus; its folder, its key and its cards stay in the board repo as they are.${children} The project's archive, in its settings, opens it read-only and restores it.`,
     'Archive board',
   )
   if (ok) await actions.archiveBoard(node.path, true)
