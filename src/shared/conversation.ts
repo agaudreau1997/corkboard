@@ -7,13 +7,16 @@
 // and a line each buried what it said under them: a run of two calls or more is one line, `Ran 4
 // commands and read 1 file`, which opens into the calls' own lines (one that failed folds in too,
 // and the run's line says how many did). An edit is never folded in: its diff is what people look
-// for in a conversation, so it stays on a line of its own and breaks the run. Nor is a call still
+// for in a conversation, so it stays on a line of its own and breaks the run, as a question to the
+// person does (the question and its answer are what the person said). Nor is a call still
 // running: the run folds what has ended, and the live call stays on its own line under it (with its
 // ask, when it waits for an answer), to go into the run once it ends.
 //
 // The transcript alone can't say that a turn is running, nor that a tool call waits for the person
 // rather than running (the spike, CORK-170): both come from the tab's status (the companion mod's
-// reports, or the terminal's title), read with the events the transcript has so far.
+// reports, or the terminal's title), read with the events the transcript has so far. A question
+// the agent asks the person (Claude Code's AskUserQuestion) isn't in the transcript at all until it
+// is answered, so the view reads it off the terminal's screen while it is asked.
 //
 // Nor does it say how the session's cards moved: those lines come from the board itself (the
 // window's store sees every change to a card, whoever made it: a board tool, the window, an agent
@@ -23,6 +26,7 @@
 // Pure (no Electron, no DOM), so the tests and the renderer share it.
 
 import type { AgentDefinition } from './agents'
+import type { QuestionMenu } from './ptyinput'
 import type { DiffLine } from './changes'
 import type { ToolEvent, TranscriptEvent } from './transcript'
 import type { BoardMeta, Card, PtyInfo, TerminalStatus } from './types'
@@ -119,15 +123,15 @@ export type ConversationItem =
   | { t: 'tools'; id: string; tools: ToolEvent[] }
   | { t: 'move'; move: CardMove }
 
-/** A call a run folds: one that has ended, and isn't an edit. */
-const foldable = (e: TranscriptEvent): e is ToolEvent => e.t === 'tool' && !e.pending && e.kind !== 'edit'
+/** A call a run folds: one that has ended, and isn't an edit or a question to the person. */
+const foldable = (e: TranscriptEvent): e is ToolEvent => e.t === 'tool' && !e.pending && e.kind !== 'edit' && e.kind !== 'ask'
 
 /** An ISO time as a number to compare, NaN when there is none. */
 const timeOf = (iso: string | undefined) => (iso ? Date.parse(iso) : NaN)
 
 /**
- * The events as the view's lines: two calls or more in a row that a run folds (ended, and not an
- * edit) become one line; a turn's end is no line of its own, and ends a run. A run's
+ * The events as the view's lines: two calls or more in a row that a run folds (ended, neither an
+ * edit nor a question) become one line; a turn's end is no line of its own, and ends a run. A run's
  * line keeps its first call's id, so it stays the same line (opened or not) as the run grows.
  *
  * The card moves go in by time: before the first event written after them, so a board tool's move
@@ -251,6 +255,26 @@ export function askingTool(events: TranscriptEvent[], status: TerminalStatus | u
     if (e.t === 'tool' && e.pending) return e.id
   }
   return undefined
+}
+
+/** The last question to the person the transcript has with no answer yet, if any. */
+export function pendingQuestion(events: TranscriptEvent[]): ToolEvent | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (e.t === 'tool' && e.kind === 'ask' && e.pending) return e
+  }
+  return undefined
+}
+
+/**
+ * Whether the question on the screen is one a call asks: one of its questions (compared without
+ * white space, as the screen wraps it), or the review of their answers.
+ */
+export function asksOnScreen(tool: Pick<ToolEvent, 'questions' | 'title'>, menu: QuestionMenu): boolean {
+  if (menu.kind === 'review') return true
+  const squeeze = (s: string) => s.replace(/\s+/g, '')
+  const asked = tool.questions?.length ? tool.questions.map(q => q.question) : [tool.title]
+  return asked.some(q => squeeze(q) === squeeze(menu.question))
 }
 
 /**

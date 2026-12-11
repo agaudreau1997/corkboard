@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { ANTIGRAVITY, CLAUDE_CODE, CODEX } from '../src/shared/agents'
 import {
   askingTool,
+  asksOnScreen,
   cardLabel,
   cardMove,
   type CardMove,
@@ -14,6 +15,7 @@ import {
   heldChange,
   listName,
   moveWords,
+  pendingQuestion,
   hasConversation,
   recentItems,
   runKind,
@@ -75,6 +77,11 @@ describe("the conversation's lines", () => {
   it('keeps an edit on its own line, which breaks a run', () => {
     const items = conversationItems([bash('b1'), bash('b2'), edit('e1'), read('r1'), edit('e2'), read('r2'), read('r3')])
     expect(lines(items)).toEqual(['tools:b1:2', 'e1', 'r1', 'e2', 'tools:r2:2'])
+  })
+
+  it('keeps a question to the person on its own line, which breaks a run', () => {
+    const asked: ToolEvent = { id: 'q1', t: 'tool', kind: 'ask', name: 'AskUserQuestion', title: 'Which colour?', ok: true, questions: [{ question: 'Which colour?', options: [], answer: 'Blue' }] }
+    expect(lines(conversationItems([bash('b1'), bash('b2'), asked, bash('b3'), bash('b4')]))).toEqual(['tools:b1:2', 'q1', 'tools:b3:2'])
   })
 
   it('folds a call that failed with the rest, but never one still running', () => {
@@ -167,6 +174,31 @@ describe("what the tab's status adds", () => {
     expect(askingTool(events, 'permission')).toBe('b1')
     expect(askingTool(events, 'working')).toBeUndefined()
     expect(askingTool([text('a')], 'permission')).toBeUndefined()
+  })
+
+  it('finds the question to the person still unanswered, and tells whether the screen shows it', () => {
+    const q = (id: string, over: Partial<ToolEvent> = {}): ToolEvent => ({
+      id,
+      t: 'tool',
+      kind: 'ask',
+      name: 'AskUserQuestion',
+      title: 'Which colour should the button be?',
+      pending: true,
+      questions: [
+        { question: 'Which colour should the button be?', options: [] },
+        { question: 'Which sizes should it come in?', options: [] },
+      ],
+      ...over,
+    })
+    expect(pendingQuestion([q('q1'), text('a')])?.id).toBe('q1')
+    expect(pendingQuestion([q('q1', { pending: undefined, ok: true })])).toBeUndefined()
+    expect(pendingQuestion(events)).toBeUndefined()
+    const menu = (question: string, kind: 'pick' | 'review' = 'pick') => ({ kind, question, options: [], tabs: true, ready: true })
+    expect(asksOnScreen(q('q1'), menu('Which sizes should it come in?'))).toBe(true)
+    // The screen wraps a long question: compared without white space.
+    expect(asksOnScreen(q('q1'), menu('Which colour should the  button be?'))).toBe(true)
+    expect(asksOnScreen(q('q1'), menu('Which licence?'))).toBe(false)
+    expect(asksOnScreen(q('q1'), menu('Review your answers', 'review'))).toBe(true)
   })
 
   it('runs a turn while the status says working, until a turn ends after it started saying so', () => {

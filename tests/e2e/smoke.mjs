@@ -536,6 +536,55 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     await push.locator('.ev-asking .opts').getByRole('button', { name: 'Yes', exact: true }).click()
     check(!!(await until(() => ptyInput() === '1')), `Yes sends the menu's key for it, and nothing else (${JSON.stringify(ptyInput())})`)
     check(!!(await until(async () => (await options.count()) === 0)), 'and the buttons go once it is answered')
+
+    // A question the agent asks with its options (AskUserQuestion): Claude Code writes nothing of it
+    // to the transcript until it is answered, so the card comes from the dialog on the screen (as
+    // 2.1.332 draws it: tests/fixtures/claude-question-*.txt, cut to the dialog and to this width).
+    appendFileSync(file, answer(21, 'toolu_push', '', { stdout: '', stderr: '' }))
+    await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'waiting' })
+    const dialog = name => {
+      const rows = readFileSync(path.join(appDir, 'tests', 'fixtures', name), 'utf8').split('\n')
+      return rows.slice(rows.findIndex(r => r.startsWith('─'))).map(r => r.replace(/─{60,}/, '─'.repeat(60))).join('\n')
+    }
+    const keysBefore = ptyInput()
+    const keys = () => ptyInput().slice(keysBefore.length)
+    writeFileSync(ptyScreen, dialog('claude-question-colour.txt'))
+    const card = conv.locator('.ev-asked.asking')
+    const picks = card.locator('.ev-question .opts button')
+    check(
+      !!(await until(async () => (await card.locator('.tt').textContent()) === 'Which colour should the button be?' && (await picks.allTextContents()).join('|') === 'Red|Green|Blue')),
+      `a question on the screen is a card, its options as buttons (${(await picks.allTextContents()).join('|')})`,
+    )
+    await card.getByRole('button', { name: 'Green', exact: true }).click()
+    check(!!(await until(() => keys() === '2')), `an option sends its digit (${JSON.stringify(keys())})`)
+    writeFileSync(ptyScreen, dialog('claude-question-sizes-ticked.txt'))
+    check(
+      !!(await until(async () => (await picks.allTextContents()).join('|') === '✔Small|Medium|✔Large|Next' && (await card.getByRole('button', { name: 'Small' }).getAttribute('aria-pressed')) === 'true')),
+      `the next question's options to tick, ticked as on the screen (${(await picks.allTextContents()).join('|')})`,
+    )
+    await card.getByRole('button', { name: 'Medium', exact: true }).click()
+    check(!!(await until(() => keys() === '22')), 'an option to tick sends its digit')
+    await card.getByRole('button', { name: 'Next', exact: true }).click()
+    check(!!(await until(() => keys() === '22\x1b[C')), `Next goes on with Right (${JSON.stringify(keys())})`)
+    // Answered: the dialog gone, and the call written with its answers.
+    writeFileSync(ptyScreen, '')
+    const questions = [
+      { question: 'Which colour should the button be?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }] },
+      { question: 'Which sizes should it come in?', header: 'Sizes', multiSelect: true, options: [{ label: 'Small' }, { label: 'Medium' }, { label: 'Large' }] },
+    ]
+    const answers = { 'Which colour should the button be?': 'Green', 'Which sizes should it come in?': 'Small, Medium, Large' }
+    appendFileSync(
+      file,
+      call(22, 'toolu_ask', 'AskUserQuestion', { questions }) + answer(23, 'toolu_ask', 'Your questions have been answered.', { questions, answers, annotations: {} }),
+    )
+    const askedLine = conv.locator('.ev-asked:not(.asking)')
+    check(
+      !!(await until(async () => (await card.count()) === 0 && (await askedLine.locator('.ev-head').allTextContents()).join('|') === 'Which colour should the button be?→ Green|Which sizes should it come in?→ Small, Medium, Large')),
+      `once answered, its line says each question and its answer (${(await askedLine.locator('.ev-head').allTextContents()).join('|')})`,
+    )
+    check(keys() === '22\x1b[C', 'and nothing more was sent')
+    await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'permission' })
+    const keysSoFar = ptyInput()
     // Another call asks, under a menu that can't be read for sure (the folder trust question has no
     // digits): no button, only the way to the terminal.
     writeFileSync(ptyScreen, [' Is this a project you trust?', '', ' ❯ No, exit', '   Yes, I trust this folder', '', ' Enter to confirm · Esc to cancel'].join('\n'))
@@ -547,7 +596,7 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
       (await asked.locator('.ev-asking .opts button').count()) === 0 && (await asked.getByRole('button', { name: 'Answer in the terminal' }).count()) === 1,
       'under a menu it cannot match, only Answer in the terminal shows',
     )
-    check(ptyInput() === '1', 'and no key was sent')
+    check(ptyInput() === keysSoFar, 'and no key was sent')
   }
   await asked.getByRole('button', { name: 'Answer in the terminal' }).click()
   check(

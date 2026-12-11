@@ -18,18 +18,23 @@
 // message as a bracketed paste and Enter, Esc, Shift+Tab and a leading `/` as keys
 // (src/shared/ptyinput.ts). A call waiting for a permission gets the menu's options as buttons, but
 // only once the same menu is read off the terminal's screen (src/renderer/src/screens.ts): a key is
-// never sent for a menu the view can't see. Nothing goes to a terminal whose agent isn't running
+// never sent for a menu the view can't see. A question the agent asks with its options (Claude
+// Code's AskUserQuestion) is a card of its own, read off the screen as well (the transcript has no
+// line of it until it is answered), whose buttons pick, tick or submit as the dialog's keys do;
+// once answered, its line says the question and the answer. Nothing goes to a terminal whose agent isn't running
 // (its shell would take it), and a message waits while an ask's menu is on screen.
 
-import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
   askingTool,
+  asksOnScreen,
   type CardMove,
   conversationItems,
   type ConversationItem,
   KEPT_EVENTS,
+  pendingQuestion,
   recentItems,
   runKind,
   runTitle,
@@ -41,7 +46,20 @@ import {
 } from '@shared/conversation'
 import { agentOf } from '@shared/agents'
 import type { IconName } from '@shared/icons'
-import { answerKey, askEvidence, type AskMenu, type AskOption, KEYS, pasteInput, readAskMenu } from '@shared/ptyinput'
+import {
+  answerKey,
+  askEvidence,
+  type AskMenu,
+  type AskOption,
+  KEYS,
+  nextQuestionKey,
+  pasteInput,
+  questionKey,
+  type QuestionMenu,
+  type QuestionOption,
+  readAskMenu,
+  readQuestionMenu,
+} from '@shared/ptyinput'
 import { EventLog, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
 import { onScreen, screenRows } from '../screens'
@@ -145,6 +163,10 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   const asking = exited ? undefined : askingTool(events, status)
   const askingCall = asking ? events.find((e): e is ToolEvent => e.id === asking && e.t === 'tool') : undefined
   const ask = useAsk(info.id, askingCall)
+  // A question the agent asks: its call, when the transcript has it (Claude Code's has none until
+  // it is answered), and the dialog on the screen, read while the agent is stopped.
+  const questionCall = exited ? undefined : pendingQuestion(events)
+  const question = useQuestion(info.id, !exited && !transcript.ended && (status === 'waiting' || status === 'permission'))
   const running = !exited && !transcript.ended && agentRuns(status)
   // The transcript's latest event an error (a turn's end aside): its *Try again* asks the agent to
   // go on, once it is back at its prompt.
@@ -152,7 +174,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   const failed = !exited && !transcript.ended && last?.t === 'error' ? last.id : undefined
   const retry = () => {
     const now = useStore.getState().terminalStatus[info.id]
-    if (running && (now === 'waiting' || now === 'error') && !readAskMenu(screenRows(info.id) ?? [])) {
+    if (running && (now === 'waiting' || now === 'error') && !dialogOnScreen(info.id)) {
       api.pty.write(info.id, pasteInput(RETRY))
     } else onTerminal()
   }
@@ -217,11 +239,23 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
               onToggle={toggle}
               asking={asking}
               ask={ask}
+              question={question}
+              questionCall={questionCall?.id}
               failed={failed}
               onRetry={retry}
               onTerminal={onTerminal}
             />
           ))}
+          {!questionCall && question.menu && (
+            <div className="ev-tool ev-asked asking" data-tool="ask">
+              <div className="ev-head">
+                <ToolIcon kind="ask" />
+                <span className="tt">{question.menu.question}</span>
+                <span className="tm">waits for you</span>
+              </div>
+              <QuestionCard question={question} onTerminal={onTerminal} />
+            </div>
+          )}
           {working && (
             <div className="ev-work">
               <i className="term-status working" aria-hidden />
@@ -282,6 +316,50 @@ function useAsk(id: string, call: ToolEvent | undefined): Ask {
   return { menu: call && answered !== call.id ? menu : undefined, answer }
 }
 
+/** Whether the session's screen ends with a dialog that would take what is typed as its answer. */
+function dialogOnScreen(id: string): boolean {
+  const rows = screenRows(id) ?? []
+  return !!readAskMenu(rows) || !!readQuestionMenu(rows)
+}
+
+/** The question on the terminal's screen, read as it changes while `watch` holds, and how to answer it. */
+type Question = { menu?: QuestionMenu; answer: (option: QuestionOption) => void; next: () => void }
+
+function useQuestion(id: string, watch: boolean): Question {
+  const [menu, setMenu] = useState<QuestionMenu>()
+  useEffect(() => {
+    setMenu(undefined)
+    if (!watch) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const read = () => {
+      timer = undefined
+      const rows = screenRows(id)
+      const next = rows && readQuestionMenu(rows)
+      setMenu(now => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
+    }
+    read()
+    const off = onScreen(id, () => {
+      if (!timer) timer = setTimeout(read, 60)
+    })
+    return () => {
+      off()
+      clearTimeout(timer)
+    }
+  }, [id, watch])
+  // Read again now: a key goes only while the agent is stopped and the screen shows the same question.
+  const send = (key: (now: QuestionMenu | undefined) => string | undefined) => {
+    const status = useStore.getState().terminalStatus[id]
+    if (!menu || (status !== 'waiting' && status !== 'permission')) return
+    const k = key(readQuestionMenu(screenRows(id) ?? []))
+    if (k) api.pty.write(id, k)
+  }
+  return {
+    menu: watch ? menu : undefined,
+    answer: option => send(now => menu && questionKey(now, menu, option)),
+    next: () => send(now => menu && nextQuestionKey(now, menu)),
+  }
+}
+
 /** What the composer's status line says, after the agent's name. */
 const STATUS_TEXT: Record<TerminalStatus, string> = {
   working: 'working',
@@ -314,7 +392,7 @@ function Composer({ info, status, ended, onTerminal }: { info: PtyInfo; status: 
   const send = () => {
     if (!runs || !text.trim()) return
     // An ask's menu takes what is typed as its answer: the message waits until it is answered.
-    if (status === 'permission' || readAskMenu(screenRows(info.id) ?? [])) {
+    if (status === 'permission' || dialogOnScreen(info.id)) {
       setHeld(true)
       return
     }
@@ -417,13 +495,16 @@ type ItemProps = {
   onToggle: (id: string) => void
   asking: string | undefined
   ask: Ask
+  question: Question
+  /** The question to the person the transcript has with no answer yet. */
+  questionCall: string | undefined
   /** The error whose line offers *Try again*: the latest event. */
   failed: string | undefined
   onRetry: () => void
   onTerminal: () => void
 }
 
-function Item({ item, boardKey, open, onToggle, asking, ask, failed, onRetry, onTerminal }: ItemProps) {
+function Item({ item, boardKey, open, onToggle, asking, ask, question, questionCall, failed, onRetry, onTerminal }: ItemProps) {
   if (item.t === 'move') return <MoveLine move={item.move} boardKey={boardKey} />
   if (item.t === 'tools') return <Run id={item.id} tools={item.tools} open={open} onToggle={onToggle} onTerminal={onTerminal} />
   const event = item.event
@@ -441,6 +522,7 @@ function Item({ item, boardKey, open, onToggle, asking, ask, failed, onRetry, on
         </div>
       )
     case 'tool':
+      if (event.kind === 'ask') return <Asked tool={event} question={questionCall === event.id ? question : undefined} onTerminal={onTerminal} />
       return (
         <Tool tool={event} open={open.has(event.id)} onToggle={onToggle} asking={asking === event.id} ask={asking === event.id ? ask : undefined} onTerminal={onTerminal} />
       )
@@ -565,6 +647,91 @@ function Tool({ tool, open, onToggle, asking, ask, onTerminal }: ToolProps) {
   )
 }
 
+/**
+ * A question the agent asked: a line per question, with the answer once given. While it waits (a
+ * call the transcript has before its answer), the card under it answers what the screen shows of it.
+ */
+function Asked({ tool, question, onTerminal }: { tool: ToolEvent; question?: Question; onTerminal: () => void }) {
+  const questions = tool.questions?.length ? tool.questions : [{ question: tool.title, options: [] as { label: string }[], answer: undefined }]
+  const menu = question?.menu && asksOnScreen(tool, question.menu) ? question.menu : undefined
+  const state = tool.pending ? (question ? ' asking' : ' pending') : tool.ok === false ? ' failed' : ''
+  return (
+    <div className={`ev-tool ev-asked${state}`} data-tool="ask">
+      {questions.map((q, i) => (
+        <div key={i} className="ev-head">
+          <ToolIcon kind="ask" />
+          <span className="tt">{q.question}</span>
+          <span className="tm">
+            {tool.pending ? (
+              'waits for you'
+            ) : tool.ok === false ? (
+              <span className="fail">{tool.meta || 'not answered'}</span>
+            ) : q.answer !== undefined ? (
+              <span className="ans">→ {q.answer}</span>
+            ) : null}
+          </span>
+        </div>
+      ))}
+      {tool.pending && question && (
+        <QuestionCard question={{ ...question, menu }} onTerminal={onTerminal}>
+          {!menu && <div className="q-opts">{questions.find(q => q.answer === undefined)?.options.map(o => o.label).join(' · ')}</div>}
+        </QuestionCard>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The answers to a question on the screen: a button per option (a box to tick, for several), on to
+ * the next question, and the way to the terminal for an answer of one's own.
+ */
+function QuestionCard({ question, onTerminal, children }: { question: Question; onTerminal: () => void; children?: ReactNode }) {
+  const menu = question.menu
+  return (
+    <div className="ev-asking ev-question">
+      <div className="h">
+        <i className="term-status permission" aria-hidden />
+        Waiting for your answer.{' '}
+        <button className="link" onClick={onTerminal}>
+          {menu?.ready === false ? 'Typing an answer in the terminal' : 'Answer in the terminal'}
+        </button>
+      </div>
+      {children}
+      {menu?.review && (
+        <ul className="q-review">
+          {menu.review.map((r, i) => (
+            <li key={i}>
+              {r.question} <b>→ {r.answer}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+      {menu && (
+        <div className="opts" role="group" aria-label={menu.question}>
+          {menu.options.map(o => (
+            <button
+              key={o.key}
+              className={menu.kind === 'toggle' ? 'q-tick' : o.key === '1' ? 'primary' : ''}
+              aria-pressed={menu.kind === 'toggle' ? !!o.checked : undefined}
+              disabled={!menu.ready}
+              title={o.description ? `${o.key}. ${o.label}: ${o.description}` : `${o.key}. ${o.label}`}
+              onClick={() => question.answer(o)}
+            >
+              {menu.kind === 'toggle' && <span className="box" aria-hidden>{o.checked ? '✔' : ''}</span>}
+              {o.label}
+            </button>
+          ))}
+          {menu.kind === 'toggle' && menu.tabs && (
+            <button className="primary" disabled={!menu.ready} title="The next question (→)" onClick={question.next}>
+              Next
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** The right side of a tool call's line: what it changed, how it ended, or that it still runs. */
 function ToolMeta({ tool, asking }: { tool: ToolEvent; asking: boolean }) {
   if (tool.pending) return <>{asking ? 'asks first' : 'running…'}</>
@@ -590,6 +757,7 @@ const TOOL_ICONS: Record<ToolEvent['kind'], IconName> = {
   edit: 'pencil',
   bash: 'terminal',
   mcp: 'board',
+  ask: 'question',
   other: 'play',
 }
 

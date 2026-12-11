@@ -66,6 +66,8 @@ export const ICONS = {
   file: { shapes: [{ d: 'M4 2h5l3 3v9H4zM9 2v3h3' }] },
   /** A pencil: a file edited, in a session's conversation. */
   pencil: { shapes: [{ d: 'M10.5 2.5l3 3L6 13H3v-3z' }] },
+  /** A speech bubble: a question the agent asks the person, in a session's conversation. */
+  question: { shapes: [{ d: 'M2.5 3h11v7.5H7.5L4.5 13v-2.5h-2z' }] },
   /** A menu of more actions. */
   more: { filled: true, shapes: [{ circle: [3.5, 8, 1.3] }, { circle: [8, 8, 1.3] }, { circle: [12.5, 8, 1.3] }] },
 } as const satisfies Record<string, IconDef>
