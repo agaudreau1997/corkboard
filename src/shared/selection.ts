@@ -97,3 +97,30 @@ export function unlinkSelection(cards: Card[], ids: string[]): LinkPatch[] {
     .filter(c => picked.has(c.id) && c.links.some(l => picked.has(l)))
     .map(c => ({ id: c.id, links: c.links.filter(l => !picked.has(l)) }))
 }
+
+/** One board's part of a selection: its key and the ids picked on it. */
+export type BoardSelection = { path: string; ids: string[] }
+
+/**
+ * The selection a board shows: its own, then each of the boards under it whose cards it shows (a
+ * child board's preview, the map's nested backdrops, the table's board filter), in key order. A
+ * board's selection is kept per board, so a card Ctrl-clicked in a preview is on the child's; the
+ * bar of the board it is shown on counts it all the same.
+ */
+export function selectionUnder(selected: Record<string, string[]>, path: string): BoardSelection[] {
+  const under = Object.keys(selected)
+    .filter(p => p.startsWith(`${path}/`) && selected[p].length)
+    .sort()
+  const own = selected[path]?.length ? [path] : []
+  return [...own, ...under].map(p => ({ path: p, ids: selected[p] }))
+}
+
+/**
+ * The ids in the board view's reading order (the ideas, then each list's cards top to bottom),
+ * so a move of several lays them out as they stood; the ones it doesn't show (archived) go last.
+ */
+export function inBoardOrder(board: Pick<LoadedBoard, 'meta' | 'cards'>, ids: string[]): string[] {
+  const order = boardOrder(board, boardColumns(board, () => true), [])
+  const rank = new Map(order.map((id, i) => [id, i]))
+  return [...ids].sort((a, b) => (rank.get(a) ?? order.length) - (rank.get(b) ?? order.length))
+}
