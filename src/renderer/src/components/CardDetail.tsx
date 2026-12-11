@@ -42,8 +42,9 @@ export function CardDetail() {
   const activeTab = useStore(s => s.activeTab)
   const board = useStore(s => (s.openCard ? s.boards[s.openCard.boardPath] : undefined))
   const card = board?.cards.find(c => c.id === open?.id)
-  // The modal belongs to the board in front; switching tabs hides it.
-  const shown = !!open && !!board && !!card && open.boardPath === activeTab
+  // The modal belongs to the board in front, or a child board in its flow; switching tabs hides it.
+  const inFront = !!open && !!activeTab && (open.boardPath === activeTab || open.boardPath.startsWith(`${activeTab}/`))
+  const shown = inFront && !!board && !!card
   // Just opened, it lets clicks through for a double-click's time: the second click of one that
   // opened it (a card's title, double-clicked to rename it) still reaches the board.
   // Read in the render that opens it, so it holds before the next click comes in.
@@ -59,7 +60,7 @@ export function CardDetail() {
     const timer = setTimeout(() => rerender(n => n + 1), left)
     return () => clearTimeout(timer)
   }, [arming])
-  if (!shown) return null
+  if (!shown || !board || !card) return null
   return <CardModal key={`${board.path}:${card.id}`} board={board} card={card} arming={arming} />
 }
 
