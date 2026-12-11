@@ -160,7 +160,11 @@ export async function tackle(
       ref = { ...(sessionId ? { id: sessionId } : {}), kind: req.mode, started, cwd: worktreeDir ?? cwd, ...(dirs.length ? { dirs } : {}), cards: ids, name, ...recorded }
     }
 
-    const env = { ...envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs), ...accountEnv(!!store.settings.work, workClaudeDir, agent) }
+    const env = {
+      ...envFor(store, req.boardPath, ids, boardKey, !!mod, sessionId, dirs),
+      ...accountEnv(!!store.settings.work, workClaudeDir, agent),
+      ...(mcp && agent.mcpEnv ? agent.mcpEnv(mcp) : {}),
+    }
     // An agent that makes its own worktree is started in the repo; one the app made is started in it.
     const startDir = worktreeDir && !agent.worktree ? worktreeDir : cwd
     // An agent that takes no id up front: what it has before the start, to tell its new session by.
@@ -435,8 +439,13 @@ export async function resume(
   // The mod's environment names the code repos alone, as a new session's does.
   const repos = dirs.slice(1)
   const mod = agent.mod ? pluginDir : undefined
-  const env = { ...envFor(store, boardPath, cards, boardKey, !!mod, ref.id, repos), ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id, agent) }
-  const command = agent.resume({ bin, sessionId: ref.id, dirs, mcp: agent.mcp ? sessionMcp(mcpServer) : undefined, pluginDir: mod })
+  const mcp = agent.mcp ? sessionMcp(mcpServer) : undefined
+  const env = {
+    ...envFor(store, boardPath, cards, boardKey, !!mod, ref.id, repos),
+    ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id, agent),
+    ...(mcp && agent.mcpEnv ? agent.mcpEnv(mcp) : {}),
+  }
+  const command = agent.resume({ bin, sessionId: ref.id, dirs, mcp, pluginDir: mod })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }
 

@@ -16,8 +16,10 @@ beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'corkboard-agents-'))
   home = mkdtempSync(path.join(os.tmpdir(), 'corkboard-agent-home-'))
   process.env.CORKBOARD_AGY_HOME = home
+  process.env.CODEX_HOME = home
   process.env.CORKBOARD_SESSION_POLL_MS = '20'
   delete process.env.CORKBOARD_AGY_BIN
+  delete process.env.CORKBOARD_CODEX_BIN
 })
 afterEach(() => {
   stopDesktopWatches()
@@ -124,6 +126,67 @@ describe('an Antigravity session', () => {
     const { store, p } = await boardWithCard(true)
     const { ptys, runs } = fakePtys()
     await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', agent: 'agy' }, store, ptys, async () => {})
+    const prompt = runs[0].command.at(-1)!
+    expect(prompt.startsWith('Tackle SPDI-7 from the task board')).toBe(true)
+    expect(prompt).toContain('Name the Jira key SPDI-7 in every commit message')
+    expect(prompt).not.toContain('Card: G-1')
+  })
+})
+
+describe('a Codex session', () => {
+  const server = { file: '/profile/mcp.json', url: 'http://127.0.0.1:47823/mcp', token: 'f00d'.repeat(16) }
+
+  it('starts codex with each folder, the server as -c overrides, and the prompt last', async () => {
+    const { store, p } = await boardWithCard()
+    const { ptys, runs } = fakePtys()
+    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', agent: 'codex' }, store, ptys, async () => {}, 'game:x', server, '/mod')
+    const { command, env, agent } = runs[0]
+    expect(command.slice(0, 3)).toEqual(['codex', '--add-dir', path.join(root, p)])
+    expect(command).toContain('mcp_servers.corkboard.url="http://127.0.0.1:47823/mcp"')
+    expect(command).toContain('mcp_servers.corkboard.bearer_token_env_var="CORKBOARD_MCP_TOKEN"')
+    // The token reaches the session through its environment, never its argv.
+    expect(command.join(' ')).not.toContain(server.token)
+    expect(env?.CORKBOARD_MCP_TOKEN).toBe(server.token)
+    expect(command.at(-1)).toMatch(/^Tackle card G-1 from the task board/)
+    expect(command.at(-1)).toContain('corkboard tools')
+    // Its id is found later, so the prompt names none for adopt_card.
+    expect(command.at(-1)).not.toContain("This session's id")
+    for (const flag of ['--mcp-config', '--plugin-dir', '-n', '--session-id', '-w']) expect(command).not.toContain(flag)
+    expect(env?.CLAUDE_CODE_ENABLE_FUNCTION_HOOKS).toBeUndefined()
+    expect(agent).toBe('codex')
+    expect(sessionsOf(store, p)[0]).toMatchObject({ kind: 'local', agent: 'codex' })
+  })
+
+  it('finds the rollout codex writes in its folder, and resumes it with codex resume', async () => {
+    const { store, p } = await boardWithCard()
+    const { ptys, runs } = fakePtys()
+    const now = new Date()
+    const day = path.join(home, 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'))
+    mkdirSync(day, { recursive: true })
+    const rollout = (id: string, cwd: string) =>
+      writeFileSync(
+        path.join(day, `rollout-2026-12-10T18-33-59-${id}.jsonl`),
+        `${JSON.stringify({ type: 'session_meta', payload: { id, cwd, base_instructions: { text: 'x'.repeat(40_000) } } })}\n`,
+      )
+    rollout('01a2624e-7724-7c43-a779-283e3b7a608a', root)
+    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', agent: 'codex' }, store, ptys, async () => {}, undefined, server)
+    // Another folder's session, started meanwhile, isn't this one.
+    rollout('11111111-2222-4333-8444-555555555555', path.join(root, 'elsewhere'))
+    const id = '01b3735f-8835-4d54-b88a-394ff6b7c19b'
+    rollout(id, root)
+    expect(await until(() => sessionsOf(store, p)[0].id)).toBe(id)
+    await resume(store, ptys, p, sessionsOf(store, p)[0], async () => {}, undefined, server)
+    const again = runs.at(-1)!
+    expect(again.command.slice(0, 4)).toEqual(['codex', 'resume', '--add-dir', path.join(root, p)])
+    expect(again.command.at(-1)).toBe(id)
+    expect(again.command).toContain('mcp_servers.corkboard.url="http://127.0.0.1:47823/mcp"')
+    expect(again.env?.CORKBOARD_MCP_TOKEN).toBe(server.token)
+  })
+
+  it('keeps a work project\'s card ids out of the code repo, naming the Jira key', async () => {
+    const { store, p } = await boardWithCard(true)
+    const { ptys, runs } = fakePtys()
+    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', agent: 'codex' }, store, ptys, async () => {}, undefined, server)
     const prompt = runs[0].command.at(-1)!
     expect(prompt.startsWith('Tackle SPDI-7 from the task board')).toBe(true)
     expect(prompt).toContain('Name the Jira key SPDI-7 in every commit message')

@@ -228,6 +228,16 @@ writeFileSync(
     'const [name, ...argv] = process.argv.slice(2)',
     `appendFileSync(${JSON.stringify(agentLog)}, [name, ...argv].map(a => a + '\\0').join('') + '\\n--\\n')`,
     "if (argv[0] === '--version') { console.log(name === 'agy' ? '1.5.28' : 'codex-cli 0.176.0'); process.exit(0) }",
+    // Codex's rollout, in the local day's folder, its first line naming the folder it runs in.
+    "if (name === 'codex' && argv[0] !== 'resume') {",
+    '  const d = new Date()',
+    "  const p2 = n => String(n).padStart(2, '0')",
+    "  const dir = nodePath.join(process.env.CODEX_HOME, 'sessions', String(d.getFullYear()), p2(d.getMonth() + 1), p2(d.getDate()))",
+    '  mkdirSync(dir, { recursive: true })',
+    '  const id = randomUUID()',
+    "  writeFileSync(nodePath.join(dir, `rollout-2026-12-10T18-33-59-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd: process.cwd() } }) + '\\n')",
+    "  appendFileSync(" + JSON.stringify(agentLog) + ".replace('calls', 'tokens'), (process.env.CORKBOARD_MCP_TOKEN ?? 'none') + '\\n')",
+    '}',
     "if (name === 'agy' && !argv.includes('--conversation')) {",
     "  const dir = nodePath.join(process.env.CORKBOARD_AGY_HOME, 'conversations')",
     '  mkdirSync(dir, { recursive: true })',
@@ -381,6 +391,8 @@ const launchApp = () => electron.launch({
     CORKBOARD_CLAUDE_BIN: fakeClaude,
     CORKBOARD_AGY_BIN: fakeAgentBin('agy'),
     CORKBOARD_AGY_HOME: agyHome,
+    CORKBOARD_CODEX_BIN: fakeAgentBin('codex'),
+    CODEX_HOME: path.join(scratch, 'codex-home'),
     CORKBOARD_SESSION_POLL_MS: '200',
     CORKBOARD_MOD_DIR: standInMod,
     CORKBOARD_MCP_PORT: String(mcpPort),
@@ -1756,10 +1768,39 @@ try {
   await page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).selectOption('claude')
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
-  // Back to Claude Code alone, for the checks that follow.
   removeOtherAgent('agy')
+
+  // ---- Codex: the MCP server through -c overrides, its id read off its rollout ----
+  installOtherAgent('codex')
   await gear.click()
   check(!!(await until(async () => (await agyOption.textContent()).includes('not installed'))), 'once agy is gone, the settings say it is not installed')
+  const codexOption = page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).locator('option[value="codex"]')
+  check(!!(await until(async () => (await codexOption.textContent()) === 'Codex 0.176.0')), `and find codex, with its version (${await codexOption.textContent()})`)
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await todoCard.click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
+  await page.locator('.ctx-menu').last().getByRole('menuitem', { name: /^With Codex/ }).hover()
+  await page.locator('.ctx-menu').last().getByRole('menuitem', { name: 'In a terminal' }).click()
+  const codexTalk = await until(() => agentCalls('codex')[0], 15000)
+  const codexPrompt = codexTalk?.at(-1) ?? ''
+  check(!!codexTalk && codexTalk[0] === '--add-dir' && codexTalk[1] === path.join(root, MAIN.path) && codexPrompt.startsWith(`Let's discuss card ${talkId}`), `codex starts with the board's folder and the prompt last (${codexTalk?.slice(0, 2).join(' ')})`)
+  const codexUrl = codexTalk?.find(a => a.startsWith('mcp_servers.corkboard.url='))
+  check(codexUrl === `mcp_servers.corkboard.url="http://127.0.0.1:${mcpPort}/mcp"` && codexTalk.includes('mcp_servers.corkboard.bearer_token_env_var="CORKBOARD_MCP_TOKEN"'), `it gets the MCP server as -c overrides of one session's config (${codexUrl})`)
+  const appToken = readFileSync(path.join(scratch, 'profile', 'mcp-token'), 'utf8').trim()
+  const codexToken = readFileSync(agentLog.replace('calls', 'tokens'), 'utf8').trim().split('\n')[0]
+  check(codexToken === appToken && !codexTalk.some(a => a.includes(appToken)), 'the token in its environment, never its argv')
+  check(codexPrompt.includes('change the card with the corkboard tools'), 'so its prompt says to use the tools')
+  const codexId = await until(() => sessionIdOf(talkId, 'codex'), 8000)
+  check(!!codexId, `the card gets the id of the rollout codex wrote in its folder (${codexId})`)
+  const codexRow = page.locator('.drawer .session', { has: page.locator('.k-agent', { hasText: 'Codex' }) })
+  check(!!(await until(async () => (await codexRow.count()) === 1)), 'its session row names Codex')
+  await codexRow.getByRole('button', { name: 'Resume' }).click()
+  const codexResume = await until(() => agentCalls('codex')[1], 15000)
+  check(codexResume?.[0] === 'resume' && codexResume.at(-1) === codexId && codexResume.some(a => a.startsWith('mcp_servers.corkboard.url=')), `Resume runs codex resume <id>, with the server again (${codexResume?.join(' ').slice(0, 80)})`)
+  // Back to Claude Code alone, for the checks that follow.
+  removeOtherAgent('codex')
+  await gear.click()
+  check(!!(await until(async () => (await codexOption.textContent()).includes('not installed'))), 'once codex is gone, the settings say it is not installed')
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
   // Tackle a whole list in parallel: one terminal per card, but one for the two cards in order.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { agentBin, agentOf, AGENTS, chosenAgent, CLAUDE_CODE } from '../src/shared/agents'
+import { agentBin, agentOf, AGENTS, ANTIGRAVITY, chosenAgent, CLAUDE_CODE, CODEX } from '../src/shared/agents'
+import { statusFromTitle } from '../src/main/termstatus'
 
 describe('agent definitions', () => {
   it('reads a session recorded without an agent, or with one this build lacks, as Claude Code', () => {
@@ -42,5 +43,23 @@ describe('the agent a session runs', () => {
       expect(chosenAgent({ projectAgents: { q: other.id } }, 'p')).toBe(CLAUDE_CODE)
       expect(chosenAgent({ defaultAgent: other.id, projectAgents: { p: 'claude' } }, 'p', other.id)).toBe(other)
     }
+  })
+})
+
+describe("an agent's terminal titles", () => {
+  it("reads Codex's spinner as working, its plain title as waiting, and none as gone", () => {
+    expect(statusFromTitle('⠋ corkboard', CODEX)).toBe('working')
+    expect(statusFromTitle('⠸ Reply with ok | corkboard', CODEX)).toBe('working')
+    expect(statusFromTitle('Reply with ok | corkboard', CODEX)).toBe('waiting')
+    expect(statusFromTitle('', CODEX)).toBe('shell')
+  })
+
+  it("leaves an agent that sets no title at the tab's generic status", () => {
+    expect(statusFromTitle('◐ Fix the tabs', ANTIGRAVITY)).toBe('shell')
+  })
+
+  it("reads a tab started for no agent (a shell) as Claude Code's", () => {
+    expect(statusFromTitle('◐ Fix the tabs')).toBe('working')
+    expect(statusFromTitle('⠋ corkboard')).toBe('shell')
   })
 })

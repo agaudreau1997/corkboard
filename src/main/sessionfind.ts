@@ -6,7 +6,8 @@
 // never handed to another (`claimed`).
 //
 // Each agent's files are found under its own folder, with a test seam standing in for it:
-// Antigravity's `~/.gemini/antigravity-cli` (`CORKBOARD_AGY_HOME`).
+// Antigravity's `~/.gemini/antigravity-cli` (`CORKBOARD_AGY_HOME`), and Codex's `CODEX_HOME`
+// (`~/.codex` unset), the variable Codex itself reads.
 
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -60,7 +61,84 @@ const agy: SessionFinder = {
   },
 }
 
-const FINDERS: Record<string, SessionFinder> = { agy }
+/** Codex's own folder: `CODEX_HOME`, as Codex reads it, else `~/.codex`. */
+export function codexHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.CODEX_HOME || path.join(os.homedir(), '.codex')
+}
+
+/**
+ * The day folders a Codex session started around `when` writes its rollout into: Codex names them
+ * by the local date, and the UTC one is looked at too, as is the day before, for a session started
+ * around midnight.
+ */
+function codexDays(when: number): string[] {
+  const days = new Set<string>()
+  for (const t of [when, when - 86_400_000]) {
+    const d = new Date(t)
+    days.add(path.join(String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate())))
+    days.add(path.join(String(d.getUTCFullYear()), pad(d.getUTCMonth() + 1), pad(d.getUTCDate())))
+  }
+  return [...days].map(day => path.join(codexHome(), 'sessions', day))
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+const ROLLOUT = /^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/
+
+/** The rollouts of the day folders, by id. */
+async function rollouts(): Promise<{ id: string; file: string }[]> {
+  const lists = await Promise.all(
+    codexDays(Date.now()).map(async dir =>
+      (await fs.readdir(dir).catch(() => [] as string[])).flatMap(name => {
+        const id = ROLLOUT.exec(name)?.[1]
+        return id ? [{ id, file: path.join(dir, name) }] : []
+      }),
+    ),
+  )
+  return lists.flat()
+}
+
+/**
+ * The folder a rollout's first line (its `session_meta`) says the session runs in. The line also
+ * carries the whole of Codex's instructions, so only its start is read, where `cwd` comes.
+ */
+async function rolloutCwd(file: string): Promise<string | undefined> {
+  const handle = await fs.open(file, 'r').catch(() => undefined)
+  if (!handle) return undefined
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(16_384), 0, 16_384, 0)
+    const head = buffer.subarray(0, bytesRead).toString('utf8')
+    const quoted = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head)?.[1]
+    return quoted ? (JSON.parse(quoted) as string) : undefined
+  } finally {
+    await handle.close()
+  }
+}
+
+/** The same folder, however it is spelled (a symlink, a trailing separator). */
+async function sameDir(a: string, b: string): Promise<boolean> {
+  const real = (p: string) => fs.realpath(p).catch(() => path.resolve(p))
+  return (await real(a)) === (await real(b))
+}
+
+/** Codex writes `sessions/<y>/<m>/<d>/rollout-<time>-<uuid>.jsonl` as it starts with a prompt. */
+const codex: SessionFinder = {
+  async known() {
+    return new Set((await rollouts()).map(r => r.id))
+  },
+  async find(known, cwd) {
+    for (const r of await rollouts()) {
+      if (known.has(r.id) || claimed.has(r.id)) continue
+      const dir = await rolloutCwd(r.file)
+      if (dir && (await sameDir(dir, cwd))) return r.id
+    }
+    return undefined
+  },
+}
+
+const FINDERS: Record<string, SessionFinder> = { agy, codex }
 
 /** How an agent's session id is found, when it is one whose id is (`sessionId: 'found'`). */
 export function sessionFinder(agentId: string): SessionFinder | undefined {

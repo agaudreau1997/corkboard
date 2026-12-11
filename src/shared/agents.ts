@@ -11,7 +11,7 @@
 
 import type { AppConfig, TerminalStatus } from './types'
 
-export type AgentId = 'claude' | 'agy'
+export type AgentId = 'claude' | 'agy' | 'codex'
 
 /** The app's MCP server, as a session is handed it: a config file, or its URL and token. */
 export type SessionMcp = {
@@ -71,6 +71,8 @@ export type AgentDefinition = {
   resume?: (opts: ResumeOptions) => string[]
   /** It can be handed the app's MCP server for one session. Not: its prompt gives the file rules. */
   mcp?: boolean
+  /** What its session's environment needs for the server (a token it reads from a variable). */
+  mcpEnv?: (mcp: SessionMcp) => Record<string, string>
   /** It makes the worktree it starts in itself, from a name. Not: the app makes it. */
   worktree?: boolean
   /** Its status from the terminal title it sets. None: the tab's generic status. */
@@ -166,7 +168,52 @@ export const ANTIGRAVITY: AgentDefinition = {
   instructions: 'AGENTS.md',
 }
 
-export const AGENTS: AgentDefinition[] = [CLAUDE_CODE, ANTIGRAVITY]
+/** The name the app's MCP server goes by in a session's config (`MCP_NAME` in src/main/mcp.ts). */
+const MCP_SERVER = 'corkboard'
+/** The variable a Codex session reads the server's token from: the token never goes into an argv. */
+export const CODEX_TOKEN_VAR = 'CORKBOARD_MCP_TOKEN'
+
+/** The `-c` overrides that hand Codex the app's MCP server for one session, its config untouched. */
+function codexMcp(mcp?: SessionMcp): string[] {
+  if (!mcp) return []
+  return [
+    '-c', `mcp_servers.${MCP_SERVER}.url=${JSON.stringify(mcp.url)}`,
+    '-c', `mcp_servers.${MCP_SERVER}.bearer_token_env_var=${JSON.stringify(CODEX_TOKEN_VAR)}`,
+  ]
+}
+
+/**
+ * OpenAI's Codex CLI (read from 0.176.0). The prompt is its last argument, each folder has its
+ * own `--add-dir`, and `codex resume <id>` opens a session again, with the same options. The MCP
+ * server goes in as two `-c` overrides of one session's config (its URL, and the variable holding
+ * the token, which the session's environment gets), so the user's `config.toml` is never written.
+ * It can't be given a session id or a name: it writes `sessions/<y>/<m>/<d>/rollout-…-<uuid>.jsonl`
+ * as it starts, whose first line names the folder it runs in, which the app watches for
+ * (src/main/sessionfind.ts). Its title is a braille spinner while it works, the folder's name (and
+ * the thread's) once it waits, and empty once it quits. Its config folder is `CODEX_HOME`, not
+ * wired to a work account yet; it asks its own trust question for the folder it starts in, has a
+ * `--cloud` of its own that isn't offered, and reads `AGENTS.md`.
+ */
+export const CODEX: AgentDefinition = {
+  id: 'codex',
+  name: 'Codex',
+  bin: 'codex',
+  binVar: 'CORKBOARD_CODEX_BIN',
+  start: o => [o.bin, ...eachDir([o.boardDir, ...(o.dirs ?? [])]), ...codexMcp(o.mcp), o.prompt],
+  sessionId: 'found',
+  resume: o => [o.bin, 'resume', ...eachDir(o.dirs ?? []), ...codexMcp(o.mcp), o.sessionId],
+  mcp: true,
+  mcpEnv: mcp => ({ [CODEX_TOKEN_VAR]: mcp.token }),
+  titleStatus: title => {
+    if (!title) return 'shell'
+    const first = title.codePointAt(0) ?? 0
+    return first >= 0x2800 && first <= 0x28ff ? 'working' : 'waiting'
+  },
+  headless: prompt => ['exec', prompt],
+  instructions: 'AGENTS.md',
+}
+
+export const AGENTS: AgentDefinition[] = [CLAUDE_CODE, ANTIGRAVITY, CODEX]
 
 /** An agent by id; an unknown one, or none (a session an older build recorded), is Claude Code. */
 export function agentOf(id?: string): AgentDefinition {
