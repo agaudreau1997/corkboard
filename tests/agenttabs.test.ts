@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentInFront, agentTabs, closeTabAction, frontAfterClose, otherMode, savedMode } from '@shared/agenttabs'
+import { agentInFront, agentTabs, closeTabAction, frontAfterClose, modeAfterTabs, modeAtStart, otherMode, savedMode } from '@shared/agenttabs'
 
 const sessions = ['a', 'b', 'c', 'd'].map(id => ({ id }))
 
@@ -91,5 +91,23 @@ describe('the modes', () => {
     mode = otherMode(mode)
     expect(mode).toBe('agents')
     expect(agentInFront(['a', 'b', 'c'], remembered)).toBe('b')
+  })
+})
+
+describe('falling back to Boards', () => {
+  it('leaves Agents for Boards when its last tab leaves', () => {
+    expect(modeAfterTabs('agents', 1, 0)).toBe('boards')
+    expect(modeAfterTabs('agents', 3, 2)).toBe('agents')
+    expect(modeAfterTabs('boards', 1, 0)).toBe('boards')
+  })
+
+  it('keeps an Agents bar chosen while empty, for its New terminal', () => {
+    expect(modeAfterTabs('agents', 0, 0)).toBe('agents')
+  })
+
+  it('starts on Boards when left in Agents with no session to show', () => {
+    expect(modeAtStart('agents', 0)).toBe('boards')
+    expect(modeAtStart('agents', 2)).toBe('agents')
+    expect(modeAtStart('boards', 0)).toBe('boards')
   })
 })

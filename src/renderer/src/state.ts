@@ -4,7 +4,7 @@ import { patchMeta } from '@shared/boardmeta'
 import { isUnder, movedPath, rekeyRecord } from '@shared/boardmove'
 import { applyLayoutChange, layoutChange } from '@shared/layout'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
-import { agentInFront, agentTabs, closeTabAction, frontAfterClose, otherMode, savedMode, type Mode } from '@shared/agenttabs'
+import { agentInFront, agentTabs, closeTabAction, frontAfterClose, modeAfterTabs, modeAtStart, otherMode, savedMode, type Mode } from '@shared/agenttabs'
 import { linkSelection, pruneSelection, selectionUnder, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
 import { nextWaiting, needsYou, sessionsByProject } from '@shared/sessions'
@@ -335,6 +335,14 @@ useStore.subscribe(state => {
   }
 })
 
+// The last tab leaving the Agents bar takes the main window back to its boards: an empty Agents
+// mode is a dead end (modeAfterTabs).
+useStore.subscribe((now, before) => {
+  if (POPOUT || PROJECT || now.mode !== 'agents') return
+  const mode = modeAfterTabs(now.mode, sessionTabs(before).length, sessionTabs(now).length)
+  if (mode !== now.mode) set({ mode })
+})
+
 // A session on screen has been seen: its attention mark goes.
 useStore.subscribe(state => {
   const shown = sessionInFront(state)
@@ -576,6 +584,8 @@ export const actions = {
     await actions.afterProjectsLoaded()
     // A main window loaded again while projects were out (a reload) leaves their tabs out.
     for (const place of await api.windows.projects()) actions.projectLeft(place.project)
+    // Sessions don't outlive the app: left in Agents, it starts on its boards unless one is there.
+    set(s => ({ mode: modeAtStart(s.mode, sessionTabs(s).length) }))
   },
 
   async afterProjectsLoaded() {

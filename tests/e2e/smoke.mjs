@@ -2695,7 +2695,11 @@ try {
   await until(async () => (await trustTab.getAttribute('class'))?.includes('exited'))
   await trustTab.click({ button: 'middle' })
   await until(async () => (await trustTab.count()) === 0)
-  // Its tab took the bar to Agents: the card is back in Boards.
+  // It was the only session: its tab gone, the window goes back to Boards, the card still open there.
+  check(
+    (await page.locator('.session-row').count()) === 0 && !!(await until(() => modeIs(page, 'Boards'))),
+    'the last tab leaving the Agents bar takes the window back to Boards',
+  )
   await backToBoard()
   // Claude Code saved the answer: the next tackle goes straight ahead.
   writeFileSync(claudeJson, JSON.stringify({ projects: { [root.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } } }))
@@ -5054,7 +5058,7 @@ try {
   // in the side panel.)
   await page.locator('.sidebar-head').getByRole('button', { name: 'Collapse the side panel' }).click()
   await page.locator('.sidebar.rail').waitFor()
-  // Quit in Agents, the Boards tab on MAIN: the restart comes back so.
+  // Quit in Agents, the Boards tab on MAIN: with no session to show, the restart comes back on Boards.
   await modeSwitch().getByRole('radio', { name: 'Agents' }).click()
   await until(() => modeIs(page, 'Agents'))
 
@@ -5095,13 +5099,11 @@ if (rememberedOrder) {
       return ids.length === rememberedOrder.projects.length && ids
     })
     check(JSON.stringify(railAgain) === JSON.stringify(rememberedOrder.projects), `after a restart the side panel is still folded to its rail, marks in order (${railAgain})`)
-    // Its sessions ended with the app: Agents, as it was left, has none to show.
+    // Its sessions ended with the app: left in Agents, it starts on Boards, Agents having none to show.
     check(
-      !!(await until(async () => (await modeIs(pageAgain, 'Agents')) && (await pageAgain.locator('.workspace .empty-state').count()) === 1)) &&
-        (await pageAgain.locator('.agent-tab').count()) === 0,
-      'after a restart the tab bar is in the mode it was left in, Agents, with no session left',
+      !!(await until(async () => (await modeIs(pageAgain, 'Boards')) && (await pageAgain.locator('.agent-tab').count()) === 0)),
+      'after a restart left in Agents with no session, the window starts on Boards',
     )
-    await pageAgain.locator('.mode-switch').getByRole('radio', { name: 'Boards' }).click()
     check(
       !!(await until(async () => ((await pageAgain.locator('.tab.active').getAttribute('title').catch(() => '')) ?? '') === `${mainProject}:${MAIN.path}`)),
       'and Boards on the tab it had in front',

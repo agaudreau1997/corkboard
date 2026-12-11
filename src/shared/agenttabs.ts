@@ -4,7 +4,8 @@
 // order opened unless dragged into another; one in a window of its own has none there, and one
 // whose tab was closed while a program ran in it is only hidden: it runs on in the side panel,
 // which brings its tab back. Closing the tab of an idle shell (or of a session that ended) ends it,
-// as there is nothing left in it to come back to.
+// as there is nothing left in it to come back to. An Agents mode with nothing to show is a dead end,
+// so the window falls back to Boards at a start with no session, and when its last tab leaves.
 //
 // Pure (no Electron, no DOM), so the tests and the renderer share it.
 
@@ -66,4 +67,18 @@ export function closeTabAction(opts: { exited: boolean; status: TerminalStatus |
   if (opts.exited) return 'end'
   if (opts.status && opts.status !== 'shell') return 'hide'
   return opts.running ? 'hide' : 'end'
+}
+
+/**
+ * The mode once the Agents bar's tabs went from `before` to `after` in number: Boards when the last
+ * tab left it (closed, ended, hidden or popped out) while Agents was in front, else as it was. An
+ * Agents bar chosen while empty stays, for its *New terminal*.
+ */
+export function modeAfterTabs(mode: Mode, before: number, after: number): Mode {
+  return mode === 'agents' && before > 0 && after === 0 ? 'boards' : mode
+}
+
+/** The mode a window starts in: the saved one, but Boards for Agents with no session to show. */
+export function modeAtStart(saved: Mode, tabs: number): Mode {
+  return saved === 'agents' && tabs === 0 ? 'boards' : saved
 }
