@@ -244,7 +244,8 @@ function line(c: Bases): Rgb {
 
 /**
  * The CSS custom properties a theme sets on the document (and `color-scheme`, so the scroll bars
- * and native controls match a light theme). An empty theme sets nothing.
+ * and native controls match a light theme, with the sheen to go with it). An empty theme sets
+ * nothing.
  */
 export function themeTokens(theme: ProjectTheme | null | undefined): Record<string, string> {
   const set = new Set<ThemeColor>()
@@ -264,8 +265,20 @@ export function themeTokens(theme: ProjectTheme | null | undefined): Record<stri
   const out: Record<string, string> = {}
   for (const token of TOKENS) if (token.from.some(k => set.has(k))) out[token.name] = token.value(c)
   for (const [name, value] of exact) out[name] = value
-  if (set.has('background') || set.has('text')) out['color-scheme'] = light ? 'light' : 'dark'
+  if (set.has('background') || set.has('text')) {
+    out['color-scheme'] = light ? 'light' : 'dark'
+    out['--sheen'] = sheen(light)
+  }
   return out
+}
+
+/**
+ * The light from above on the window's surfaces (`--sheen`): white, faint on a dark theme and
+ * strong on a light one, where a faint white is lost. Not a colour a theme can pin (it has an
+ * alpha, and `tokens` are plain hex), so it rides with `color-scheme` rather than in TOKENS.
+ */
+export function sheen(light: boolean): string {
+  return light ? 'rgb(255 255 255 / 55%)' : 'rgb(255 255 255 / 3.5%)'
 }
 
 /** The stylesheet token each base colour shows as, to show an unset one's mixed value. */
