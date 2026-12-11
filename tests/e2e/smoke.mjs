@@ -1735,7 +1735,10 @@ try {
   check(agyPlaces.join(' / ') === 'In a terminal', `Antigravity discusses in a terminal only: Claude desktop is Claude Code's (${agyPlaces.join(' / ')})`)
   await page.locator('.ctx-menu').last().getByRole('menuitem', { name: 'In a terminal' }).click()
   const agyTalk = await until(() => agentCalls('agy')[0], 15000)
-  check(!!agyTalk && agyTalk[0] === '--add-dir' && agyTalk[1] === path.join(root, MAIN.path) && agyTalk.at(-2) === '-i', `agy starts with the board's folder and its prompt after -i (${agyTalk?.slice(0, 2).join(' ')} … ${agyTalk?.at(-2)})`)
+  // agy makes the first of its folders by path its primary one and its working directory: the
+  // board's folder sorts before the code repo here, so it isn't handed over, and agy stays put.
+  check(path.join(root, MAIN.path) < codeRepo, `the board's folder sorts before the code repo (${path.join(root, MAIN.path)} < ${codeRepo})`)
+  check(!!agyTalk && agyTalk.length === 2 && agyTalk[0] === '-i', `agy starts with its prompt after -i, and no folder that would take the code repo's place (${agyTalk?.slice(0, 1).join(' ')})`)
   const agyPrompt = agyTalk?.at(-1) ?? ''
   check(agyPrompt.startsWith(`Let's discuss card ${talkId}`) && !agyPrompt.includes('corkboard tools'), 'its prompt is the discussion, with the file rules: agy gets no MCP server')
   check(!agyTalk?.some(a => ['--mcp-config', '--plugin-dir', '-n', '--session-id'].includes(a)), "and none of Claude Code's options")
@@ -1754,7 +1757,7 @@ try {
   check(!!(await until(async () => (await agyRow.count()) === 1)), "the drawer's session row names its agent")
   await agyRow.getByRole('button', { name: 'Resume' }).click()
   const agyResume = await until(() => agentCalls('agy')[1], 15000)
-  check(agyResume?.slice(-2).join(' ') === `--conversation ${agyId}` && agyResume[0] === '--add-dir', `Resume opens the conversation again in agy (${agyResume?.join(' ')})`)
+  check(agyResume?.join(' ') === `--conversation ${agyId}`, `Resume opens the conversation again in agy, with no folder either (${agyResume?.join(' ')})`)
   // Antigravity as the app's default: the drawer starts it, and loses Claude Code's places.
   await gear.click()
   await page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).selectOption('agy')
@@ -1783,7 +1786,10 @@ try {
   await page.locator('.ctx-menu').last().getByRole('menuitem', { name: 'In a terminal' }).click()
   const codexTalk = await until(() => agentCalls('codex')[0], 15000)
   const codexPrompt = codexTalk?.at(-1) ?? ''
-  check(!!codexTalk && codexTalk[0] === '--add-dir' && codexTalk[1] === path.join(root, MAIN.path) && codexPrompt.startsWith(`Let's discuss card ${talkId}`), `codex starts with the board's folder and the prompt last (${codexTalk?.slice(0, 2).join(' ')})`)
+  check(
+    !!codexTalk && codexTalk.slice(0, 4).join(' ') === `--sandbox workspace-write --add-dir ${path.join(root, MAIN.path)}` && codexPrompt.startsWith(`Let's discuss card ${talkId}`),
+    `codex starts with the board's folder, writable in a folder it doesn't trust yet, and the prompt last (${codexTalk?.slice(0, 4).join(' ')})`,
+  )
   const codexUrl = codexTalk?.find(a => a.startsWith('mcp_servers.corkboard.url='))
   check(codexUrl === `mcp_servers.corkboard.url="http://127.0.0.1:${mcpPort}/mcp"` && codexTalk.includes('mcp_servers.corkboard.bearer_token_env_var="CORKBOARD_MCP_TOKEN"'), `it gets the MCP server as -c overrides of one session's config (${codexUrl})`)
   const appToken = readFileSync(path.join(scratch, 'profile', 'mcp-token'), 'utf8').trim()

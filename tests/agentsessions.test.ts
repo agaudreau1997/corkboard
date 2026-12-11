@@ -141,7 +141,7 @@ describe('a Codex session', () => {
     const { ptys, runs } = fakePtys()
     await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', agent: 'codex' }, store, ptys, async () => {}, 'game:x', server, '/mod')
     const { command, env, agent } = runs[0]
-    expect(command.slice(0, 3)).toEqual(['codex', '--add-dir', path.join(root, p)])
+    expect(command.slice(0, 5)).toEqual(['codex', '--sandbox', 'workspace-write', '--add-dir', path.join(root, p)])
     expect(command).toContain('mcp_servers.corkboard.url="http://127.0.0.1:47823/mcp"')
     expect(command).toContain('mcp_servers.corkboard.bearer_token_env_var="CORKBOARD_MCP_TOKEN"')
     // The token reaches the session through its environment, never its argv.
@@ -177,7 +177,7 @@ describe('a Codex session', () => {
     expect(await until(() => sessionsOf(store, p)[0].id)).toBe(id)
     await resume(store, ptys, p, sessionsOf(store, p)[0], async () => {}, undefined, server)
     const again = runs.at(-1)!
-    expect(again.command.slice(0, 4)).toEqual(['codex', 'resume', '--add-dir', path.join(root, p)])
+    expect(again.command.slice(0, 6)).toEqual(['codex', 'resume', '--sandbox', 'workspace-write', '--add-dir', path.join(root, p)])
     expect(again.command.at(-1)).toBe(id)
     expect(again.command).toContain('mcp_servers.corkboard.url="http://127.0.0.1:47823/mcp"')
     expect(again.env?.CORKBOARD_MCP_TOKEN).toBe(server.token)

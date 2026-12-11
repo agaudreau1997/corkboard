@@ -127,6 +127,8 @@ export async function tackle(
     const recorded = { ...(purpose === 'tackle' ? {} : { purpose }), ...(agent.id === CLAUDE_CODE.id ? {} : { agent: agent.id }) }
     const tabAgent = agent.id === CLAUDE_CODE.id ? {} : { agent: agent.id }
     const started = new Date().toISOString()
+    // An agent that makes its own worktree is started in the repo; one the app made is started in it.
+    const startDir = worktreeDir && !agent.worktree ? worktreeDir : cwd
     let ref: SessionRef
     let command: string[]
 
@@ -148,6 +150,7 @@ export async function tackle(
     } else {
       command = agent.start({
         bin,
+        cwd: startDir,
         boardDir: boardDirFor(store, req.boardPath, purpose),
         dirs,
         name,
@@ -165,8 +168,6 @@ export async function tackle(
       ...accountEnv(!!store.settings.work, workClaudeDir, agent),
       ...(mcp && agent.mcpEnv ? agent.mcpEnv(mcp) : {}),
     }
-    // An agent that makes its own worktree is started in the repo; one the app made is started in it.
-    const startDir = worktreeDir && !agent.worktree ? worktreeDir : cwd
     // An agent that takes no id up front: what it has before the start, to tell its new session by.
     const finder = !cloud && agent.sessionId === 'found' ? sessionFinder(agent.id) : undefined
     const known = finder ? await finder.known() : undefined
@@ -445,7 +446,7 @@ export async function resume(
     ...resumeEnv(!!store.settings.work, workClaudeDir, ref.id, agent),
     ...(mcp && agent.mcpEnv ? agent.mcpEnv(mcp) : {}),
   }
-  const command = agent.resume({ bin, sessionId: ref.id, dirs, mcp, pluginDir: mod })
+  const command = agent.resume({ bin, sessionId: ref.id, cwd, dirs, mcp, pluginDir: mod })
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }
 

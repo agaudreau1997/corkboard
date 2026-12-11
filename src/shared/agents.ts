@@ -26,6 +26,8 @@ export type SessionMcp = {
 export type StartOptions = {
   /** The program, as the test seam or the default names it. */
   bin: string
+  /** The folder the session starts in (its terminal's), which some agents need to know. */
+  cwd?: string
   /** The part of the board repo the session is handed (`boardDirFor` in tackle.ts). */
   boardDir: string
   /** The other code repos' folders (worktrees of them, for a worktree session). */
@@ -46,6 +48,8 @@ export type StartOptions = {
 export type ResumeOptions = {
   bin: string
   sessionId: string
+  /** The folder the session runs in. */
+  cwd?: string
   /** The board's folder, then the other code repos' folders the session was given. */
   dirs?: string[]
   mcp?: SessionMcp
@@ -147,6 +151,17 @@ function eachDir(dirs: (string | undefined)[]): string[] {
 }
 
 /**
+ * The folders of `dirs` Antigravity can be handed without losing the one it starts in: agy sorts
+ * its workspaces by path and makes the first one primary, its working directory included, whatever
+ * folder it was started in (tried with 1.5.28: a board folder at `/p/Cork-board` took over a session
+ * started in `/p/corkboard`). A folder that sorts before the start folder is left out; the session
+ * still reaches it by the path its prompt names, asking before it writes there.
+ */
+export function agyDirs(cwd: string | undefined, dirs: string[]): string[] {
+  return cwd ? dirs.filter(d => !(d < cwd)) : dirs
+}
+
+/**
  * Antigravity's CLI (`agy`, read from 1.5.28). It takes the prompt with `-i` (an interactive session
  * that starts with it) and each folder with its own `--add-dir`. It can't be given a session id or
  * a name: it writes `conversations/<uuid>.db` as it starts, which the app watches for
@@ -161,9 +176,9 @@ export const ANTIGRAVITY: AgentDefinition = {
   name: 'Antigravity',
   bin: 'agy',
   binVar: 'CORKBOARD_AGY_BIN',
-  start: o => [o.bin, ...eachDir([o.boardDir, ...(o.dirs ?? [])]), '-i', o.prompt],
+  start: o => [o.bin, ...eachDir(agyDirs(o.cwd, [o.boardDir, ...(o.dirs ?? [])])), '-i', o.prompt],
   sessionId: 'found',
-  resume: o => [o.bin, ...eachDir(o.dirs ?? []), '--conversation', o.sessionId],
+  resume: o => [o.bin, ...eachDir(agyDirs(o.cwd, o.dirs ?? [])), '--conversation', o.sessionId],
   headless: prompt => ['-p', prompt],
   instructions: 'AGENTS.md',
 }
@@ -172,6 +187,16 @@ export const ANTIGRAVITY: AgentDefinition = {
 const MCP_SERVER = 'corkboard'
 /** The variable a Codex session reads the server's token from: the token never goes into an argv. */
 export const CODEX_TOKEN_VAR = 'CORKBOARD_MCP_TOKEN'
+
+/**
+ * Codex's folders, with the sandbox that lets it write them: in a folder Codex doesn't trust yet its
+ * sandbox is read-only, which refuses every `--add-dir` ("the effective permissions do not allow
+ * additional writable roots") and stops the session before it starts. `workspace-write` is what a
+ * trusted folder gets by default; Codex still asks its own trust question first.
+ */
+function codexDirs(dirs: string[]): string[] {
+  return dirs.length ? ['--sandbox', 'workspace-write', ...eachDir(dirs)] : []
+}
 
 /** The `-c` overrides that hand Codex the app's MCP server for one session, its config untouched. */
 function codexMcp(mcp?: SessionMcp): string[] {
@@ -199,9 +224,9 @@ export const CODEX: AgentDefinition = {
   name: 'Codex',
   bin: 'codex',
   binVar: 'CORKBOARD_CODEX_BIN',
-  start: o => [o.bin, ...eachDir([o.boardDir, ...(o.dirs ?? [])]), ...codexMcp(o.mcp), o.prompt],
+  start: o => [o.bin, ...codexDirs([o.boardDir, ...(o.dirs ?? [])]), ...codexMcp(o.mcp), o.prompt],
   sessionId: 'found',
-  resume: o => [o.bin, 'resume', ...eachDir(o.dirs ?? []), ...codexMcp(o.mcp), o.sessionId],
+  resume: o => [o.bin, 'resume', ...codexDirs(o.dirs ?? []), ...codexMcp(o.mcp), o.sessionId],
   mcp: true,
   mcpEnv: mcp => ({ [CODEX_TOKEN_VAR]: mcp.token }),
   titleStatus: title => {

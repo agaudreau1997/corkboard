@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentBin, agentOf, AGENTS, ANTIGRAVITY, chosenAgent, CLAUDE_CODE, CODEX } from '../src/shared/agents'
+import { agentBin, agyDirs, agentOf, AGENTS, ANTIGRAVITY, chosenAgent, CLAUDE_CODE, CODEX } from '../src/shared/agents'
 import { statusFromTitle } from '../src/main/termstatus'
 
 describe('agent definitions', () => {
@@ -61,5 +61,24 @@ describe("an agent's terminal titles", () => {
   it("reads a tab started for no agent (a shell) as Claude Code's", () => {
     expect(statusFromTitle('◐ Fix the tabs')).toBe('working')
     expect(statusFromTitle('⠋ corkboard')).toBe('shell')
+  })
+})
+
+describe("the folders an agent is handed", () => {
+  it('hands agy only folders that sort after the one it starts in, which would take its place', () => {
+    // agy makes the first of its workspaces by path its primary one and its working directory.
+    expect(agyDirs('/p/corkboard', ['/p/Cork-board/cork', '/p/corkboard/docs', '/p/deus-board'])).toEqual(['/p/corkboard/docs', '/p/deus-board'])
+    const argv = ANTIGRAVITY.start({ bin: 'agy', cwd: '/p/godot-shooter', boardDir: '/p/deus-board/robot-shooter', name: 'x', prompt: 'Tackle' })
+    expect(argv).toEqual(['agy', '-i', 'Tackle'])
+    const resumed = ANTIGRAVITY.resume!({ bin: 'agy', cwd: '/p/a-game', sessionId: 'id', dirs: ['/p/boards/game'] })
+    expect(resumed).toEqual(['agy', '--add-dir', '/p/boards/game', '--conversation', 'id'])
+  })
+
+  it("gives codex the sandbox its --add-dir needs in a folder it doesn't trust yet", () => {
+    const argv = CODEX.start({ bin: 'codex', cwd: '/p/game', boardDir: '/p/boards/game', name: 'x', prompt: 'Tackle' })
+    expect(argv).toEqual(['codex', '--sandbox', 'workspace-write', '--add-dir', '/p/boards/game', 'Tackle'])
+    const resumed = CODEX.resume!({ bin: 'codex', sessionId: 'id', dirs: ['/p/boards/game'] })
+    expect(resumed).toEqual(['codex', 'resume', '--sandbox', 'workspace-write', '--add-dir', '/p/boards/game', 'id'])
+    expect(CODEX.resume!({ bin: 'codex', sessionId: 'id' })).toEqual(['codex', 'resume', 'id'])
   })
 })
