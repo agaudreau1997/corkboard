@@ -995,6 +995,10 @@ try {
   check((await page.locator('.sidebar .tree-row').count()) === 0, 'the side panel lists no boards under the project')
   const projectRow = page.locator('.project-row').first()
   const projectTwisty = projectRow.locator('.twisty')
+  check(
+    (await projectTwisty.getAttribute('class')).includes('hidden') && !(await projectTwisty.isVisible()),
+    'a project with no session shows no arrow: there is nothing to fold',
+  )
   check((await page.locator('.sidebar-foot').textContent()).includes('Claude Code') === false, "the side panel's foot no longer shows Claude Code's version")
   const { version } = JSON.parse(readFileSync(path.join(appDir, 'package.json'), 'utf8'))
   const updateLine = page.locator('.update-line.update-off')
@@ -2535,7 +2539,10 @@ try {
   check(/^[0-9a-f-]{36}$/.test(await app.evaluate(({ clipboard }) => clipboard.readText())), 'Copy session id puts its id on the clipboard')
   const mainSessions = () => page.locator(`.project[data-project="${mainProject}"] .session-row`).count()
   const turned = () => projectTwisty.locator('svg').evaluate(el => getComputedStyle(el).transform)
-  check((await projectTwisty.locator('svg').count()) === 1, 'the project has its arrow, a drawn chevron, once it has a session')
+  check(
+    (await projectTwisty.locator('svg').count()) === 1 && (await projectTwisty.isVisible()),
+    'the project has its arrow, a drawn chevron, once it has a session',
+  )
   const openTurn = await turned()
   await projectTwisty.click()
   check(!!(await until(async () => (await mainSessions()) === 0)), "the project's arrow folds its sessions")
