@@ -423,6 +423,13 @@ page.on('pageerror', e => {
 page.on('console', m => m.type() === 'error' && console.log('console.error:', m.text()))
 await page.setViewportSize({ width: 1500, height: 940 }).catch(() => {})
 const shot = async name => page.screenshot({ path: path.join(shots, `${name}.png`) })
+/** The settings window's section by its id (`agents`, `colours`, `repos`…), from its nav. */
+const settingsSection = async id => {
+  await page.getByRole('dialog').locator(`.set-nav [data-section="${id}"]`).click()
+  await page.getByRole('dialog').locator(`.set-nav [data-section="${id}"][aria-current="page"]`).waitFor()
+}
+/** The settings window's heading: the section on show. */
+const settingsHeading = () => page.getByRole('dialog').getByRole('heading', { level: 2 }).textContent()
 
 let quitCard
 /** The side panel's order as the first run left it, for the restart to check. */
@@ -580,28 +587,20 @@ try {
   await page.getByRole('tab', { name: 'Map', exact: true }).click()
   await page.locator('.map-node').first().waitFor()
 
-  // ---- one tab per project: a Corkboard setting, on by default ----
+  // ---- one tab per project: on by default, and out of the settings window (the redesign makes it
+  // how tabs work); turned off here through the app's own call, for a tab per board below ----
   const oneTabSaved = () => JSON.parse(readFileSync(path.join(scratch, 'profile', 'config.json'), 'utf8')).oneTabPerProject
-  const setOneTab = async on => {
-    await page.locator('.sidebar-head').getByRole('button', { name: /Corkboard settings/ }).click()
-    const box = page.getByRole('dialog').getByRole('checkbox', { name: 'One tab per project' })
-    const was = await box.isChecked()
-    await box.setChecked(on)
-    await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
-    await until(async () => (await page.getByRole('dialog').count()) === 0)
-    return was
-  }
-  check((await setOneTab(false)) === true, 'One tab per project is on to begin with')
+  await page.evaluate(() => window.corkboard.config.setOneTabPerProject(false))
+  // The settings window reads the config as it opens: the window takes the change from there.
+  await page.locator('.sidebar-head').getByRole('button', { name: /Corkboard settings/ }).click()
+  check((await page.getByRole('dialog').getByRole('checkbox', { name: 'One tab per project' }).count()) === 0, 'the settings window has no One tab per project')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await until(async () => (await page.getByRole('dialog').count()) === 0)
   check(oneTabSaved() === false, "turned off, it is kept in this machine's config")
   check((await page.locator('.tab').count()) === 1, 'turning it off leaves the tabs as they are')
   await projectRow.click()
   check(!!(await until(async () => (await page.locator('.tab').count()) === 2)), 'and a board opened afterwards gets a tab of its own')
-  await setOneTab(true)
-  check(oneTabSaved() === undefined, 'turned on again, the config is back to its default')
-  const foldedTabs = await page.locator('.tab').evaluateAll(els => els.map(el => el.getAttribute('title')))
-  check(foldedTabs.length === 1 && foldedTabs[0].endsWith(`:${MAIN.path}`), `the project's tabs fold into one, on the board in front (${foldedTabs})`)
   // A tab per board for the rest of the test, the idea board back in its map view.
-  await setOneTab(false)
   await page.locator('.tree-row', { hasText: IDEAS.title }).click()
   check(!!(await until(async () => (await page.locator('.tab').count()) === 2)), 'with the setting off, the idea board has its tab again')
   check(await isAt(IDEAS.path, 'Map'), `in the view it was last shown in (${JSON.stringify(await where())})`)
@@ -1050,6 +1049,7 @@ try {
   check(!!todoWas.color && todoWas.sort === 'updated', `To do has a colour and a sort to keep (${todoWas.color}, ${todoWas.sort})`)
   await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
   const settingsDialog = page.getByRole('dialog')
+  await settingsSection('lists')
   await settingsDialog.getByRole('textbox', { name: `List ${scratchLists().findIndex(l => l.id === 'todo') + 1} title` }).fill('To do soon')
   await settingsDialog.getByRole('button', { name: 'Save' }).click()
   check(await until(() => scratchLists().find(l => l.id === 'todo')?.title === 'To do soon'), 'a list renamed in the board settings is saved')
@@ -1717,20 +1717,46 @@ try {
   // ---- a second agent: Antigravity, once this machine has it ----
   installOtherAgent('agy')
   const gear = page.locator('.sidebar-head').getByRole('button', { name: "Corkboard settings: this machine's, for every project" })
-  await gear.click()
-  const agyOption = page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).locator('option[value="agy"]')
-  check(!!(await until(async () => (await agyOption.textContent()) === 'Antigravity 1.5.28')), `the settings find agy once it is installed, with its version (${await agyOption.textContent()})`)
+  /** An agent's row on the settings' Agents page, and the version line under its name. */
+  const agentRow = id => page.getByRole('dialog').locator(`.agent-row[data-agent="${id}"]`)
+  const agentVersion = async id => (await agentRow(id).locator('.agent-version').textContent().catch(() => '')) ?? ''
+  const openAgents = async () => {
+    await gear.click()
+    await settingsSection('agents')
+  }
+  const discussMenu = async () => {
+    await todoCard.click({ button: 'right' })
+    await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
+    return page.locator('.ctx-menu').last()
+  }
+  // The settings look for the agents again as they open: agy is found, with its version.
+  await openAgents()
+  check(!!(await until(async () => (await agentVersion('agy')) === 'agy 1.5.28')), `the settings find agy once it is installed, with its version (${await agentVersion('agy')})`)
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
-  await todoCard.click({ button: 'right' })
-  await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
-  const agentMenu = page.locator('.ctx-menu').last()
+  const agentMenu = await discussMenu()
   const agentItems = await agentMenu.getByRole('menuitem').allTextContents()
   check(
     (await agentMenu.locator('.ctx-heading').textContent()) === 'Claude Code · default' && agentItems.some(t => t.startsWith('With Antigravity')) && agentItems.some(t => t.startsWith('Agents…')),
     `with a second agent, the menu names the default first, then offers the other and the settings (${agentItems.join(' / ')})`,
   )
   check(agentItems[0].startsWith('In a terminal'), "the default agent's places keep their place at the top")
-  await agentMenu.getByRole('menuitem', { name: /^With Antigravity/ }).hover()
+  // The menu's Agents… opens the settings on their page.
+  await agentMenu.getByRole('menuitem', { name: /^Agents…/ }).click()
+  check(!!(await until(async () => (await settingsHeading()) === 'Agents')), `the menu's Agents… opens the settings on Agents (${await settingsHeading()})`)
+  await until(async () => (await agentVersion('agy')) === 'agy 1.5.28')
+  const offCaps = id => agentRow(id).locator('.cap.off').allTextContents()
+  check((await offCaps('claude')).length === 0, `Claude Code lacks no capability (${await offCaps('claude')})`)
+  check(
+    (await offCaps('agy')).includes('No cloud sessions') && (await offCaps('agy')).includes('No board tools'),
+    `agy's missing ones are struck through, read from its definition (${(await offCaps('agy')).join(', ')})`,
+  )
+  check((await agentRow('agy').locator('[data-cap="instructions"]').textContent()) === 'Reads AGENTS.md', 'and it names the instructions file agy reads')
+  check(
+    (await agentRow('claude').getByRole('button', { name: 'Update' }).count()) === 1 && (await agentRow('agy').getByRole('button', { name: 'Update' }).count()) === 0,
+    'Update is offered for Claude Code, which has a command for it, not for agy',
+  )
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await (await discussMenu()).getByRole('menuitem', { name: /^With Antigravity/ }).hover()
   const agyPlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
   check(agyPlaces.join(' / ') === 'In a terminal', `Antigravity discusses in a terminal only: Claude desktop is Claude Code's (${agyPlaces.join(' / ')})`)
   await page.locator('.ctx-menu').last().getByRole('menuitem', { name: 'In a terminal' }).click()
@@ -1759,26 +1785,27 @@ try {
   const agyResume = await until(() => agentCalls('agy')[1], 15000)
   check(agyResume?.join(' ') === `--conversation ${agyId}`, `Resume opens the conversation again in agy, with no folder either (${agyResume?.join(' ')})`)
   // Antigravity as the app's default: the drawer starts it, and loses Claude Code's places.
-  await gear.click()
-  await page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).selectOption('agy')
+  await openAgents()
+  await page.getByRole('dialog').getByRole('radio', { name: 'Antigravity as the default agent' }).check()
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
   check(!!(await until(async () => (await page.locator('.drawer .tackle-agent').textContent().catch(() => '')) === 'Antigravity')), 'the drawer names the default agent beside its buttons')
   check((await page.locator('.drawer').getByRole('button', { name: 'Cloud', exact: true }).count()) === 0, 'and offers no Cloud for an agent without one')
   const drawerTalk = await page.locator('.drawer').getByRole('button', { name: 'Discuss', exact: true }).getAttribute('title')
   check(!!drawerTalk?.includes('in a terminal'), 'its Discuss opens in a terminal')
-  await gear.click()
-  await page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).selectOption('claude')
+  await openAgents()
+  check(await page.getByRole('dialog').getByRole('radio', { name: 'Antigravity as the default agent' }).isChecked(), 'the Agents page shows Antigravity as the default')
+  await page.getByRole('dialog').getByRole('radio', { name: 'Claude Code as the default agent' }).check()
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
   removeOtherAgent('agy')
 
   // ---- Codex: the MCP server through -c overrides, its id read off its rollout ----
   installOtherAgent('codex')
-  await gear.click()
-  check(!!(await until(async () => (await agyOption.textContent()).includes('not installed'))), 'once agy is gone, the settings say it is not installed')
-  const codexOption = page.getByRole('dialog').getByRole('combobox', { name: 'Default agent' }).locator('option[value="codex"]')
-  check(!!(await until(async () => (await codexOption.textContent()) === 'Codex 0.176.0')), `and find codex, with its version (${await codexOption.textContent()})`)
+  await openAgents()
+  check(!!(await until(async () => (await agentVersion('agy')).includes("isn't found"))), `once agy is gone, the settings say it isn't found (${await agentVersion('agy')})`)
+  check(await page.getByRole('dialog').getByRole('radio', { name: 'Antigravity as the default agent' }).isDisabled(), 'and it can no longer be made the default')
+  check(!!(await until(async () => (await agentVersion('codex')) === 'codex 0.176.0')), `and find codex, with its version (${await agentVersion('codex')})`)
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
   await todoCard.click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
@@ -1805,8 +1832,8 @@ try {
   check(codexResume?.[0] === 'resume' && codexResume.at(-1) === codexId && codexResume.some(a => a.startsWith('mcp_servers.corkboard.url=')), `Resume runs codex resume <id>, with the server again (${codexResume?.join(' ').slice(0, 80)})`)
   // Back to Claude Code alone, for the checks that follow.
   removeOtherAgent('codex')
-  await gear.click()
-  check(!!(await until(async () => (await codexOption.textContent()).includes('not installed'))), 'once codex is gone, the settings say it is not installed')
+  await openAgents()
+  check(!!(await until(async () => (await agentVersion('codex')).includes("isn't found"))), 'once codex is gone, the settings say it is not found')
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
   // Tackle a whole list in parallel: one terminal per card, but one for the two cards in order.
@@ -2036,7 +2063,15 @@ try {
   check((await page.locator('.sidebar-foot').getByRole('button', { name: /Corkboard settings/ }).count()) === 0, "the side panel's foot has no settings link: the gear is the one way in")
   await page.locator('.sidebar-head').getByRole('button', { name: "Corkboard settings: this machine's, for every project" }).click()
   const settings = page.getByRole('dialog')
-  check((await settings.getByRole('heading', { level: 2 }).textContent()) === 'Corkboard settings', "the gear in the side panel's header opens the app's settings, named so")
+  check((await settingsHeading()) === 'General' && (await settings.locator('.set-nav [data-section="general"]').getAttribute('aria-current')) === 'page', "the gear in the side panel's header opens the settings on Corkboard's General")
+  const navGroups = await settings.locator('.set-grp').allTextContents()
+  check(navGroups.length === 3 && navGroups[0] === 'Corkboard' && navGroups[1].startsWith('Project · ') && navGroups[2].startsWith('Board · '), `its nav has the three scopes, the project and board in front named (${navGroups.join(' / ')})`)
+  const discussSetting = settings.getByRole('combobox', { name: /Discuss opens in/ })
+  check((await discussSetting.inputValue()) === 'terminal', 'Discuss opens in a terminal to begin with')
+  check((await settings.locator('.sr', { has: page.locator('select[aria-label="Discuss opens in"]') }).locator('.where.machine').count()) === 1, "and the row says it is kept on this machine")
+  await discussSetting.selectOption('desktop')
+  // Edits wait in each section while another is shown, and Save writes them all.
+  await settingsSection('notifications')
   check(await settings.getByRole('checkbox', { name: 'Desktop notifications' }).isChecked(), 'desktop notifications are on to begin with')
   await settings.getByRole('button', { name: 'Browse…' }).click()
   check(!!(await until(async () => (await settings.getByLabel(/Notification program/).inputValue()) === fakeNotify)), 'Browse… fills in the notification program')
@@ -2044,13 +2079,11 @@ try {
   check(!!(await until(async () => (await settings.locator('.notify-try.success').count()) === 1, 10000)), 'Try it runs it and says so')
   check(notifications().some(l => l.startsWith('test shell')), 'and the program got the test event')
   await shot('11-settings-notify')
-  const discussSetting = settings.getByRole('combobox', { name: /Discuss opens in/ })
-  check((await discussSetting.inputValue()) === 'terminal', 'Discuss opens in a terminal to begin with')
-  const agentSetting = settings.getByRole('combobox', { name: 'Default agent' })
-  check((await agentSetting.inputValue()) === 'claude', 'Claude Code is the default agent to begin with')
-  const claudeOption = agentSetting.locator('option[value="claude"]')
-  check((await claudeOption.textContent()).startsWith('Claude Code') && !(await claudeOption.textContent()).includes('not installed'), `the agent setting lists Claude Code, found on this machine (${await claudeOption.textContent()})`)
-  await discussSetting.selectOption('desktop')
+  await settingsSection('agents')
+  check(await settings.getByRole('radio', { name: 'Claude Code as the default agent' }).isChecked(), 'Claude Code is the default agent to begin with')
+  const claudeVersion = await settings.locator('.agent-row[data-agent="claude"] .agent-version').textContent()
+  check(claudeVersion.startsWith('claude ') && !claudeVersion.includes("isn't found"), `the Agents page lists Claude Code, found on this machine, as found (${claudeVersion})`)
+  check((await settings.locator('.agent-row').count()) === 3, 'and every agent the app knows, found or not')
   check((await settings.getByLabel(/Work Claude account/).inputValue()) === '', 'no work Claude account to begin with')
   const personalLine = settings.locator('.account-line[data-account="personal"]')
   check(!!(await until(async () => (await personalLine.textContent()).includes('personal@example.com (max)'))), `the settings name who the usual account is (${await personalLine.textContent()})`)
@@ -2358,12 +2391,16 @@ try {
     document.startViewTransition = update => (window.fades++, start(update))
   })
   const fades = () => page.evaluate(() => window.fades)
-  const openProjectSettings = async () => {
+  /** The project's settings from its row's menu, which opens them on its General, then a section. */
+  const openProjectSettings = async (section = 'colours') => {
     await page.locator('.project-row').first().click({ button: 'right' })
     await page.locator('.ctx-menu').getByRole('menuitem', { name: /Project settings…/ }).click()
+    await page.getByRole('dialog').locator('.set-nav [data-section="project"][aria-current="page"]').waitFor()
+    if (section !== 'project') await settingsSection(section)
   }
   await openProjectSettings()
   const dialog = page.getByRole('dialog')
+  check((await dialog.locator('.theme-tile .theme-preview').count()) === 7, 'Colours shows a tile with a preview for the default and each theme')
   await dialog.getByRole('button', { name: 'Cork' }).click()
   check((await rootToken('--bg')) === '#1f1610', 'picking Cork repaints the window before saving')
   await dialog.getByRole('button', { name: 'Tide' }).click()
@@ -2391,19 +2428,23 @@ try {
   const heading = () => dialog.getByRole('heading', { level: 2 }).textContent()
   check((await page.locator('.board-head').getByRole('button', { name: 'Terminal' }).count()) === 0, "the board header has no Terminal button: the panel's New shell does it")
   await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
-  const boardHeading = await heading()
-  check(boardHeading.includes('Board settings') && boardHeading.includes(`${MAIN.title}, in project`), `the board settings say whose they are (${boardHeading})`)
+  const current = () => dialog.locator('.set-nav [aria-current="page"]').getAttribute('data-section')
+  check((await heading()) === MAIN.title && (await current()) === 'board', `the header's Board settings opens the settings on the board's General (${await heading()})`)
+  check((await dialog.locator('.set-grp').nth(2).textContent()) === `Board · ${MAIN.title}`, 'its scope in the nav names the board')
+  check((await dialog.getByLabel('Title').inputValue()) === MAIN.title, 'with its title to edit')
   check((await dialog.locator('.theme-pointer').textContent()).includes('Cork'), 'board settings name the project colours')
-  const repoGroup = dialog.locator('.field-group', { has: page.getByRole('heading', { name: 'Code repo' }) })
-  check((await repoGroup.getByRole('textbox').count()) === 2, 'the code repo fields sit together under one heading')
-  check(/Uses .+: /.test(await repoGroup.locator('.code-repo-used').textContent()), 'and say which path is in use and why')
-  check((await repoGroup.locator('.scope-tag').count()) === 1, "this machine's path is marked as this machine's only")
+  await settingsSection('repos')
+  const repoGroup = dialog.locator('.sg-wrap', { has: page.getByLabel('Shared path') })
+  check((await repoGroup.getByRole('textbox').count()) === 2, 'the code repo fields sit together in one box')
+  check(/Uses .+: /.test(await dialog.locator('.code-repo-used').textContent()), 'and say which path is in use and why')
+  check((await repoGroup.locator('.where.machine').count()) === 1 && (await repoGroup.locator('.where.repo').count()) === 1, "this machine's path is marked as this machine's, the shared one as the board repo's")
   await shot('18b-board-settings')
-  await dialog.getByRole('button', { name: 'Project settings…' }).click()
-  check((await heading()).includes('Project settings'), 'and open them in the project settings')
+  await settingsSection('board')
+  await dialog.locator('.theme-pointer').getByRole('button').click()
+  check((await heading()) === 'Colours' && (await current()) === 'colours', "and its colours button opens the project's Colours in the same window")
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await page.locator('.board-head').getByRole('button', { name: 'Project settings', exact: true }).click()
-  check((await heading()).startsWith('Project settings'), "the header's Project settings opens the project's dialog")
+  check((await current()) === 'project', "the header's Project settings opens the project's General")
   check((await page.locator('.board-head .head-settings .theme-swatch').count()) === 1, 'and carries the project swatch')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 
@@ -2460,6 +2501,7 @@ try {
   const codeFolder = dialog.getByLabel(/Code folder on this machine/)
   check(await suggestButton.isDisabled(), 'with no code folder saved for the project, Suggest from the code repo is off')
   // A repo that is not this project's code repo: the stand-in answers prose, which is no answer.
+  await settingsSection('project')
   await codeFolder.fill(otherMachine)
   await dialog.getByRole('button', { name: 'Save' }).click()
   await openProjectSettings()
@@ -2472,6 +2514,8 @@ try {
   )
   check(readFileSync(themeFile, 'utf8') === themeBefore && !existsSync(projectFile), 'and nothing is written')
   await dialog.getByRole('button', { name: 'Close' }).click()
+  check((await heading()) === 'Colours' && (await suggestButton.count()) === 1, 'Close goes back to the Colours section')
+  await settingsSection('project')
   await codeFolder.fill(codeRepo)
   await dialog.getByRole('button', { name: 'Save' }).click()
   await openProjectSettings()
@@ -2503,6 +2547,7 @@ try {
   // The rest of the run expects this project in its Cork colours, with no icon and no code folder
   // of its own: put all three back.
   await dialog.getByRole('button', { name: 'Clear', exact: true }).click()
+  await settingsSection('project')
   await codeFolder.fill('')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await until(() => !existsSync(projectFile))
@@ -2564,7 +2609,7 @@ try {
   check(keptMain.includes('main board') && existsSync(path.join(root, MAIN.path, 'board.json')), `and the app refuses to delete it (${keptMain})`)
   // Another main board, picked in the project settings: project.json names it, the row opens it.
   const pickMain = async title => {
-    await openProjectSettings()
+    await openProjectSettings('project')
     await dialog.getByLabel('Main board').selectOption({ label: title })
     await dialog.getByRole('button', { name: 'Save' }).click()
   }
@@ -2718,6 +2763,7 @@ try {
   const openWorkSettings = async () => {
     await workRow.click({ button: 'right' })
     await page.locator('.ctx-menu').getByRole('menuitem', { name: /Project settings…/ }).click()
+    await settingsSection('work')
   }
   await openWorkSettings()
   check(await dialog.getByLabel('Work mode').isChecked(), 'the project settings show work mode on, read from project.json')
@@ -2893,7 +2939,7 @@ try {
   const railButtons = await page.locator('.rail .sidebar-head button').evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
   check(JSON.stringify(railButtons) === JSON.stringify(['Expand the side panel', "Corkboard settings: this machine's, for every project"]), `the rail's head has the gear under its button (${railButtons.join(', ')})`)
   await page.locator('.rail .sidebar-head').getByRole('button', { name: /Corkboard settings/ }).click()
-  check((await page.getByRole('dialog').getByRole('heading', { level: 2 }).textContent()) === 'Corkboard settings', 'and the gear opens the settings with the panel folded')
+  check((await settingsHeading()) === 'General', 'and the gear opens the settings with the panel folded')
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
   await page.locator('.sidebar-head').getByRole('button', { name: 'Expand the side panel' }).click()
@@ -2912,6 +2958,7 @@ try {
   await page.locator(`.tab[title$=":${MAIN.path}"]`).first().click()
   await page.getByRole('tab', { name: 'Board', exact: true }).click().catch(() => {})
   await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
+  await settingsSection('repos')
   await dialog.getByRole('button', { name: 'Add a code repo' }).click()
   const firstRepo = dialog.getByRole('group', { name: 'Code repo 1' })
   const secondRepo = dialog.getByRole('group', { name: 'Code repo 2' })
@@ -2921,7 +2968,8 @@ try {
   await secondRepo.getByLabel(/^Name/).fill('engine')
   await secondRepo.getByLabel('What it is').fill('the engine fork the game runs on')
   await secondRepo.getByLabel('Shared path').fill(engineRepo)
-  // The engine's own run command, beside the board's for the game.
+  // The engine's own run command, beside the board's for the game, in the Run section.
+  await settingsSection('run')
   await dialog.getByLabel('Command in engine').fill(mainMeta.run.command)
   await shot('22-several-repos-settings')
   await dialog.getByRole('button', { name: 'Save' }).click()
@@ -3012,6 +3060,7 @@ try {
   await page.locator('.filter').fill('')
   // Back to the one repo the rest of the test knows.
   await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
+  await settingsSection('repos')
   await dialog.getByRole('group', { name: 'Code repo 2' }).getByRole('button', { name: 'Remove' }).click()
   await dialog.getByRole('button', { name: 'Save' }).click()
   await until(async () => (await page.getByRole('dialog').count()) === 0)
