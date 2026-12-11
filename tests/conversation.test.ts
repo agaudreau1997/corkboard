@@ -6,20 +6,28 @@ import { describe, expect, it } from 'vitest'
 import { ANTIGRAVITY, CLAUDE_CODE, CODEX } from '../src/shared/agents'
 import {
   askingTool,
+  cardLabel,
+  cardMove,
+  type CardMove,
+  type ConversationItem,
   conversationItems,
+  heldChange,
+  listName,
+  moveWords,
   hasConversation,
   readsTitle,
   recentItems,
-  richViewCapability,
   toolDiffLines,
   toolOpens,
   toolVerb,
   turnRunning,
 } from '../src/shared/conversation'
 import type { ToolEvent, TranscriptEvent } from '../src/shared/transcript'
+import type { Card } from '../src/shared/types'
 
 const read = (id: string, over: Partial<ToolEvent> = {}): ToolEvent => ({ id, t: 'tool', kind: 'read', name: 'Read', title: `${id}.ts`, ok: true, meta: '3 lines', ...over })
 const text = (id: string): TranscriptEvent => ({ id, t: 'text', text: id })
+const itemId = (i: ConversationItem) => (i.t === 'reads' ? i.id : i.t === 'move' ? i.move.id : i.event.id)
 
 describe('which sessions have a conversation', () => {
   it("is an agent's own session, run here, with an id its transcript is named by", () => {
@@ -34,23 +42,17 @@ describe('which sessions have a conversation', () => {
     expect(hasConversation({ kind: 'local', sessionId: 's1' }, CODEX)).toBe(true)
     expect(hasConversation({ kind: 'local' }, CODEX)).toBe(false)
   })
-
-  it("names the rich view among the agent's capabilities, struck when it keeps no transcript", () => {
-    expect(richViewCapability(CLAUDE_CODE)).toEqual({ key: 'transcript', label: 'Rich view', on: true })
-    expect(richViewCapability(CODEX).on).toBe(true)
-    expect(richViewCapability(ANTIGRAVITY)).toEqual({ key: 'transcript', label: 'No rich view', on: false })
-  })
 })
 
 describe("the conversation's lines", () => {
   it('folds two reads or more in a row into one line, under the first one’s id', () => {
     const items = conversationItems([text('a'), read('r1'), read('r2'), read('r3'), text('b'), read('r4'), text('c')])
-    expect(items.map(i => (i.t === 'reads' ? `${i.id}:${i.tools.length}` : i.event.id))).toEqual(['a', 'reads:r1:3', 'b', 'r4', 'c'])
+    expect(items.map(i => (i.t === 'reads' ? `${i.id}:${i.tools.length}` : itemId(i)))).toEqual(['a', 'reads:r1:3', 'b', 'r4', 'c'])
   })
 
   it('leaves a read still running, or one that failed, on its own line, and draws no turn', () => {
     const items = conversationItems([read('r1'), read('r2', { pending: true, ok: undefined }), read('r3'), read('r4', { ok: false }), { id: 't', t: 'turn', ms: 10 }])
-    expect(items.map(i => (i.t === 'reads' ? i.id : i.event.id))).toEqual(['r1', 'r2', 'r3', 'r4'])
+    expect(items.map(itemId)).toEqual(['r1', 'r2', 'r3', 'r4'])
   })
 
   it('says what a run of reads read', () => {
@@ -126,5 +128,51 @@ describe("what the tab's status adds", () => {
     expect(turnRunning(ended, 'working', undefined)).toBe(false)
     // A turn that ended before the status said working is an earlier turn's.
     expect(turnRunning(ended, 'working', 't1')).toBe(true)
+  })
+})
+
+describe("the session's card moves", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString()
+  const timed = (id: string, s: number): TranscriptEvent => ({ id, t: 'text', text: id, at: at(s) })
+  const move = (id: string, s: number): CardMove => ({ id, at: at(s), kind: 'move', card: 'CB-1', title: 'A card', from: 'Doing', to: 'Done' })
+  const ids = (items: ConversationItem[]) => items.map(itemId)
+
+  it('go in among the events by time, after an event of the same time', () => {
+    const events = [timed('a', 1), timed('b', 3), timed('c', 5)]
+    expect(ids(conversationItems(events, [move('m4', 4), move('m0', 0), move('m3', 3)]))).toEqual(['m0', 'a', 'b', 'm3', 'm4', 'c'])
+    expect(ids(conversationItems(events, [move('m9', 9)]))).toEqual(['a', 'b', 'c', 'm9'])
+    expect(ids(conversationItems([], [move('m1', 1), move('m2', 2)]))).toEqual(['m1', 'm2'])
+  })
+
+  it('take an event with no time as late as the one before it, and break a run of reads', () => {
+    const events: TranscriptEvent[] = [timed('a', 1), text('b'), read('r1', { at: at(2) }), read('r2', { at: at(4) }), read('r3', { at: at(5) }), text('c')]
+    expect(ids(conversationItems(events, [move('m', 1.5), move('n', 3)]))).toEqual(['a', 'b', 'm', 'r1', 'n', 'reads:r2', 'c'])
+    // Moves the same moment keep the order they were seen in.
+    expect(ids(conversationItems([], [move('x', 2), move('y', 2)]))).toEqual(['x', 'y'])
+  })
+
+  const card = (over: Partial<Card> = {}): Card => ({ id: 'CB-1', title: 'A card', list: 'doing', pos: 1, labels: [], links: [], sessions: [], body: '', ...over }) as Card
+  const meta = { lists: [{ id: 'doing', title: 'Doing' }, { id: 'done', title: 'Done' }] } as Parameters<typeof cardMove>[0]
+
+  it("say how a card moved: its lists by title, an archive, a restore; else nothing", () => {
+    expect(cardMove(meta, card(), card({ list: 'done' }))).toEqual({ kind: 'move', card: 'CB-1', title: 'A card', from: 'Doing', to: 'Done' })
+    expect(cardMove(meta, card(), card({ list: null, jira: 'PROJ-7' }))).toEqual({ kind: 'move', card: 'CB-1', title: 'A card', jira: 'PROJ-7', from: 'Doing', to: 'Map only' })
+    expect(cardMove(meta, card(), card({ archived: true }))?.kind).toBe('archive')
+    expect(cardMove(meta, card({ archived: true }), card({ list: 'done' }))).toMatchObject({ kind: 'restore', to: 'Done' })
+    expect(cardMove(meta, card(), card({ title: 'Renamed', pos: 9 }))).toBeUndefined()
+    expect(listName(meta, 'gone')).toBe('gone')
+  })
+
+  it('tell the cards a session took and let go of', () => {
+    expect(heldChange(['A', 'B'], ['B', 'C'])).toEqual({ adopted: ['C'], released: ['A'] })
+    expect(heldChange(undefined, ['A'])).toEqual({ adopted: ['A'], released: [] })
+  })
+
+  it('name a card by its id, with its Jira key after it in a work project', () => {
+    expect(cardLabel({ id: 'CB-1', jira: 'PROJ-7' }, false)).toBe('CB-1')
+    expect(cardLabel({ id: 'CB-1', jira: 'PROJ-7' }, true)).toBe('CB-1 (PROJ-7)')
+    expect(cardLabel({ id: 'CB-1' }, true)).toBe('CB-1')
+    expect(moveWords({ kind: 'adopt', to: 'Doing' })).toBe('joined the session, in')
+    expect(moveWords({ kind: 'release' })).toBe('left the session')
   })
 })
