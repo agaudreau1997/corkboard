@@ -14,7 +14,7 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-![Corkboard: a board, a card's drawer with its commits and sessions, and Claude Code sessions in the side panel](docs/images/hero.png)
+![Corkboard: a card open over its board, with its sessions and commits, and Claude Code sessions in the side panel](docs/images/hero.png)
 
 ## What it's for
 
@@ -34,9 +34,9 @@ Drag cards and lists, select several and move them together, double-click to ren
 
 ### A card knows its sessions and its commits
 
-![A card's drawer: description, linked cards, commits and Claude sessions](docs/images/drawer.png)
+![A card open over its board: description, related cards, commits and Claude sessions](docs/images/drawer.png)
 
-The drawer shows a card's description in Markdown, its links to cards on any board, the commits in the code repo whose `Card:` trailer names it (click one for the files it touched), and every Claude session started for it, ready to resume in a terminal or open in the desktop app.
+A card opens over its board and shows its description in Markdown, its links to cards on any board, the commits in the code repo whose `Card:` trailer names it (click one for the files it touched), and every Claude session started for it, ready to resume in a terminal or open in the desktop app.
 
 ### Sessions that show whose turn it is
 
@@ -72,7 +72,7 @@ The Windows exes are unsigned, so SmartScreen warns on first run (*More info →
 ## Quick start
 
 1. **Add a project.** The first launch asks for one. Pick an empty folder: it becomes a board repo, with a README, a `CLAUDE.md` that tells Claude sessions the card format, and the project's main board, whose title and card key the dialog asks for. (Or pick a clone of a board repo you already have.) Give the repo a remote and the app syncs it.
-2. **Fill the board.** A click on the project opens its main board: add lists and cards (*New board…* in the project's menu makes more boards). Double-click a card to rename it, click it to open its drawer.
+2. **Fill the board.** A click on the project opens its main board: add lists and cards (*New board…* in the project's menu makes more boards). Double-click a card to rename it, click it to open it.
 3. **Point it at your code.** The board's *Board settings* take the code repo its cards are about.
 4. **Tackle a card.** Open it and press *Terminal* (or *Worktree*, *Claude desktop*, *Cloud*). The card moves to *Doing* and a session starts in front of the board with the card as its prompt; its commits show on the card, and the session moves the card to *Done* once the work is verified.
 
