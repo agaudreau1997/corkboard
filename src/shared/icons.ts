@@ -24,6 +24,8 @@ export const ICONS = {
   'chevron-up': { shapes: [{ d: 'M3.5 10 8 5.5 12.5 10' }] },
   /** The side panel's twisty, turned down when open. */
   'chevron-right': { shapes: [{ d: 'M6 3.5 10.5 8 6 12.5' }] },
+  /** A menu beside a button (the card's Tackle and Discuss). */
+  'chevron-down': { shapes: [{ d: 'M3.5 6 8 10.5 12.5 6' }] },
   /** Back, on the companion's header. */
   'chevron-left': { shapes: [{ d: 'M10 3.5 5.5 8 10 12.5' }] },
   'arrow-down': { shapes: [{ d: 'M8 2.5v10M3.5 8 8 12.5 12.5 8' }] },
@@ -39,6 +41,8 @@ export const ICONS = {
   },
   /** A window with a side panel: folds the side panel. Its divider ends square on the frame. */
   sidebar: { cap: 'butt', shapes: [{ rect: [2, 3, 12, 10, 2] }, { d: 'M6 3v10' }] },
+  /** A session in a terminal: the mark on the card's Tackle, which starts the default agent in one. */
+  terminal: { shapes: [{ rect: [1.5, 2.5, 13, 11, 2] }, { d: 'M4.5 6 6.5 8 4.5 10M8.5 10.5h3' }] },
   plus: { shapes: [{ d: 'M8 3v10M3 8h10' }] },
   /** Find, beside a board's tabs on the companion. */
   search: { shapes: [{ circle: [7, 7, 4.3] }, { d: 'M10.3 10.3 14 14' }] },

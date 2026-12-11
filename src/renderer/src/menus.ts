@@ -41,12 +41,6 @@ export function cardMenu(board: LoadedBoard, card: Card): MenuItem[] {
   const sorted = card.list !== null && listSort(board.meta, board.meta.lists.find(l => l.id === card.list)) !== 'manual'
   const tackle = (mode: TackleMode) => () => void tackleCards(board.path, [card.id], mode)
   const divider = isDivider(card)
-  // A work project's code repo never sees a card id: what is copied for it names the Jira key.
-  const copies = cardCopies(card, isWork(board.path)).map(c => ({
-    label: c.label,
-    hint: c.hint,
-    onSelect: () => actions.copy(c.text, c.what),
-  }))
 
   const items: MenuItem[] = [
     { label: 'Open', onSelect: () => actions.openCard(board.path, card.id) },
@@ -129,27 +123,7 @@ export function cardMenu(board: LoadedBoard, card: Card): MenuItem[] {
         useStore.setState(s => ({ focusLinks: s.focusLinks + 1 }))
       },
     },
-    {
-      label: 'Copy',
-      items: [
-        ...copies,
-        {
-          label: 'File path',
-          onSelect: async () => actions.copy(await api.cards.filePath(board.path, card.id), 'the file path'),
-        },
-        ...(divider || card.archived
-          ? []
-          : [
-              'separator' as const,
-              {
-                label: 'Tackle prompt',
-                hint: 'to paste into Claude',
-                onSelect: () => void copyPrompt(board, card.id, 'tackle'),
-              },
-              { label: 'Discuss prompt', onSelect: () => void copyPrompt(board, card.id, 'discuss') },
-            ]),
-      ],
-    },
+    { label: 'Copy', items: cardCopyItems(board, card) },
     {
       label: isSelected ? 'Deselect' : 'Select',
       hint: 'Ctrl+click',
@@ -176,6 +150,34 @@ export function cardMenu(board: LoadedBoard, card: Card): MenuItem[] {
     },
   )
   return items
+}
+
+/** What a card's *Copy* offers: in its menu, and under the card modal's *Copy ▾*. */
+export function cardCopyItems(board: LoadedBoard, card: Card): MenuItem[] {
+  // A work project's code repo never sees a card id: what is copied for it names the Jira key.
+  const copies = cardCopies(card, isWork(board.path)).map(c => ({
+    label: c.label,
+    hint: c.hint,
+    onSelect: () => actions.copy(c.text, c.what),
+  }))
+  return [
+    ...copies,
+    {
+      label: 'File path',
+      onSelect: async () => actions.copy(await api.cards.filePath(board.path, card.id), 'the file path'),
+    },
+    ...(isDivider(card) || card.archived
+      ? []
+      : [
+          'separator' as const,
+          {
+            label: 'Tackle prompt',
+            hint: 'to paste into Claude',
+            onSelect: () => void copyPrompt(board, card.id, 'tackle'),
+          },
+          { label: 'Discuss prompt', onSelect: () => void copyPrompt(board, card.id, 'discuss') },
+        ]),
+  ]
 }
 
 /** Copies the prompt a tackle or discussion in a terminal would start with. */
@@ -237,7 +239,7 @@ function withAgents(boardPath: string, places: (agent: AgentDefinition) => MenuI
 }
 
 /**
- * The places a discussion can open, the one the app settings pick first (the drawer's): Claude
+ * The places a discussion can open, the one the app settings pick first (the card's Discuss): Claude
  * desktop only for an agent that has it.
  */
 export function discussPlaces(boardPath: string, go: (mode: 'desktop' | 'local', agent: string) => () => void): MenuItem[] {

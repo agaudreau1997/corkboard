@@ -168,7 +168,7 @@ export async function tackleCards(
 }
 
 /**
- * Where the card drawer's Discuss opens: the app settings' choice, and a terminal while the
+ * Where a card's Discuss button opens: the app settings' choice, and a terminal while the
  * Claude desktop app isn't there. A selector, so a component follows both as they change.
  */
 export function discussMode(s: { desktop: boolean; config?: AppConfig }): 'desktop' | 'local' {

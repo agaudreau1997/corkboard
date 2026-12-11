@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { BoardPane } from './components/BoardPane'
-import { CardDetail } from './components/CardDetail'
+import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
 import { Modals } from './components/Modals'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
@@ -22,8 +22,14 @@ export function App() {
         e.preventDefault()
         useStore.setState(s => ({ terminalOpen: !s.terminalOpen }))
       } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
+        // A field of the open card is left first, which saves it; the next Escape closes the card.
+        const field = modalField()
+        if (field) {
+          field.blur()
+          return
+        }
         actions.closeCard()
-        // A text field (a rename, the drawer's editor, the terminal) keeps Escape for itself.
+        // A text field (a rename, the terminal) keeps Escape for itself.
         const target = e.target as HTMLElement | null
         if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .terminal-panel')) return
         const { activeTab } = useStore.getState()

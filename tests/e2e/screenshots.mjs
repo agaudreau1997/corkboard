@@ -202,8 +202,14 @@ const shot = async (name, clip) => {
   console.log(`${name}.png`)
 }
 const openCard = async id => {
+  // The card modal is over the board: close the one open first.
+  if (await page.locator('.card-modal').count()) await page.locator('.card-modal').getByRole('button', { name: 'Close', exact: true }).click()
   await page.locator(`.card[data-card="${id}"]`).first().click()
-  await page.locator('.drawer .card-id', { hasText: id }).waitFor()
+  await page.locator('.card-modal .card-id', { hasText: id }).waitFor()
+}
+const tackleIn = async place => {
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle in…' }).click()
+  await page.locator('.ctx-menu [role="menuitem"]', { has: page.locator('.ctx-label', { hasText: new RegExp(`^${place}$`) }) }).last().click()
 }
 
 let failed = false
@@ -223,26 +229,27 @@ try {
   await sleep(600)
   await shot('map')
 
-  // The card drawer: its links, its commits and its sessions. Back by the project's row, since the map took
+  // The card modal: its links, its commits and its sessions. Back by the project's row, since the map took
   // over the project's one tab.
   await page.locator('.project-row').first().click()
   await page.locator('.column').first().waitFor()
   await openCard(SHOWN.headlights)
-  await page.locator('.drawer .commits li').nth(1).waitFor()
+  await page.locator('.card-modal').getByRole('tab', { name: /^Commits/ }).click()
+  await page.locator('.card-modal .commits li').nth(1).waitFor()
   await shot('drawer')
 
   // Sessions in the terminal panel: a worktree tackle and a resumed session that wait for you, a
   // cloud one, and a tackle still working, in front.
   await openCard(SHOWN.footsteps)
-  await page.locator('.drawer').getByRole('button', { name: 'Worktree', exact: true }).click()
+  await tackleIn('In a terminal, in a worktree')
   await page.locator('.terminal-tab').first().waitFor()
   await openCard(SHOWN.headlights)
-  await page.locator('.drawer .sessions li', { hasText: 'Worktree' }).getByRole('button', { name: 'Resume' }).click()
+  await page.locator('.card-modal .sessions li', { hasText: 'Worktree' }).getByRole('button', { name: 'Resume' }).click()
   await openCard(SHOWN.pause)
-  await page.locator('.drawer').getByRole('button', { name: 'Cloud', exact: true }).click()
+  await tackleIn('In Claude Cloud')
   await page.getByRole('dialog').getByRole('button', { name: 'Start cloud session' }).click()
   await openCard(SHOWN.oxygen)
-  await page.locator('.drawer').getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
   await page.locator('.terminal-tab').nth(3).waitFor()
   await page.mouse.move(700, 450)
   await page.locator('.kanban').evaluate(el => (el.scrollLeft = 0))
@@ -255,7 +262,7 @@ try {
   await shot('hero')
 
   // The terminal panel alone.
-  await page.locator('.drawer').getByRole('button', { name: 'Close' }).click()
+  await page.locator('.card-modal').getByRole('button', { name: 'Close' }).click()
   await page.mouse.move(700, 300)
   const panel = await page.locator('.terminal-panel').boundingBox()
   await shot('terminals', { x: panel.x, y: panel.y, width: panel.width, height: Math.min(panel.height, 200) })

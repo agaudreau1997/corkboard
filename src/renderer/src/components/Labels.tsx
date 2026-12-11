@@ -1,4 +1,4 @@
-// A card's labels in the window: the pills on its face and in the table, and the drawer's Labels
+// A card's labels in the window: the pills on its face and in the table, and the open card's Labels
 // row that adds and removes them. What a face shows, the colour, the labels offered and the case a
 // new one takes all come from `src/shared/labels.ts`, which the companion uses too. A click on a
 // pill filters its board by exactly that label (`label:ui`), and a second click clears it.
@@ -60,7 +60,7 @@ export function FaceLabels({ boardPath, labels }: { boardPath: string; labels: s
 }
 
 /**
- * The drawer's Labels row: × takes one off, *+ Label* opens a field that offers the board's labels,
+ * The open card's Labels row: × takes one off, *+ Label* opens a field that offers the board's labels,
  * the most used first, or adds the one typed (in the board's spelling when only the case differs).
  */
 export function LabelEditor({ board, card, save }: { board: LoadedBoard; card: Card; save: (patch: Partial<Card>) => void }) {
@@ -123,7 +123,7 @@ export function LabelEditor({ board, card, save }: { board: LoadedBoard; card: C
                   if (typed.trim()) add(typed)
                   else close()
                 } else if (e.key === 'Escape') {
-                  // Closes the field, not the drawer.
+                  // Closes the field, not the card.
                   e.stopPropagation()
                   close()
                 }
