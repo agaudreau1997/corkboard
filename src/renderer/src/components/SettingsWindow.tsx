@@ -17,7 +17,6 @@ import { agentCapabilities, AGENTS, agentOf, instructionsFiles, type AgentDefini
 import { AGENTS_GUIDE_FILE, BOARD_GUIDE_FILE } from '@shared/boardguide'
 import { savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
-import { richViewCapability } from '@shared/conversation'
 import { isTicketUrl } from '@shared/project'
 import { localRepoKey, repoDefs, repoMeta, rowName, savedRun } from '@shared/repos'
 import { isEmptyTheme } from '@shared/theme'
@@ -531,7 +530,7 @@ function useInstalled(): (agent: AgentDefinition) => { installed: boolean; versi
 function CapChips({ agent }: { agent: AgentDefinition }) {
   return (
     <div className="caps">
-      {[...agentCapabilities(agent), richViewCapability(agent)].map(c => (
+      {agentCapabilities(agent).map(c => (
         <span key={c.key} className={`cap${c.on ? '' : ' off'}`} data-cap={c.key}>
           {c.label}
         </span>

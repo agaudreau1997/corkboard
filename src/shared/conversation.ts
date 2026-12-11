@@ -9,7 +9,7 @@
 //
 // Pure (no Electron, no DOM), so the tests and the renderer share it.
 
-import type { AgentCapability, AgentDefinition } from './agents'
+import type { AgentDefinition } from './agents'
 import type { DiffLine } from './changes'
 import type { ToolEvent, TranscriptEvent } from './transcript'
 import type { PtyInfo, TerminalStatus } from './types'
@@ -25,13 +25,6 @@ export const SHOWN_STEP = 150
  */
 export function hasConversation(info: Pick<PtyInfo, 'kind' | 'sessionId'>, agent: AgentDefinition): boolean {
   return !!agent.transcript && !!info.sessionId && (info.kind === 'local' || info.kind === 'local-worktree')
-}
-
-/** The settings' chip for the rich view, read from the agent's `transcript` like the others. */
-export function richViewCapability(agent: AgentDefinition): AgentCapability {
-  return agent.transcript
-    ? { key: 'transcript', label: 'Rich view', on: true }
-    : { key: 'transcript', label: 'No rich view', on: false }
 }
 
 /**

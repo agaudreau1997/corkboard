@@ -10,7 +10,6 @@ import {
   hasConversation,
   readsTitle,
   recentItems,
-  richViewCapability,
   toolDiffLines,
   toolOpens,
   toolVerb,
@@ -33,12 +32,6 @@ describe('which sessions have a conversation', () => {
     // Codex keeps one too, once its tab has learnt the session's id.
     expect(hasConversation({ kind: 'local', sessionId: 's1' }, CODEX)).toBe(true)
     expect(hasConversation({ kind: 'local' }, CODEX)).toBe(false)
-  })
-
-  it("names the rich view among the agent's capabilities, struck when it keeps no transcript", () => {
-    expect(richViewCapability(CLAUDE_CODE)).toEqual({ key: 'transcript', label: 'Rich view', on: true })
-    expect(richViewCapability(CODEX).on).toBe(true)
-    expect(richViewCapability(ANTIGRAVITY)).toEqual({ key: 'transcript', label: 'No rich view', on: false })
   })
 })
 

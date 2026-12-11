@@ -93,9 +93,10 @@ describe('agent capabilities', () => {
 
   it("turns off what an agent's definition leaves out", () => {
     expect(on(ANTIGRAVITY)).toEqual(['resume', 'headless'])
-    expect(on(CODEX)).toEqual(['resume', 'status', 'mcp', 'headless'])
+    expect(on(CODEX)).toEqual(['resume', 'status', 'mcp', 'headless', 'transcript'])
     expect(agentCapabilities(CODEX).find(c => c.key === 'status')?.label).toBe('Status from its terminal title')
     expect(agentCapabilities(ANTIGRAVITY).find(c => c.key === 'cloud')).toEqual({ key: 'cloud', label: 'No cloud sessions', on: false })
+    expect(agentCapabilities(ANTIGRAVITY).find(c => c.key === 'transcript')).toEqual({ key: 'transcript', label: 'No rich view', on: false })
   })
 
   it('names each instructions file once, in the order of the agents', () => {

@@ -319,6 +319,7 @@ export function agentCapabilities(agent: AgentDefinition): AgentCapability[] {
     { key: 'headless', label: agent.headless ? 'Theme suggestions' : 'No theme suggestions', on: !!agent.headless },
     { key: 'cloud', label: agent.cloud ? 'Cloud sessions' : 'No cloud sessions', on: !!agent.cloud },
     { key: 'desktop', label: agent.desktop ? 'Claude desktop' : 'No desktop app', on: !!agent.desktop },
+    { key: 'transcript', label: agent.transcript ? 'Rich view' : 'No rich view', on: !!agent.transcript },
   ]
 }
 
