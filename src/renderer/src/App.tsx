@@ -3,6 +3,7 @@ import { BoardPane } from './components/BoardPane'
 import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
 import { Modals } from './components/Modals'
+import { SearchEverywhere } from './components/SearchEverywhere'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { SESSION_DRAG, SessionStage } from './components/SessionView'
@@ -23,7 +24,13 @@ export function App() {
       if (e.ctrlKey && e.key === '`') {
         e.preventDefault()
         actions.toggleSession()
-      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        // Search everywhere, and Ctrl+K again puts it away. A terminal keeps the key (a shell's
+        // kill to the end of the line), and a dialog keeps the window to itself.
+        if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
+        e.preventDefault()
+        actions.openSearch(!useStore.getState().searchOpen)
+      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu && !useStore.getState().searchOpen) {
         // A field of the open card is left first, which saves it; the next Escape closes the card.
         const field = modalField()
         if (field) {
@@ -85,6 +92,7 @@ export function App() {
           <SessionStage />
         </div>
       </main>
+      <SearchEverywhere />
       <Modals />
       <ContextMenuHost />
       {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}

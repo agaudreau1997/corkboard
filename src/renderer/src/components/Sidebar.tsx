@@ -36,6 +36,11 @@ export function Sidebar() {
         <SettingsButton />
         <FoldButton collapsed={false} />
       </div>
+      <button className="search-field" onClick={() => actions.openSearch()} title="Search every project (Ctrl+K)">
+        <Icon name="search" />
+        <span>Search cards, boards, sessions</span>
+        <kbd>{navigator.userAgent.includes('Macintosh') ? '⌘K' : 'Ctrl K'}</kbd>
+      </button>
       {/* A row's own menu stops here (`openContextMenu` stops the event), so this one is the
           space around and below them. */}
       <div className="tree" role="tree" onContextMenu={e => openContextMenu(e, panelMenu())}>
@@ -66,6 +71,14 @@ function Rail({ projects }: { projects: ProjectNode[] }) {
     <aside className="sidebar rail">
       <div className="sidebar-head" onContextMenu={e => openContextMenu(e, panelMenu())}>
         <FoldButton collapsed />
+        <button
+          className="icon-button search-button"
+          title="Search every project (Ctrl+K)"
+          aria-label="Search everywhere"
+          onClick={() => actions.openSearch()}
+        >
+          <Icon name="search" />
+        </button>
         <SettingsButton />
       </div>
       <nav className="rail-marks" onContextMenu={e => openContextMenu(e, panelMenu())}>

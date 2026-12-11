@@ -29,6 +29,19 @@ import type {
   UpdateStatus,
 } from './types'
 
+/** A card as the card index lists it (`boards.index`). */
+export type CardIndexEntry = {
+  id: string
+  title: string
+  boardPath: string
+  boardTitle: string
+  /** Its list's id; null for an idea, on the map only. */
+  list: string | null
+  jira?: string
+  updated?: string
+  archived?: boolean
+}
+
 export type CorkboardApi = {
   config: {
     get(): Promise<AppConfig>
@@ -104,10 +117,11 @@ export type CorkboardApi = {
     /** Moves a board (its children with it) to the top of another project; answers its new key. */
     moveToProject(path: string, projectId: string): Promise<string>
     /**
-     * Every card id in the repo with its title and board, for link pickers; `archived` for an
-     * archived card or one of an archived board, which a link shows and a picker leaves out.
+     * Every card id of every project with its title and board, for link pickers and search
+     * everywhere; `archived` for an archived card or one of an archived board, which a link shows
+     * and a picker leaves out.
      */
-    index(): Promise<{ id: string; title: string; boardPath: string; boardTitle: string; archived?: boolean }[]>
+    index(): Promise<CardIndexEntry[]>
   }
   cards: {
     create(
