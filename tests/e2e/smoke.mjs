@@ -12,6 +12,7 @@
 // e.g. dist/linux-unpacked/corkboard after `npm run dist:linux`.
 
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -155,6 +156,8 @@ writeFileSync(
 writeFileSync(path.join(standInMod, 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./hooks.ts'] }, null, 2))
 writeFileSync(path.join(standInMod, 'hooks', 'hooks.ts'), 'export function register() {}\n')
 const transcriptsDir = path.join(scratch, 'transcripts')
+// Where images attached to a message in the Conversation view are written for the agent.
+const attachDir = path.join(scratch, 'attachments')
 const fakeScript = path.join(scratch, 'fake-claude.mjs')
 writeFileSync(
   fakeScript,
@@ -648,9 +651,61 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     check(!!(await until(() => sent().endsWith('\r\x1b'))), 'Esc reaches the agent as ESC')
     await page.keyboard.press('Shift+Tab')
     check(!!(await until(() => sent().endsWith('\x1b\x1b[Z'))), 'Shift+Tab as its key')
+    // The mode: the transcript's until the screen shows one, then the footer's, which a switch
+    // reaches at once (Claude Code 2.1.332's footer under its prompt box).
+    const mode = composer.locator('.mode')
+    appendFileSync(file, JSON.stringify({ type: 'permission-mode', permissionMode: 'plan', sessionId }) + '\n')
+    check(!!(await until(async () => (await mode.textContent()) === 'plan mode')), `the composer shows the transcript's mode (${await mode.textContent()})`)
+    const footer = words => writeFileSync(ptyScreen, ['─'.repeat(60), '❯ ', '─'.repeat(60), `  ${words} · ← 1 agent`].join('\n'))
+    footer('⏸ manual mode on · ? for shortcuts')
+    check(!!(await until(async () => (await mode.textContent()) === 'manual mode')), `then the one the terminal's footer shows (${await mode.textContent()})`)
+    await box.click()
+    await page.keyboard.press('Shift+Tab')
+    check(!!(await until(() => sent().endsWith('\x1b[Z\x1b[Z'))), 'Shift+Tab switches it')
+    footer('⏵⏵ accept edits on (shift+tab to cycle)')
+    check(!!(await until(async () => (await mode.textContent()) === 'accept edits')), `and the new mode shows as the footer changes (${await mode.textContent()})`)
+    await mode.click()
+    check(!!(await until(() => sent().endsWith('\x1b[Z\x1b[Z\x1b[Z'))), 'a click on the mode switches it too')
+    // The model and its effort, from the replies: none until one names them, then the latest.
+    const model = composer.locator('.model')
+    check((await model.count()) === 0, 'no model shows before a reply names one')
+    const reply = (n, m, effort) => line(n, { type: 'assistant', message: { role: 'assistant', model: m, content: [{ type: 'text', text: `Reply ${n}.` }] }, effort })
+    appendFileSync(file, reply(30, 'claude-sonnet-4-5-20250929', 'medium'))
+    check(!!(await until(async () => (await model.textContent()) === 'Sonnet 4.5 · medium effort')), `the model and its effort show once a reply names them (${await model.textContent()})`)
+    appendFileSync(file, reply(31, 'claude-opus-5-5', 'high'))
+    check(!!(await until(async () => (await model.textContent()) === 'Opus 5.5 · high effort')), `and follow a /model and an /effort (${await model.textContent()})`)
+    // An image pasted: written where the agent reads it, shown as a thumbnail, and sent as its
+    // path on a line of the message's paste, which Claude Code turns into an image of the message.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')
+    const pasteImage = () =>
+      box.evaluate((el, b64) => {
+        const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+        const data = new DataTransfer()
+        data.items.add(new File([bytes], 'shot.png', { type: 'image/png' }))
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }, png.toString('base64'))
+    const thumbs = composer.locator('.attached .thumb')
+    await pasteImage()
+    check(!!(await until(async () => (await thumbs.count()) === 1)), 'a pasted image shows as a thumbnail in the composer')
+    await thumbs.getByRole('button', { name: 'Remove the image' }).click()
+    check(!!(await until(async () => (await thumbs.count()) === 0)), 'and its × takes it off before sending')
+    await pasteImage()
+    check(!!(await until(async () => (await thumbs.count()) === 1)), 'pasted again')
+    const attachedFile = path.join(attachDir, createHash('sha256').update(png).digest('hex').slice(0, 16) + '.png')
+    check(existsSync(attachedFile) && readFileSync(attachedFile).equals(png), `the image is written for the agent (${attachedFile})`)
+    const before2 = sent()
+    await box.click()
+    await page.keyboard.type('what is this')
+    await page.keyboard.press('Enter')
+    check(
+      !!(await until(() => sent().slice(before2.length) === `\x1b[200~what is this\n${attachedFile}\x1b[201~\r`)) && (await thumbs.count()) === 0,
+      `Enter sends the text and the image's path as one paste, then Enter (${JSON.stringify(sent().slice(before2.length))})`,
+    )
+    await box.click()
+    const beforeSlash = sent()
     await page.keyboard.press('/')
     check(
-      !!(await until(async () => sent().endsWith('\x1b[Z/') && (await conv.count()) === 0)) && (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',
+      !!(await until(async () => sent().slice(beforeSlash.length) === '/' && (await conv.count()) === 0)) && (await views.getByRole('tab', { selected: true }).textContent()) === 'Terminal',
       'a leading / goes to the agent, and the Terminal comes to finish the command',
     )
     await page.evaluate(id => window.corkboard.pty.write(id, '\x03'), ptyId)
@@ -960,6 +1015,7 @@ const launchApp = () => electron.launch({
     CORKBOARD_CLAUDE_PROJECTS_DIR: path.join(scratch, 'claude-projects'),
     // Where the rich view looks for a session's transcript, which the stand-in `claude` writes.
     CORKBOARD_TRANSCRIPTS_DIR: transcriptsDir,
+    CORKBOARD_ATTACH_DIR: attachDir,
     CORKBOARD_CLAUDE_JSON: claudeJson,
     CORKBOARD_DESKTOP_POLL_MS: '300',
     // Never looks for Corkboard updates, even as a packaged app.

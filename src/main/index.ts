@@ -54,6 +54,7 @@ import { moveCardBetween, moveListBetween } from './store'
 import { suggestTheme } from './suggest'
 import { addDirsFor, CLAUDE, openInDesktop, promptFor, resume, resumeAddDirs, stopDesktopWatches, tackle } from './tackle'
 import { transcriptDirs, TranscriptTails } from './transcripts'
+import { saveAttachment } from './attachments'
 import { trustTarget, untrustedDirs } from './trust'
 import { releasesPage, updateMode, Updates } from './updates'
 
@@ -905,6 +906,8 @@ function registerIpc(): void {
     return transcripts.watch(contents, { sessionId, source: agent.transcript, dirs })
   })
   ipcMain.handle('transcript:unwatch', (e, sessionId: string) => transcripts.unwatch(e.sender, sessionId))
+  // An image attached to a message in the Conversation view: written where the agent can read it.
+  ipcMain.handle('attachments:save', (_e, bytes: Uint8Array) => saveAttachment(bytes))
   ipcMain.handle('pty:show', (_e, id: string) => showTerminal(id))
 
   // A project in a window of its own (projectwindows.ts), and where a board is shown: in the
