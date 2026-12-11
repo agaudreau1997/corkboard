@@ -50,7 +50,7 @@ export type BoardMeta = {
   flow?: { doing?: string; done?: string }
   /** Extra instructions appended to every prompt a tackle button sends. */
   promptNotes?: string
-  /** What the code repo panel's Run button starts in the main code repo; inherited by child boards. */
+  /** What the status bar's Run button starts in the main code repo; inherited by child boards. */
   run?: BoardRun
   /**
    * Retired without being deleted: the board (its child boards with it) leaves the side panel and
@@ -244,7 +244,7 @@ export type CodeCommit = {
   keys: string[]
 }
 
-/** Where a board's code repo stands, as the code repo panel shows it. */
+/** Where a board's code repo stands, as the status bar shows it. */
 export type RepoStatus = {
   /** The code repo's folder. */
   repo: string
@@ -301,7 +301,7 @@ export type TackleRequest = {
 /**
  * What runs in a terminal tab: a plain shell (or a command, like `claude update`), or a Claude
  * session started from cards, in the code repo (`local`), in a worktree of it, or in the cloud; or
- * the run of a board's project (`run`), started from the code repo panel.
+ * the run of a board's project (`run`), started from the status bar.
  */
 export type PtyKind = 'shell' | 'local' | 'local-worktree' | 'cloud' | 'run'
 
@@ -520,7 +520,11 @@ export type ThemeSuggestion = {
 }
 
 export type SyncStatus = {
-  state: 'idle' | 'local' | 'syncing' | 'synced' | 'offline' | 'conflict'
+  /**
+   * `offline`: the remote could not be reached; `error`: it refused the push (a hook, a protected
+   * branch, a credential that may not write); `conflict`: a rebase it could not settle.
+   */
+  state: 'idle' | 'local' | 'syncing' | 'synced' | 'offline' | 'error' | 'conflict'
   /** When the last sync went through. */
   at?: number
   message?: string

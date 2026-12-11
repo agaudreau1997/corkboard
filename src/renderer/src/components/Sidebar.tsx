@@ -8,6 +8,7 @@ import { projectTab } from '@shared/tabs'
 import { archiveCount } from '@shared/archive'
 import type { ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
 import { actions, api, archiveInFront, projectIdOf, sessionInFront, useStore } from '../state'
+import { useSyncNotice } from '../syncnotice'
 import { untangleCards } from '../tackle'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
@@ -37,6 +38,11 @@ export function Sidebar() {
         <SettingsButton />
         <FoldButton collapsed={false} />
       </div>
+      <button className="search-field" onClick={() => actions.openSearch()} title="Search every project (Ctrl+K)">
+        <Icon name="search" />
+        <span>Search cards, boards, sessions</span>
+        <kbd>{navigator.userAgent.includes('Macintosh') ? '⌘K' : 'Ctrl K'}</kbd>
+      </button>
       {/* A row's own menu stops here (`openContextMenu` stops the event), so this one is the
           space around and below them. */}
       <div className="tree" role="tree" onContextMenu={e => openContextMenu(e, panelMenu())}>
@@ -67,6 +73,14 @@ function Rail({ projects }: { projects: ProjectNode[] }) {
     <aside className="sidebar rail">
       <div className="sidebar-head" onContextMenu={e => openContextMenu(e, panelMenu())}>
         <FoldButton collapsed />
+        <button
+          className="icon-button search-button"
+          title="Search every project (Ctrl+K)"
+          aria-label="Search everywhere"
+          onClick={() => actions.openSearch()}
+        >
+          <Icon name="search" />
+        </button>
         <SettingsButton />
       </div>
       <nav className="rail-marks" onContextMenu={e => openContextMenu(e, panelMenu())}>
@@ -133,9 +147,25 @@ function syncText(sync: SyncStatus): string {
       return `Synced ${time(sync.at)}${sync.pulled ? ` · ${sync.pulled} in` : ''}`
     case 'offline':
       return `Offline${sync.at ? ` · synced ${time(sync.at)}` : ''}`
+    case 'error':
+      return 'Sync stopped: the push was refused'
     case 'conflict':
       return 'Sync stopped: conflict'
   }
+}
+
+/**
+ * The board repo's sync on its row: a spinner while a sync runs (once it has run a while), ⚠ once
+ * it stopped, a muted *offline* when the remote can't be reached, nothing otherwise.
+ */
+function SyncBadge({ sync }: { sync: SyncStatus }) {
+  const notice = useSyncNotice(sync)
+  if (!notice) return null
+  return (
+    <span className={`sync-badge ${notice.kind}`} role="img" aria-label={notice.text}>
+      {notice.kind === 'syncing' ? <span className="spinner" /> : notice.kind === 'stopped' ? '⚠' : 'offline'}
+    </span>
+  )
 }
 
 /**
@@ -195,7 +225,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
             ⧉
           </i>
         )}
-        <span className="dot" aria-label={syncText(project.sync)} />
+        <SyncBadge sync={project.sync} />
         <button
           className="icon-button small"
           aria-label={`${project.name} actions`}

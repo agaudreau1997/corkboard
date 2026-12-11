@@ -227,6 +227,8 @@ const TOKENS: { name: string; from: ThemeColor[]; value: (c: Bases) => string }[
   { name: '--purple', from: ['background', 'text'], value: c => (c.light ? hex(mix(rgb('#c49cf0'), BLACK, 0.4)) : '#c49cf0') },
   { name: '--cyan', from: ['background', 'text'], value: c => (c.light ? hex(mix(rgb('#7cc4f5'), BLACK, 0.45)) : '#7cc4f5') },
   { name: '--idea', from: ['background', 'text'], value: c => (c.light ? hex(mix(rgb('#c9b458'), BLACK, 0.35)) : '#c9b458') },
+  // The code repos' colour edges: each takes its own hue at this one's lightness and strength.
+  { name: '--repo-edge', from: ['background', 'text'], value: c => (c.light ? hex(mix(rgb('#d99a84'), BLACK, 0.4)) : '#d99a84') },
 ]
 
 /** Every token a theme may set, in the stylesheet's order. */

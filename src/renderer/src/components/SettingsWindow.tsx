@@ -296,20 +296,20 @@ function OverridesWarning({ names }: { names: string[] }) {
 
 /* ---- the window ---------------------------------------------------------------------------- */
 
-type NavItem = { section: SettingsSection; label: string }
+export type NavItem = { section: SettingsSection; label: string }
 
-const APP_NAV: NavItem[] = [
+export const APP_NAV: NavItem[] = [
   { section: 'general', label: 'General' },
   { section: 'agents', label: 'Agents' },
   { section: 'notifications', label: 'Notifications' },
 ]
-const PROJECT_NAV: NavItem[] = [
+export const PROJECT_NAV: NavItem[] = [
   { section: 'project', label: 'General' },
   { section: 'colours', label: 'Colours' },
   { section: 'agent', label: 'Agent' },
   { section: 'work', label: 'Work mode' },
 ]
-const BOARD_NAV: NavItem[] = [
+export const BOARD_NAV: NavItem[] = [
   { section: 'board', label: 'General' },
   { section: 'repos', label: 'Code repos' },
   { section: 'run', label: 'Run' },
@@ -482,7 +482,7 @@ function pageOf(section: SettingsSection, p: PageProps): { title: string; sub?: 
     case 'repos':
       return { title: 'Code repos', sub: "Where its cards' work happens. Child boards inherit them.", body: <RepoFields board={p.board} work={!!p.project.project?.work} /> }
     case 'run':
-      return { title: 'Run', sub: "The command the code repo panel's Run starts, in a terminal tab. Child boards inherit it.", body: <RunFields board={p.board} /> }
+      return { title: 'Run', sub: "The command the status bar's Run starts, in a session of its own. Child boards inherit it.", body: <RunFields board={p.board} /> }
     case 'lists':
       return { title: 'Lists', sub: 'Their order and titles, and which ones complete their cards.', body: <Lists board={p.board} /> }
     case 'flow':
@@ -1253,7 +1253,7 @@ function RepoFields({ board: b, work }: { board: BoardDraft; work: boolean }) {
 }
 
 /**
- * The run commands the code repo panel's Run buttons start: the board's, in the main code repo,
+ * The run commands the status bar's Run buttons start: the board's, in the main code repo,
  * which child boards inherit; and with several repos, one for each of the others, in its own.
  */
 function RunFields({ board: b }: { board: BoardDraft }) {

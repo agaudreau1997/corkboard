@@ -4,9 +4,11 @@ import { BoardPane } from './components/BoardPane'
 import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
 import { Modals } from './components/Modals'
+import { SearchEverywhere } from './components/SearchEverywhere'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { SESSION_DRAG, SessionStage } from './components/SessionView'
+import { StatusBar } from './components/StatusBar'
 import { actions, archiveInFront, sessionInFront, useStore } from './state'
 import { useProjectTheme } from './theme'
 
@@ -73,7 +75,10 @@ export function App() {
           {!session && <CardDetail />}
           <SessionStage />
         </div>
+        {/* Under the board and under a session alike: the project's code repos, and its sync when it needs a word. */}
+        <StatusBar />
       </main>
+      <SearchEverywhere />
       <Modals />
       <ContextMenuHost />
       {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}
@@ -83,15 +88,22 @@ export function App() {
 
 /**
  * The keys of a window showing boards: Escape leaves the open card's field, then closes the card,
- * then clears the selection; and in the main window, Ctrl+` goes between a board and a session.
+ * then clears the selection; and in the main window, Ctrl+` goes between a board and a session and
+ * Ctrl+K opens the search (the main window has it, in its side panel).
  */
-export function useBoardKeys(sessions: boolean) {
+export function useBoardKeys(main: boolean) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (sessions && e.ctrlKey && e.key === '`') {
+      if (main && e.ctrlKey && e.key === '`') {
         e.preventDefault()
         actions.toggleSession()
-      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu) {
+      } else if (main && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        // Search everywhere, and Ctrl+K again puts it away. A terminal keeps the key (a shell's
+        // kill to the end of the line), and a dialog keeps the window to itself.
+        if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
+        e.preventDefault()
+        actions.openSearch(!useStore.getState().searchOpen)
+      } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu && !useStore.getState().searchOpen) {
         // A field of the open card is left first, which saves it; the next Escape closes the card.
         const field = modalField()
         if (field) {
@@ -108,7 +120,7 @@ export function useBoardKeys(sessions: boolean) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [sessions])
+  }, [main])
 }
 
 function EmptyState() {

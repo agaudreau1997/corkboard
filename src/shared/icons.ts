@@ -52,7 +52,7 @@ export const ICONS = {
   menu: { shapes: [{ d: 'M2.5 4h11M2.5 8h11M2.5 12h11' }] },
   /** Closes the companion's card drawer. */
   close: { shapes: [{ d: 'M4 4 12 12M12 4 4 12' }] },
-  /** Runs a board's project, from the code repo panel. */
+  /** Runs a board's project, from the status bar. */
   play: { shapes: [{ d: 'M5 3.2v9.6L12.8 8z' }] },
   /** Stops it. */
   stop: { shapes: [{ rect: [4, 4, 8, 8, 1.5] }] },

@@ -96,8 +96,9 @@ const broadcast = (channel: string, ...args: unknown[]) => {
 /** The window that shows a project's boards: its own window while it is out, else the main one. */
 const windowFor = (projectId: string) => projectWindows.windowOf(projectId) ?? (win && !win.isDestroyed() ? win : undefined)
 
-// The code repo panel's repos: the board in front's code repos, watched while it is shown. One
-// watch per window, each window having a board in front of its own.
+// The status bar's repos: the code repos of the board in front (a session's own, under a
+// session), watched while it is shown. One watch per window, each window having a board in front
+// of its own.
 const repoWatches = new Map<WebContents, CodeRepoWatch>()
 function repoWatchOf(contents: WebContents): CodeRepoWatch {
   let watch = repoWatches.get(contents)
@@ -642,7 +643,17 @@ function registerIpc(): void {
           // An archived card, or any card of an archived board: a link to it still resolves and
           // says so, and the pickers leave it out.
           const archived = !!c.archived || project.store.isArchived(b.path)
-          const entry = { id: c.id, title: c.title, boardPath: project.key(b.path), boardTitle: b.meta.title }
+          // Its list, Jira key and last change are for search everywhere: where it is, and what
+          // it is found by.
+          const entry = {
+            id: c.id,
+            title: c.title,
+            boardPath: project.key(b.path),
+            boardTitle: b.meta.title,
+            list: c.list,
+            ...(c.jira ? { jira: c.jira } : {}),
+            ...(c.updated ? { updated: c.updated } : {}),
+          }
           return archived ? { ...entry, archived } : entry
         }),
       ),
@@ -709,7 +720,7 @@ function registerIpc(): void {
     const dir = reposOf(key).find(r => (repo ? r.name === repo : true))?.path
     return dir ? commitFiles(dir, sha) : []
   })
-  // The code repo panel: none for a board without a code repo here, or one that isn't a git repo.
+  // The status bar's repos: none for a board without a code repo here, or one that isn't a git repo.
   ipcMain.handle('git:watchRepo', (e, key: string | null) => repoWatchOf(e.sender).watch(key, key ? reposOf(key) : []))
   ipcMain.handle('git:push', async (_e, key: string, name?: string) => {
     const status = await pushRepo(repoOf(key, name))
@@ -979,7 +990,7 @@ function createWindow(): void {
   const main = win
   win.on('focus', () => {
     for (const project of projects.values()) project.sync.syncIfStale()
-    // Work done in another window (a commit in an editor's own git) shows in the code repo panel.
+    // Work done in another window (a commit in an editor's own git) shows in the status bar.
     repoWatches.get(main.webContents)?.refresh(true)
   })
   win.on('closed', () => {

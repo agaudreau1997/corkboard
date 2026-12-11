@@ -13,7 +13,9 @@
 // machines adding the same picture never conflict; only two pictures given one name by hand do).
 // Anything else aborts the rebase and reports it. Before the rebase, a card this machine made under
 // an id the remote has used for another card meanwhile takes a new number (see renumber.ts), so
-// both cards survive; the status names it until the window dismisses it.
+// both cards survive; the status names it until the window dismisses it. A push the remote turns
+// down because it moved on meanwhile goes round again; one it refuses outright (a hook, a protected
+// branch) stops the sync as `error`, which the window shows until a sync goes through.
 
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -147,9 +149,13 @@ export class BoardSync {
       try {
         await git(this.root, ['push', '--quiet', '-u', remote, branch], NETWORK_TIMEOUT_MS)
       } catch (error) {
-        // Someone pushed between our fetch and our push: go round again shortly.
-        if (/rejected|non-fast-forward|fetch first/i.test(String(error))) this.schedulePush(3000)
-        return this.set({ state: 'offline', at: last, message: firstLine(error) })
+        // Someone pushed between our fetch and our push: go round again shortly, still syncing.
+        if (/non-fast-forward|fetch first|\[rejected\]/i.test(String(error))) {
+          this.schedulePush(3000)
+          return this.set({ ...this.status, state: 'syncing', message: 'The remote moved on meanwhile: going round again' })
+        }
+        // The remote was reached a moment ago, for the fetch: it refused this push.
+        return this.set({ state: 'error', at: last, message: pushRefusal(error) })
       }
     }
     return this.set({ state: 'synced', at: Date.now(), pulled, pushed: ahead })
@@ -322,6 +328,16 @@ export function mergeBoards(remote: string, local: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** Why git refused a push: its `! [remote rejected] …` line, or its first error, not the `To <url>` it opens with. */
+export function pushRefusal(error: unknown): string {
+  const lines = String((error as Error)?.message ?? error)
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+  const line = lines.find(l => l.startsWith('!')) ?? lines.find(l => /^(fatal|error):/.test(l)) ?? lines[0] ?? ''
+  return line.replace(/^!\s*/, '').slice(0, 200)
 }
 
 function firstLine(error: unknown): string {

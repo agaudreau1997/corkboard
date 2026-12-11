@@ -1,7 +1,7 @@
 // Git, both ways: the board repo is committed by the app after every quiet spell, and a board's
 // code repos are read for the commits whose `Card:` trailers name its cards or, for a work
 // project, whose message names a card's Jira key (teammates' commits on the same issue included).
-// The code repo panel reads each code repo's branch and where it stands against its upstream,
+// The status bar reads each code repo's branch and where it stands against its upstream,
 // pushes and pulls it (fast-forward only), and watches its git folder so what it shows follows
 // commits made in a terminal. Nothing here commits in a code repo; a session spanning several
 // gets a worktree of each but the one it starts in (`addWorktree`).
@@ -100,7 +100,7 @@ export async function commitFiles(repo: string, sha: string): Promise<{ status: 
     })
 }
 
-// ---- the code repo panel ----------------------------------------------------------------------
+// ---- the status bar's code repos -------------------------------------------------------------
 
 const NETWORK_TIMEOUT_MS = 60_000
 
