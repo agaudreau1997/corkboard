@@ -21,12 +21,8 @@
 // - `isSidechain` lines are a subagent's own, folded into its tool call.
 
 import type { ToolEvent, ToolKind, ToolPermission, TranscriptEvent, TranscriptParser } from './transcript'
-import { LineSplitter } from './transcript'
+import { capLines, firstLine, LineSplitter } from './transcript'
 
-/** Lines of a command's output, or of a diff, that one event carries; the rest are counted. */
-const MAX_LINES = 400
-/** Characters of one such line. */
-const MAX_LINE = 400
 /** Calls whose result is still to come that the parser remembers (an interrupted turn leaves some). */
 const MAX_OPEN = 200
 
@@ -63,17 +59,6 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
 const blocks = (v: unknown): Block[] => (Array.isArray(v) ? v.filter((b): b is Block => !!obj(b)) : [])
-
-function firstLine(text: string, max = 120): string {
-  const line = text.trim().split('\n')[0] ?? ''
-  return line.length > max ? line.slice(0, max - 1) + '…' : line
-}
-
-/** Lines, each and all of them cut to what an event carries, and how many were left out. */
-function capLines(lines: string[]): { lines: string[]; cut: number } {
-  const kept = lines.slice(0, MAX_LINES).map(l => (l.length > MAX_LINE ? l.slice(0, MAX_LINE - 1) + '…' : l))
-  return { lines: kept, cut: Math.max(0, lines.length - MAX_LINES) }
-}
 
 /** The kind of a Claude Code tool, by its name: how its folded line looks. */
 export function claudeToolKind(name: string): ToolKind {

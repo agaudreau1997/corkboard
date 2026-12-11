@@ -152,6 +152,23 @@ export class EventLog {
   }
 }
 
+/** Lines of a command's output, or of a diff, that one event carries; the rest are counted. */
+const MAX_LINES = 400
+/** Characters of one such line. */
+const MAX_LINE = 400
+
+/** A text's first line, cut to `max` characters, for a folded line. */
+export function firstLine(text: string, max = 120): string {
+  const line = text.trim().split('\n')[0] ?? ''
+  return line.length > max ? line.slice(0, max - 1) + '…' : line
+}
+
+/** Lines, each and all of them cut to what an event carries, and how many were left out. */
+export function capLines(lines: string[]): { lines: string[]; cut: number } {
+  const kept = lines.slice(0, MAX_LINES).map(l => (l.length > MAX_LINE ? l.slice(0, MAX_LINE - 1) + '…' : l))
+  return { lines: kept, cut: Math.max(0, lines.length - MAX_LINES) }
+}
+
 /**
  * Cuts text read from a file into whole lines, keeping a last line with no newline yet for the
  * next read: the file is appended to while it is read.

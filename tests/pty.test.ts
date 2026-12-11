@@ -95,3 +95,18 @@ describe('PtyManager.stop', () => {
     expect(ptys.list()).toEqual([])
   })
 })
+
+describe('PtyManager.identify', () => {
+  it('gives a tab the id of the session found once it started, once, and tells the window', () => {
+    const updates: (string | undefined)[] = []
+    const ptys = new PtyManager({ created: () => {}, data: () => {}, exit: () => {}, status: () => {}, updated: info => updates.push(info.sessionId) })
+    const { id } = ptys.create({ title: 'Codex', cwd: '.', command: ['codex', 'hi'], kind: 'local', agent: 'codex' })
+    ptys.identify(id, 'found-1')
+    expect(ptys.tab('found-1')?.id).toBe(id)
+    // A tab that knows its session keeps it, and a tab that isn't there is no one's.
+    ptys.identify(id, 'found-2')
+    ptys.identify('gone', 'found-3')
+    expect(updates).toEqual(['found-1'])
+    expect(ptys.list().map(t => t.sessionId)).toEqual(['found-1'])
+  })
+})

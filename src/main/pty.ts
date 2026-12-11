@@ -109,6 +109,18 @@ export class PtyManager {
     return [...this.ptys.values()].find(e => e.info.sessionId === sessionId)?.info
   }
 
+  /**
+   * The id of the session a tab runs, found once it started (an agent that takes none up front):
+   * the tab knows it from then on, for its conversation and its status reports, as a tab started
+   * with one does. A tab that ended, or that knows its id already, is left as it is.
+   */
+  identify(id: string, sessionId: string): void {
+    const entry = this.ptys.get(id)
+    if (!entry || entry.info.sessionId) return
+    entry.info = { ...entry.info, sessionId }
+    this.events.updated(entry.info)
+  }
+
   /** A session took or let go of a card: its tab names the cards it holds now. */
   retitle(sessionId: string, cardIds: string[], title: string): void {
     const entry = [...this.ptys.values()].find(e => e.info.sessionId === sessionId)

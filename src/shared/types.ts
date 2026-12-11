@@ -328,8 +328,9 @@ export type PtyInfo = {
   /** The code repo a run is in, by the board's name for it: a board has one run per repo. */
   repo?: string
   /**
-   * The Claude session it runs (`--session-id`, or the id it resumes): what the companion mod's
-   * status reports name, and how they find their tab.
+   * The session it runs (`--session-id`, the id it resumes, or the id found once an agent that
+   * takes none up front started): what the companion mod's status reports name, and how they find
+   * their tab, and whose transcript is its conversation.
    */
   sessionId?: string
   /** The agent CLI a session tab runs (none: Claude Code): how its titles are read. */

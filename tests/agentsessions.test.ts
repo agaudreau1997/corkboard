@@ -30,13 +30,17 @@ afterEach(() => {
 
 function fakePtys() {
   const runs: { command: string[]; env?: Record<string, string>; agent?: string; sessionId?: string }[] = []
+  /** The ids found once a session started, by the tab that runs it. */
+  const identified: Record<string, string> = {}
   return {
     runs,
+    identified,
     ptys: {
       create: (opts: { command?: string[]; env?: Record<string, string>; title: string; cwd: string; agent?: string; sessionId?: string }) => {
         runs.push({ command: opts.command ?? [], env: opts.env, agent: opts.agent, sessionId: opts.sessionId })
         return { id: String(runs.length), title: opts.title, cwd: opts.cwd }
       },
+      identify: (id: string, sessionId: string) => (identified[id] = sessionId),
       listen: () => () => {},
     } as never,
   }
@@ -159,7 +163,7 @@ describe('a Codex session', () => {
 
   it('finds the rollout codex writes in its folder, and resumes it with codex resume', async () => {
     const { store, p } = await boardWithCard()
-    const { ptys, runs } = fakePtys()
+    const { ptys, runs, identified } = fakePtys()
     const now = new Date()
     const day = path.join(home, 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'))
     mkdirSync(day, { recursive: true })
@@ -175,6 +179,9 @@ describe('a Codex session', () => {
     const id = '01b3735f-8835-4d54-b88a-394ff6b7c19b'
     rollout(id, root)
     expect(await until(() => sessionsOf(store, p)[0].id)).toBe(id)
+    // Its tab learns it too, which started with none: its conversation is read by it.
+    expect(runs[0].sessionId).toBeUndefined()
+    expect(identified).toEqual({ '1': id })
     await resume(store, ptys, p, sessionsOf(store, p)[0], async () => {}, undefined, server)
     const again = runs.at(-1)!
     expect(again.command.slice(0, 6)).toEqual(['codex', 'resume', '--sandbox', 'workspace-write', '--add-dir', path.join(root, p)])
