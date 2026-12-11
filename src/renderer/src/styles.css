@@ -2339,11 +2339,6 @@ button.copy-id:hover {
   container-type: inline-size;
 }
 
-.card-scrim.arming,
-.card-scrim.arming * {
-  pointer-events: none;
-}
-
 .card-modal {
   width: min(1000px, 100%);
   max-height: 100%;

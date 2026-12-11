@@ -1160,7 +1160,24 @@ try {
     const r = el.querySelector('.card-title').getBoundingClientRect()
     return { title: [r.x, r.y], meta: el.querySelector('.card-meta').getBoundingClientRect().y }
   })
+  // Whether the card modal (or any dialog) showed at any moment, even for a frame.
+  const watchModal = () =>
+    page.evaluate(() => {
+      window.__modalSeen = false
+      const seen = () => !!document.querySelector('.card-modal, [role="dialog"]')
+      window.__modalWatch?.disconnect()
+      window.__modalWatch = new MutationObserver(() => (window.__modalSeen ||= seen()))
+      window.__modalWatch.observe(document.body, { childList: true, subtree: true })
+    })
+  const modalSeen = () =>
+    page.evaluate(() => {
+      window.__modalWatch?.disconnect()
+      return window.__modalSeen || !!document.querySelector('.card-modal, [role="dialog"]')
+    })
+  await watchModal()
   await renamed.locator('.card-title').dblclick()
+  await page.waitForTimeout(600)
+  check(!(await modalSeen()), 'double-clicking a card never shows the card modal, not even for a moment')
   const faceEditing = await renamed.evaluate(el => {
     const r = el.querySelector('.rename-card').getBoundingClientRect()
     return { title: [r.x, r.y], meta: el.querySelector('.card-meta').getBoundingClientRect().y }
@@ -1193,6 +1210,18 @@ try {
     'double-clicking a card edits its title',
   )
   await page.keyboard.press('Escape')
+  await renamed.click()
+  check(!!(await until(async () => (await page.locator('.card-modal').count()) === 1, 3000)), 'a single click on a card still opens it')
+  check((await page.locator('.card-modal .card-id').textContent()).trim() === 'SB-1', 'the card clicked')
+  await page.keyboard.press('Escape')
+  await until(async () => (await page.locator('.card-modal').count()) === 0)
+  await watchModal()
+  await renamed.click({ modifiers: ['ControlOrMeta'] })
+  check((await renamed.getAttribute('class')).includes('selected'), 'a Ctrl-click selects the card at once')
+  await page.waitForTimeout(600)
+  check(!(await modalSeen()), 'and opens nothing')
+  await renamed.click({ modifiers: ['ControlOrMeta'] })
+  check(!(await renamed.getAttribute('class')).includes('selected'), 'a second Ctrl-click takes it out')
   await page.locator('.column[data-list="bugs"] .column-head').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Collapse list' }).click()
   check((await page.locator('.column.collapsed[data-list="bugs"]').count()) === 1, 'the list menu collapses a list')
