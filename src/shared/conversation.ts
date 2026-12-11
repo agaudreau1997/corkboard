@@ -7,12 +7,17 @@
 // rather than running (the spike, CORK-170): both come from the tab's status (the companion mod's
 // reports, or the terminal's title), read with the events the transcript has so far.
 //
+// Nor does it say how the session's cards moved: those lines come from the board itself (the
+// window's store sees every change to a card, whoever made it: a board tool, the window, an agent
+// editing the file by hand), are stamped with the time they were seen, and go in among the
+// transcript's events by time (`conversationItems`).
+//
 // Pure (no Electron, no DOM), so the tests and the renderer share it.
 
 import type { AgentDefinition } from './agents'
 import type { DiffLine } from './changes'
 import type { ToolEvent, TranscriptEvent } from './transcript'
-import type { PtyInfo, TerminalStatus } from './types'
+import type { BoardMeta, Card, PtyInfo, TerminalStatus } from './types'
 
 /** Events the view keeps of a session it follows; the main process keeps as many for a late window. */
 export const KEPT_EVENTS = 2000
@@ -27,29 +32,120 @@ export function hasConversation(info: Pick<PtyInfo, 'kind' | 'sessionId'>, agent
   return !!agent.transcript && !!info.sessionId && (info.kind === 'local' || info.kind === 'local-worktree')
 }
 
+/** Moves a session's view keeps, the oldest dropped first. */
+export const KEPT_MOVES = 500
+
 /**
- * One line of the conversation: an event, or a run of reads folded into one line (`Read 3 files`),
- * which opens into each of them.
+ * A change to one of a session's cards, as a line of its conversation: moved from a list to
+ * another, archived or restored, taken into the session or let go of. Its card's id, title and Jira
+ * key are as they were then (the line still names a card since gone); its lists are by title.
  */
-export type ConversationItem = { t: 'event'; event: TranscriptEvent } | { t: 'reads'; id: string; tools: ToolEvent[] }
+export type CardMove = {
+  id: string
+  /** When the window saw it (ISO). */
+  at: string
+  kind: 'move' | 'archive' | 'restore' | 'adopt' | 'release'
+  card: string
+  title: string
+  jira?: string
+  /** The list it left (a move). */
+  from?: string
+  /** The list it went to (a move), or the one it is in (the others). */
+  to?: string
+}
+
+/** A list's title on its board, or what a card in no list is. */
+export function listName(meta: Pick<BoardMeta, 'lists'>, list: string | null): string {
+  if (list === null) return 'Map only'
+  return meta.lists.find(l => l.id === list)?.title ?? list
+}
+
+/** How a card changed, when it is one its session's conversation shows: its list, or archived. */
+export function cardMove(meta: Pick<BoardMeta, 'lists'>, before: Card, after: Card): Omit<CardMove, 'id' | 'at'> | undefined {
+  const card = { card: after.id, title: after.title, ...(after.jira ? { jira: after.jira } : {}) }
+  if (!!before.archived !== !!after.archived) {
+    return { kind: after.archived ? 'archive' : 'restore', ...card, to: listName(meta, after.list) }
+  }
+  if (before.list === after.list) return undefined
+  return { kind: 'move', ...card, from: listName(meta, before.list), to: listName(meta, after.list) }
+}
+
+/** The cards a session took and let go of, between two readings of its card ids. */
+export function heldChange(before: string[] | undefined, after: string[] | undefined): { adopted: string[]; released: string[] } {
+  const was = before ?? []
+  const now = after ?? []
+  return { adopted: now.filter(id => !was.includes(id)), released: was.filter(id => !now.includes(id)) }
+}
+
+/**
+ * How the view names a card: its id, and in a work project its Jira key after it, as the companion
+ * mod's pane does. Only on screen: nothing here goes to the code repo or the clipboard.
+ */
+export function cardLabel(card: { id: string; jira?: string }, work: boolean): string {
+  return work && card.jira ? `${card.id} (${card.jira})` : card.id
+}
+
+/** A card move's words between its card and its lists (a card taken or let go of names its list when known). */
+export function moveWords(move: Pick<CardMove, 'kind' | 'to'>): string {
+  const inList = move.to ? ', in' : ''
+  switch (move.kind) {
+    case 'move':
+      return 'moved from'
+    case 'archive':
+      return 'archived from'
+    case 'restore':
+      return 'restored to'
+    case 'adopt':
+      return `joined the session${inList}`
+    case 'release':
+      return `left the session${inList}`
+  }
+}
+
+/**
+ * One line of the conversation: an event, a run of reads folded into one line (`Read 3 files`),
+ * which opens into each of them, or a card move.
+ */
+export type ConversationItem =
+  | { t: 'event'; event: TranscriptEvent }
+  | { t: 'reads'; id: string; tools: ToolEvent[] }
+  | { t: 'move'; move: CardMove }
 
 /** A read that has ended well, the kind a run of them folds. */
 const foldable = (e: TranscriptEvent): e is ToolEvent => e.t === 'tool' && e.kind === 'read' && !e.pending && e.ok !== false
+
+/** An ISO time as a number to compare, NaN when there is none. */
+const timeOf = (iso: string | undefined) => (iso ? Date.parse(iso) : NaN)
 
 /**
  * The events as the view's lines: two reads or more in a row (finished, and not failed) become one
  * line; a turn's end is no line of its own. A run's line keeps its first read's id, so it stays the
  * same line (opened or not) as the run grows.
+ *
+ * The card moves go in by time: before the first event written after them, so a board tool's move
+ * follows its call's line, and a move breaks a run of reads. An event with no time of its own is
+ * as late as the one before it; moves after every event close the list.
  */
-export function conversationItems(events: TranscriptEvent[]): ConversationItem[] {
+export function conversationItems(events: TranscriptEvent[], moves: CardMove[] = []): ConversationItem[] {
   const items: ConversationItem[] = []
+  const pending = moves
+    .map((move, i) => ({ move, i, at: timeOf(move.at) }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+  let next = 0
   let run: ToolEvent[] = []
   const flush = () => {
     if (run.length > 1) items.push({ t: 'reads', id: `reads:${run[0].id}`, tools: run })
     else for (const event of run) items.push({ t: 'event', event })
     run = []
   }
+  const movesBefore = (at: number) => {
+    if (next >= pending.length || !(pending[next].at < at)) return
+    flush()
+    while (next < pending.length && pending[next].at < at) items.push({ t: 'move', move: pending[next++].move })
+  }
   for (const event of events) {
+    const at = timeOf(event.at)
+    if (!Number.isNaN(at)) movesBefore(at)
     if (foldable(event)) {
       run.push(event)
       continue
@@ -58,6 +154,7 @@ export function conversationItems(events: TranscriptEvent[]): ConversationItem[]
     if (event.t !== 'turn') items.push({ t: 'event', event })
   }
   flush()
+  while (next < pending.length) items.push({ t: 'move', move: pending[next++].move })
   return items
 }
 

@@ -483,6 +483,77 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
 }
 
 /**
+ * The board in the tackle's Conversation view: the bar of its cards at the top of the column, and
+ * the card's moves among the conversation's lines, by time. The card is moved by hand in its file
+ * (as an agent without the board tools would) between two lines the session writes, then by the
+ * bar's *Move to Done*; a card adopted and released over MCP gets a line each, and the bar follows.
+ * Ends on *Open card*: the card modal over the board, the session behind it.
+ */
+async function checkConversationCards(cardId, sessionId, file, { mcpUrl, mcpToken, boardKey }) {
+  const cardFile = path.join(root, MAIN.path, 'cards', `${cardId}.md`)
+  await page.locator('.session-row').first().click()
+  await until(() => page.locator('.session-view').isVisible())
+  const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
+  await views.getByRole('tab', { name: 'Conversation' }).click()
+  const conv = page.locator('.session-view .conversation')
+  const bar = conv.locator('.conv-cards')
+  const inBar = id => bar.locator(`.conv-card[data-card="${id}"]`)
+  check(!!(await until(async () => ((await inBar(cardId).textContent()) ?? '').includes('· Done'))), `the bar names the session's card and its list (${await inBar(cardId).textContent()})`)
+  check(((await bar.locator('.conv-card').first().textContent()) ?? '').startsWith(cardId), 'by its id')
+
+  // A line the session writes, the card moved by hand, then another line: the move goes between.
+  const said = (n, text) =>
+    JSON.stringify({ type: 'assistant', uuid: `${sessionId}-${n}`, sessionId, timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n'
+  appendFileSync(file, said(30, 'Taking the card back to fix it.'))
+  check(!!(await until(async () => (await conv.locator('.ev-text', { hasText: 'Taking the card back' }).count()) === 1)), 'the session says something')
+  writeFileSync(cardFile, readFileSync(cardFile, 'utf8').replace(/^list: done$/m, 'list: tofix'))
+  const handMove = conv.locator(`.ev-move[data-card="${cardId}"]`, { hasText: 'To fix' }).filter({ hasText: 'moved from' })
+  check(!!(await until(async () => (await handMove.count()) === 1)), 'a card moved by hand in its file shows as a line of the conversation')
+  check(
+    new RegExp(`^${cardId} .+ moved from Done → To fix$`).test(((await handMove.textContent()) ?? '').replace(/\s+/g, ' ').trim()),
+    `the line names the card, its list before and after (${await handMove.textContent()})`,
+  )
+  await sleep(20)
+  appendFileSync(file, said(31, 'Fixed: the card can go back.'))
+  check(!!(await until(async () => (await conv.locator('.ev-text', { hasText: 'Fixed: the card' }).count()) === 1)), 'and something more')
+  const order = await conv.locator('.conv-col > *').evaluateAll(els =>
+    els.map(e => (e.classList.contains('ev-move') ? `move:${e.textContent}` : e.classList.contains('ev-text') ? `text:${e.textContent}` : '')),
+  )
+  const at = pred => order.findIndex(pred)
+  const before = at(l => l.startsWith('text:Taking the card back'))
+  const move = at(l => l.startsWith('move:') && l.includes('To fix'))
+  const after = at(l => l.startsWith('text:Fixed: the card'))
+  check(before >= 0 && before < move && move < after, `the move is in order, between the two lines (${before}, ${move}, ${after})`)
+  check(!!(await until(async () => ((await inBar(cardId).textContent()) ?? '').includes('· To fix'))), 'the bar follows the card to its list')
+
+  // *Move to Done*, as the companion mod's pane does it.
+  await bar.getByRole('button', { name: 'Move to Done' }).click()
+  check(!!(await until(() => /^list: done$/m.test(readFileSync(cardFile, 'utf8')))), 'Move to Done moves the card to the done list')
+  check(/^complete: true$/m.test(readFileSync(cardFile, 'utf8')), 'ticked complete')
+  check(!!(await until(async () => ((await inBar(cardId).textContent()) ?? '').includes('· Done'))), 'the bar shows it there')
+  check(!!(await until(async () => (await conv.locator(`.ev-move[data-card="${cardId}"]`, { hasText: 'To fix' }).filter({ hasText: /To fix\s*→\s*Done/ }).count()) === 1)), 'and so does a line')
+  check(await bar.getByRole('button', { name: 'Move to Done' }).isDisabled(), 'with nothing left to move, Move to Done waits')
+
+  // A card adopted through the board tools, then let go of: the bar and a line show each.
+  const other = (await mcpTool(mcpUrl, mcpToken, 'search_cards', { board: boardKey, list: 'done' })).cards.find(c => c.id !== cardId)
+  await mcpTool(mcpUrl, mcpToken, 'adopt_card', { session: sessionId, id: other.id })
+  check(!!(await until(async () => (await inBar(other.id).count()) === 1)), `the bar shows a card the session adopts (${other.id})`)
+  const adoptLine = conv.locator(`.ev-move[data-move="adopt"][data-card="${other.id}"]`)
+  check(!!(await until(async () => (await adoptLine.count()) === 1)), 'and a line says it joined the session')
+  check(((await adoptLine.textContent()) ?? '').includes(other.title) && ((await adoptLine.textContent()) ?? '').includes('Done'), `with its title and list (${await adoptLine.textContent()})`)
+  await mcpTool(mcpUrl, mcpToken, 'release_card', { session: sessionId, id: other.id })
+  check(!!(await until(async () => (await inBar(other.id).count()) === 0 && (await conv.locator(`.ev-move[data-move="release"][data-card="${other.id}"]`).count()) === 1)), 'released, it leaves the bar, and a line says so')
+
+  await shot('25-conversation-cards')
+  // *Open card*: the card modal, over its board.
+  await bar.getByRole('button', { name: 'Open card' }).click()
+  check(
+    !!(await until(async () => (await page.locator('.session-view').isHidden()) && ((await page.locator('.card-modal .card-id').textContent()) ?? '').trim() === cardId)),
+    'Open card shows the card modal over its board',
+  )
+}
+
+/**
  * The Changes view of the tackle's session, in front: the stand-in `claude` changes nothing, so the
  * test works in the scratch code repo as a session would (a commit, then an edit and a new file),
  * checks each scope and a diff, and puts the repo back as it was.
@@ -2340,6 +2411,7 @@ try {
     return window.corkboard.transcript.unwatch(id)
   }, sessionId)
   await checkConversationView(tackleId, sessionId, transcriptOf(), { mcpUrl, mcpToken })
+  await checkConversationCards(tackleId, sessionId, transcriptOf(), { mcpUrl, mcpToken, boardKey: mcpBoardKey })
 
   // ---- a session takes a card, then lets go of it: the card file and the tab follow ----
   // The board's flow has no doing list, so the adopted card stays where it is.

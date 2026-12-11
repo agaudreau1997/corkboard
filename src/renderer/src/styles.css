@@ -4067,6 +4067,101 @@ select.quiet {
   font-size: 13px;
 }
 
+/* The session's cards (ConversationCards.tsx), at the top of the column and staying there as it
+   scrolls: the board kept in sight while the agent works. It stays under the column's top padding,
+   which its shadow fills, so the lines scrolled past don't show above it. */
+.conv-cards {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-shadow: 0 -22px 0 var(--term-bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--sheen), transparent), var(--bg);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.conv-cards .gap {
+  flex: 1;
+}
+
+.conv-card {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  text-align: left;
+}
+
+.conv-card .cid,
+.ev-move .cid {
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+
+.conv-card .t {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* A card move: its card, then how it moved, on a dashed line of its own. */
+.ev-move {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px dashed var(--line-2);
+  border-radius: 9px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.ev-move .ic {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+
+.ev-move .mcard {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+}
+
+.ev-move .mcard:hover:not(:disabled) {
+  background: var(--card-hover);
+}
+
+.ev-move b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.ev-move .arrow {
+  color: var(--accent);
+}
+
 /* A session in a window of its own: its header, then the terminal filling the rest. */
 .terminal-popout {
   display: flex;

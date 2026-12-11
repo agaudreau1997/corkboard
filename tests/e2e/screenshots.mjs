@@ -141,16 +141,57 @@ commit({ 'tests/test_headlights.gd': 'extends GutTest\n' }, `Test the headlights
 // Answers --version like Claude Code, then plays a session: Claude Code's terminal titles (◐/◑
 // while it works, ✳ when it waits) and a few lines of work. A tackle in a worktree or a resumed
 // session finishes its turn after a moment; any other keeps working; a cloud one prints its URL.
+// The tackle of the oxygen meter's card also writes its transcript, as Claude Code does, where the
+// app looks for it (CORKBOARD_TRANSCRIPTS_DIR): the turn so far, a minute's work, for its
+// Conversation view.
 const fakeScript = path.join(scratch, 'fake-claude.mjs')
+const oxygenTranscript = String.raw`
+const sid = argv.includes('--session-id') ? argv[argv.indexOf('--session-id') + 1] : ''
+if (sid && id === ${JSON.stringify(SHOWN.oxygen)} && process.env.CORKBOARD_TRANSCRIPTS_DIR) {
+  const cwd = process.cwd()
+  const dir = nodePath.join(process.env.CORKBOARD_TRANSCRIPTS_DIR, cwd.replace(/[^A-Za-z0-9]/g, '-'))
+  const at = nodePath.join(cwd, 'src/hud/oxygen_meter.gd')
+  const save = nodePath.join(cwd, 'src/save/save_game.gd')
+  const start = Date.now() - 75_000
+  let n = 0
+  const line = o => JSON.stringify({ ...o, uuid: sid + '-' + ++n, sessionId: sid, cwd, timestamp: new Date(start + n * 5_000).toISOString() })
+  const say = text => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } })
+  const call = (tool, name, input) => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: tool, name, input }] } })
+  const result = (tool, content, toolUseResult) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tool, content }] }, toolUseResult })
+  const lines = [
+    line({ type: 'user', message: { role: 'user', content: argv.at(-1) } }),
+    say("I'll read the meter and the code that loads a save first."),
+    call('toolu_01', 'Read', { file_path: at }),
+    result('toolu_01', 'extends ProgressBar', { type: 'text', file: { filePath: at, numLines: 48 } }),
+    call('toolu_02', 'Read', { file_path: save }),
+    result('toolu_02', 'extends Node', { type: 'text', file: { filePath: save, numLines: 112 } }),
+    call('toolu_03', 'Grep', { pattern: 'tank_changed', path: nodePath.join(cwd, 'src') }),
+    result('toolu_03', 'Found 2 files', { mode: 'files_with_matches', numFiles: 2, filenames: ['src/player/tank.gd', 'src/hud/oxygen_meter.gd'] }),
+    say('The meter reads the tank once, in \`_ready()\`, and that runs before \`load_game()\` restores it: so it shows **0** until the tank next changes, at the first breath. It should read the tank again once a save is loaded.'),
+    call('toolu_04', 'Edit', { file_path: at, old_string: 'value = tank.oxygen', new_string: 'value = tank.oxygen\n\tSaveGame.loaded.connect(_on_loaded)' }),
+    result('toolu_04', 'The file has been updated.', {
+      structuredPatch: [{ oldStart: 9, oldLines: 4, newStart: 9, newLines: 9, lines: [' func _ready() -> void:', ' \ttank.tank_changed.connect(_on_tank_changed)', ' \tvalue = tank.oxygen', '+\tSaveGame.loaded.connect(_on_loaded)', ' ', '+', '+func _on_loaded() -> void:', '+\tvalue = tank.oxygen', '+'] }],
+    }),
+    call('toolu_05', 'Bash', { command: 'godot --headless -s addons/gut/gut_cmdln.gd -gdir=res://tests -gexit', description: 'Run the tests' }),
+    result('toolu_05', 'All tests passed', { stdout: 'Totals\nScripts           6\nTests            21\nPassing Tests    21\n\n---- All tests passed! ----', stderr: '' }),
+    say('The meter now shows the restored tank as soon as a save loads, and the tests pass. Moving the card to Done.'),
+  ]
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(nodePath.join(dir, sid + '.jsonl'), lines.join('\n') + '\n')
+}
+`
 writeFileSync(
   fakeScript,
   [
+    "import { mkdirSync, writeFileSync } from 'node:fs'",
+    "import nodePath from 'node:path'",
     'const argv = process.argv.slice(2)',
     "if (argv[0] === '--version') { console.log('2.1.300 (Claude Code)'); process.exit(0) }",
     "const title = t => process.stdout.write('\\x1b]0;' + t + '\\x07')",
     "if (argv[0] === '--cloud') { console.log('Created https://claude.ai/code/session_moonbase'); process.exit(0) }",
     "const name = argv[argv.indexOf('-n') + 1] ?? 'Claude Code'",
     "const id = argv.includes('-n') ? name.split(' ')[0] : 'the card'",
+    oxygenTranscript,
     "const lines = argv.includes('--resume')",
     "  ? ['Resumed. Back on ' + id + ': the probe fix is in, the test passes.', '', 'Next: the night cycle, which uses the same lights. Go ahead?']",
     "  : ['Reading the card ' + id + ' and the code it names.', '', '  read   cards/' + id + '.md', '  read   src/hud/oxygen_meter.gd', '  search \"load_game\" in src/', '', 'The meter is filled before the save restores the tank: moving it after load_game().']",
@@ -281,6 +322,21 @@ try {
   await page.mouse.move(700, 300)
   const panel = await page.locator('.project[data-project]').first().boundingBox()
   await shot('terminals', { x: panel.x, y: panel.y, width: panel.width, height: panel.height })
+
+  // A session's Conversation: the oxygen meter's tackle at work (the stand-in wrote its transcript),
+  // its card in the bar at the top, and the card moved to Done in its file, as an agent can do by
+  // hand, on a line of its own. The card goes back to Doing after, for the pictures that follow.
+  await page.locator('.session-row', { hasText: SHOWN.oxygen }).click()
+  await page.locator('.session-view .conversation .ev-text').first().waitFor()
+  const oxygenFile = path.join(root, MAIN.path, 'cards', `${SHOWN.oxygen}.md`)
+  const oxygenCard = readFileSync(oxygenFile, 'utf8')
+  writeFileSync(oxygenFile, oxygenCard.replace(/^list: doing$/m, 'list: done'))
+  await page.locator('.session-view .ev-move').waitFor()
+  await page.mouse.move(700, 300)
+  await shot('conversation')
+  writeFileSync(oxygenFile, oxygenCard)
+  await page.locator('.session-view .ev-move').nth(1).waitFor()
+  await backToBoard()
 
   // The same window in a project's own colours, picked in its settings.
   await page.locator('.project-row').first().click({ button: 'right' })

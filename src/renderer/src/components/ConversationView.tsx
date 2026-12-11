@@ -10,15 +10,19 @@
 // A long session draws its recent part, with *Show earlier* above it. The column follows its end as
 // events come, unless it was scrolled up.
 //
+// The session's cards are in a bar at the top of the column, and each move of one of them is a line
+// among the conversation's, by time (ConversationCards.tsx): those come from the board, not the
+// transcript, and are kept from the session's start, so a view opened late shows them all.
+//
 // Seams for what comes next: the foot of the column (`ConversationFoot`) is where the composer goes,
-// with the ask's buttons on the waiting call's line (CORK-205); card moves join `conversationItems`
-// by time, and the session's cards bar goes above the column (CORK-206).
+// with the ask's buttons on the waiting call's line (CORK-205).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
   askingTool,
+  type CardMove,
   conversationItems,
   type ConversationItem,
   KEPT_EVENTS,
@@ -34,6 +38,7 @@ import type { IconName } from '@shared/icons'
 import { EventLog, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo } from '@shared/types'
 import { api, useStore } from '../state'
+import { MoveLine, SessionCardsBar } from './ConversationCards'
 import { DiffLines } from './DiffLines'
 import { Icon } from './Icon'
 
@@ -118,7 +123,8 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   const exited = useStore(s => s.exited[info.id] !== undefined)
   const transcript = useTranscript(info, exited)
   const { events } = transcript
-  const items = useMemo(() => conversationItems(events), [events])
+  const moves = useStore(s => s.cardMoves[info.id]) ?? NO_MOVES
+  const items = useMemo(() => conversationItems(events, moves), [events, moves])
   const [shown, setShown] = useState(SHOWN_STEP)
   const recent = recentItems(items, shown)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
@@ -164,6 +170,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
     <div className="conversation">
       <div className="conv-scroll" ref={scroller} onScroll={onScroll}>
         <div className="conv-col" role="log" aria-label="Conversation" aria-busy={working}>
+          <SessionCardsBar info={info} />
           {recent.hidden > 0 && (
             <button className="conv-earlier" onClick={showEarlier}>
               Show earlier · {recent.hidden}
@@ -181,7 +188,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
           )}
           {!transcript.loaded && <div className="conv-empty">Reading the conversation…</div>}
           {recent.items.map(item => (
-            <Item key={item.t === 'reads' ? item.id : item.event.id} item={item} open={open} onToggle={toggle} asking={asking} onTerminal={onTerminal} />
+            <Item key={itemKey(item)} item={item} boardKey={info.boardKey} open={open} onToggle={toggle} asking={asking} onTerminal={onTerminal} />
           ))}
           {working && (
             <div className="ev-work">
@@ -214,15 +221,26 @@ function ConversationFoot({ onTerminal }: { onTerminal: () => void }) {
   )
 }
 
+/** No card moves yet: one shared empty list, so the items aren't worked out again for nothing. */
+const NO_MOVES: CardMove[] = []
+
+/** An item's key, which stays the same as it changes (a run of reads growing, a call ending). */
+function itemKey(item: ConversationItem): string {
+  return item.t === 'reads' ? item.id : item.t === 'move' ? item.move.id : item.event.id
+}
+
 type ItemProps = {
   item: ConversationItem
+  /** The session's board, whose cards the moves name. */
+  boardKey: string | undefined
   open: ReadonlySet<string>
   onToggle: (id: string) => void
   asking: string | undefined
   onTerminal: () => void
 }
 
-function Item({ item, open, onToggle, asking, onTerminal }: ItemProps) {
+function Item({ item, boardKey, open, onToggle, asking, onTerminal }: ItemProps) {
+  if (item.t === 'move') return <MoveLine move={item.move} boardKey={boardKey} />
   if (item.t === 'reads') {
     const isOpen = open.has(item.id)
     return (

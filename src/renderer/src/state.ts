@@ -11,6 +11,7 @@ import type { CorkboardApi } from '@shared/api'
 import type { SessionChanges } from '@shared/changes'
 import type { ProjectArchive } from '@shared/archive'
 import { type AgentDefinition, AGENTS, chosenAgent } from '@shared/agents'
+import { cardMove, type CardMove, heldChange, KEPT_MOVES, listName } from '@shared/conversation'
 import type {
   AgentInfo,
   AppConfig,
@@ -212,6 +213,11 @@ type State = UiPrefs & {
   repo: { path: string; statuses: RepoStatus[]; busy?: { repo: string; op: 'push' | 'pull' } } | null
   /** The session in front's changes, for its Changes view: its terminal's id, and them (none yet: null). */
   changes: { id: string; data: SessionChanges | null } | null
+  /**
+   * Per agent session (its terminal's id), how its cards moved since this window first knew it:
+   * the lines its Conversation view puts among the transcript's (`recordMoves`, `withTerminal`).
+   */
+  cardMoves: Record<string, CardMove[]>
   /** Runs being stopped (or restarted), as `runKey`s, so their Run button waits. */
   runStopping: string[]
   /** Search everywhere (Ctrl+K) is open over the window. */
@@ -273,6 +279,7 @@ export const useStore = create<State>(() => ({
   focusLinks: 0,
   themePreview: null,
   repo: null,
+  cardMoves: {},
   changes: null,
   searchOpen: false,
 }))
@@ -490,12 +497,14 @@ export const actions = {
     api.on.boardCommitted((projectId, summary) => set({ lastCommit: { projectId, summary, at: Date.now() } }))
     api.on.ptyCreated(info => {
       set(s => ({ terminals: s.terminals.some(t => t.id === info.id) ? s.terminals : [...s.terminals, info] }))
+      followSessionBoard(info)
       // A session just started (a tackle, a discussion, a shell, a run) comes to the front. A run's
       // Stop and Restart stay in reach: the status bar shows under a session too.
       set(s => fronted(s, info.id))
     })
     api.on.ptyUpdated(info => {
-      set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) }))
+      set(s => withTerminal(s, info))
+      followSessionBoard(info)
     })
     followTerminalOutput()
     api.on.ptyStatus((id, status) => {
@@ -1035,6 +1044,27 @@ export const actions = {
     }
   },
 
+  /**
+   * Moves cards to their board's done list (ticked complete, as a move there does), as the companion
+   * mod's *Move to Done* does for its session's cards: those already there, or archived, stay.
+   */
+  async moveToDone(boardPath: string, ids: string[]) {
+    const done = get().boards[boardPath]?.meta.flow?.done
+    if (!done) {
+      actions.toast('This board has no done list: set one in its settings, under Flow', 'error')
+      return
+    }
+    const moved: string[] = []
+    for (const id of ids) {
+      const board = get().boards[boardPath]
+      const card = board?.cards.find(c => c.id === id)
+      if (!card || card.list === done || card.archived) continue
+      const last = sortCards(board.cards.filter(c => c.list === done && !c.archived)).at(-1)
+      if (await actions.updateCard(boardPath, id, { list: done, pos: between(last?.pos, undefined) })) moved.push(id)
+    }
+    if (moved.length) actions.toast(`Moved ${moved.join(', ')} to ${listName(get().boards[boardPath]!.meta, done)}`)
+  },
+
   async refreshClaude() {
     set({ claude: await api.claude.info() })
   },
@@ -1415,9 +1445,11 @@ export const actions = {
     set(s => {
       const { [id]: _, ...terminalStatus } = s.terminalStatus
       const shown = s.activeTerminal === id
+      const { [id]: __, ...cardMoves } = s.cardMoves
       return {
         terminals: s.terminals.filter(t => t.id !== id),
         terminalStatus,
+        cardMoves,
         poppedOut: s.poppedOut.filter(t => t !== id),
         attention: s.attention.filter(t => t !== id),
         activeTerminal: shown ? null : s.activeTerminal,
@@ -1538,7 +1570,7 @@ export const actions = {
       // comes to the front where sessions are shown: the main window, which comes up with it.
       if (document.hasFocus()) void api.pty.show(info.id)
     })
-    api.on.ptyUpdated(info => set(s => ({ terminals: s.terminals.map(t => (t.id === info.id ? info : t)) })))
+    api.on.ptyUpdated(info => set(s => withTerminal(s, info)))
     api.on.ptyStatus((t, status) => set(s => ({ terminalStatus: { ...s.terminalStatus, [t]: status } })))
     api.on.ptyExit((t, code) => set(s => ({ exited: { ...s.exited, [t]: code } })))
     api.on.showCard(showCardHere)
@@ -1592,11 +1624,19 @@ export const actions = {
     api.on.ptyExit((t, code) => t === id && set(s => ({ exited: { ...s.exited, [t]: code } })))
     // Its Changes view, switched to in its header as in the main window.
     api.on.changes((t, data) => set(s => (s.changes?.id === t ? { changes: { id: t, data } } : s)))
+    // Its Conversation's cards bar and card moves: the session's board, kept current, from now on.
+    api.on.delta(applyDelta)
+    api.on.ptyUpdated(info => {
+      if (info.id !== id) return
+      set(s => withTerminal(s, info))
+      followSessionBoard(info)
+    })
     void api.projects.list().then(projects => set({ projects }))
     // The xterm mounts once the tab is known, and attaching answers it: so the attach is its own.
     const { info, status } = await api.pty.attach(id)
     if (!info) return
     reattach.add(id)
+    followSessionBoard(info)
     document.title = info.title
     set(s => ({
       terminals: [info],
@@ -1664,15 +1704,91 @@ const archiveTickets = new Map<string, number>()
  * delta from main, a change applied ahead of its write) lands through here, so a card archived or
  * moved away from anywhere (a menu, the drag tray, a session) leaves the selection with it.
  */
-function withBoards(s: State, boards: Record<string, LoadedBoard>, paths: Iterable<string>): Pick<State, 'boards' | 'selected'> {
+function withBoards(
+  s: State,
+  boards: Record<string, LoadedBoard>,
+  changed: Iterable<string>,
+): Pick<State, 'boards' | 'selected'> & Partial<Pick<State, 'cardMoves'>> {
+  const paths = [...changed]
   let selected = s.selected
+  const cardMoves = recordMoves(s, boards, paths)
   for (const path of paths) {
     const current = s.selected[path]
     if (!current?.length) continue
     const next = pruneSelection(current, s.boards[path]?.cards, boards[path]?.cards ?? [])
     if (next !== current) selected = { ...selected, [path]: next }
   }
-  return { boards, selected }
+  return cardMoves ? { boards, selected, cardMoves } : { boards, selected }
+}
+
+/** Whether a terminal runs an agent's session here, whose cards' moves its Conversation view shows. */
+const holdsCards = (t: PtyInfo) => (t.kind === 'local' || t.kind === 'local-worktree') && !!t.boardKey && !!t.cardIds?.length
+
+let moveCount = 0
+
+/** A session's moves with more added, the oldest dropped past what is kept. */
+function addMoves(all: Record<string, CardMove[]>, terminal: string, moves: Omit<CardMove, 'id' | 'at'>[]): Record<string, CardMove[]> {
+  const at = new Date().toISOString()
+  const added = moves.map(m => ({ ...m, id: `move:${++moveCount}`, at }))
+  return { ...all, [terminal]: [...(all[terminal] ?? []), ...added].slice(-KEPT_MOVES) }
+}
+
+/**
+ * The card moves a change of boards makes, for each session holding a card that moved: its list
+ * changed, or it was archived or restored. A board seen for the first time moves nothing. Every
+ * change of a board's cards comes through `withBoards`, whoever made it (the window ahead of its
+ * write, a delta from main for a board tool's or a hand edit's), so each move is seen once: the
+ * delta that follows the window's own change finds the card already there.
+ */
+function recordMoves(s: State, boards: Record<string, LoadedBoard>, paths: string[]): Record<string, CardMove[]> | undefined {
+  let all: Record<string, CardMove[]> | undefined
+  for (const path of paths) {
+    const before = s.boards[path]
+    const after = boards[path]
+    if (!before || !after || before.cards === after.cards) continue
+    for (const t of s.terminals) {
+      if (t.boardKey !== path || !holdsCards(t)) continue
+      const moves: Omit<CardMove, 'id' | 'at'>[] = []
+      for (const id of t.cardIds!) {
+        const was = before.cards.find(c => c.id === id)
+        const now = after.cards.find(c => c.id === id)
+        const move = was && now && cardMove(after.meta, was, now)
+        if (move) moves.push(move)
+      }
+      if (moves.length) all = addMoves(all ?? s.cardMoves, t.id, moves)
+    }
+  }
+  return all
+}
+
+/**
+ * A terminal's tab updated, and the cards its session took or let go of since (a board tool's
+ * `adopt_card` or `release_card`), each as a line of its conversation.
+ */
+function withTerminal(s: State, info: PtyInfo): Pick<State, 'terminals'> & Partial<Pick<State, 'cardMoves'>> {
+  const terminals = s.terminals.map(t => (t.id === info.id ? info : t))
+  const old = s.terminals.find(t => t.id === info.id)
+  if (!old || !info.boardKey || (info.kind !== 'local' && info.kind !== 'local-worktree')) return { terminals }
+  const { adopted, released } = heldChange(old.cardIds, info.cardIds)
+  if (!adopted.length && !released.length) return { terminals }
+  const board = s.boards[info.boardKey]
+  const line = (kind: 'adopt' | 'release', id: string): Omit<CardMove, 'id' | 'at'> => {
+    const card = board?.cards.find(c => c.id === id)
+    return {
+      kind,
+      card: id,
+      title: card?.title ?? '',
+      ...(card?.jira ? { jira: card.jira } : {}),
+      ...(card && board ? { to: listName(board.meta, card.list) } : {}),
+    }
+  }
+  const moves = [...adopted.map(id => line('adopt', id)), ...released.map(id => line('release', id))]
+  return { terminals, cardMoves: addMoves(s.cardMoves, info.id, moves) }
+}
+
+/** Loads the board of a session holding cards, for its moves and its Conversation's cards bar. */
+function followSessionBoard(info: PtyInfo): void {
+  if (holdsCards(info) && !get().boards[info.boardKey!]) void actions.loadBoard(info.boardKey!).catch(() => {})
 }
 
 /** The card open in the card modal, when it is one of this board's. */
