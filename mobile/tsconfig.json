@@ -15,5 +15,6 @@
       "yaml": ["./node_modules/yaml"]
     }
   },
-  "include": ["src/**/*", "tests/**/*", "vite.config.ts", "capacitor.config.ts", "../src/shared/**/*"]
+  "include": ["src/**/*", "tests/**/*", "vite.config.ts", "capacitor.config.ts", "../src/shared/**/*"],
+  "exclude": ["../src/shared/livemarkdown.ts"]
 }
