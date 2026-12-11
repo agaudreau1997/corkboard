@@ -44,6 +44,12 @@ A card opens over its board and shows its description in Markdown, its links to 
 
 Sessions are listed in the side panel under their project, and the one you pick fills the main area. A spinner means Claude is working, a green dot means it's your turn, a turn that ends in a session you aren't looking at says so, and *n waiting for you* in the tab bar goes to the next one. When Claude finishes a turn while the window is in the background, a desktop notification says so, and a program of yours can run on every change, for a sound or a lamp.
 
+### Read a session as a conversation
+
+![A session's conversation: its card above, the prompt folded, tool calls on a line each, the card's move to Done](docs/images/conversation.png)
+
+A Claude Code or Codex session reads as a conversation, from the transcript the agent writes as it goes: the agent's text as Markdown, each command and edit folded to one line that opens into its output or its diff, and the card's moves as they happen. Type to the session below it, answer a permission ask with the agent's own choices, or switch to *Changes* for the session's diff, or to the terminal, which keeps running behind both.
+
 ### The session knows its card
 
 Every session Corkboard starts in a terminal is handed a small Claude Code plugin of the app's. Above the prompt it draws the card the session is for — its list, its description, the cards it links to, the commits that name it — with buttons to move it to Done or bring it up in the window, and `/corkboard-mod:card` finishes a card, notes on it or makes a new one without spending a turn. It also holds the session to the card-id rule: a commit with no `Card:` trailer is refused, and in a [work project](docs/work-mode.md) so is anything that would write a card id into the code repo.
