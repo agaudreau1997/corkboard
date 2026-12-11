@@ -1,11 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { BoardPane } from './components/BoardPane'
 import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
 import { Modals } from './components/Modals'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
-import { SessionStage } from './components/SessionView'
+import { SESSION_DRAG, SessionStage } from './components/SessionView'
 import { actions, sessionInFront, useStore } from './state'
 import { useProjectTheme } from './theme'
 
@@ -13,6 +13,7 @@ export function App() {
   const config = useStore(s => s.config)
   const activeTab = useStore(s => s.activeTab)
   const session = useStore(sessionInFront)
+  const [dropping, setDropping] = useState(false)
   const toast = useStore(s => s.toast)
   const sidebarWidth = useStore(s => (s.sidebarCollapsed ? RAIL_WIDTH : s.sidebarWidth))
   useProjectTheme()
@@ -61,7 +62,24 @@ export function App() {
       <main className="main">
         <TabBar />
         {/* The board and the sessions take turns here: a session in front fills it all. */}
-        <div className="workspace">
+        <div
+          className={`workspace${dropping ? ' drop-session' : ''}`}
+          // A session's row dropped here moves the session into a window of its own.
+          onDragOver={e => {
+            if (!e.dataTransfer.types.includes(SESSION_DRAG)) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'move'
+            setDropping(true)
+          }}
+          onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+          onDrop={e => {
+            const id = e.dataTransfer.getData(SESSION_DRAG)
+            setDropping(false)
+            if (!id) return
+            e.preventDefault()
+            actions.popOutTerminal(id)
+          }}
+        >
           {!session && (activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />)}
           {!session && <CardDetail />}
           <SessionStage />

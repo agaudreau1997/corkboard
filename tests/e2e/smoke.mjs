@@ -505,6 +505,31 @@ const backToBoard = async () => {
   await page.locator('.board-pane').waitFor()
 }
 
+/** A menu item by its label alone: the *Boards* menu indents a child board's with em spaces. */
+const itemNamed = label =>
+  page.locator('.ctx-menu [role="menuitem"]').filter({ has: page.locator('.ctx-label', { hasText: new RegExp(`^[\\s\u2003]*${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) })
+/**
+ * Opens a board of the project in front by its title, from *Boards ▾* in the board header: the
+ * side panel lists sessions, not boards.
+ */
+const openBoard = async title => {
+  await backToBoard()
+  // A board just written on disk comes into the menu once the tree is read again: ask again.
+  await until(async () => {
+    await page.locator('.board-head .boards-button').click()
+    if (await itemNamed(title).count()) return true
+    await page.keyboard.press('Escape')
+    return false
+  })
+  await itemNamed(title).first().click()
+  await until(async () => (await page.locator('.board-crumbs h2').textContent().catch(() => '')) === title)
+}
+/** A board's own menu: the board opened, a right-click on its title in the header. */
+const boardMenuOf = async title => {
+  await openBoard(title)
+  await page.locator('.board-crumbs h2').click({ button: 'right' })
+}
+
 let quitCard
 /** The side panel's order as the first run left it, for the restart to check. */
 let rememberedOrder
@@ -513,21 +538,11 @@ try {
   await page.getByRole('treeitem').first().waitFor()
   mainProject = await page.locator('.project[data-project]').first().getAttribute('data-project')
   // The project's main board (the first top-level one by title, project.json naming none) is the
-  // project's row: its child boards and the other top-level board are listed under the project.
-  const rows = await page.locator('.tree-row .tree-title').allTextContents()
-  check(CHILDREN.every(t => rows.includes(t)) && rows.includes(SPARE.title), `under the project, ${MAIN.title}'s child boards and ${SPARE.title} (${rows.join(', ')})`)
-  check(!rows.includes(MAIN.title), `the main board ${MAIN.title} has no row of its own`)
+  // project's row. The side panel lists sessions under a project, not its boards.
+  check((await page.locator('.sidebar .tree-row').count()) === 0, 'the side panel lists no boards under the project')
   const projectRow = page.locator('.project-row').first()
   const projectTwisty = projectRow.locator('.twisty')
-  check((await projectTwisty.locator('svg').count()) === 1, 'the arrow is a drawn chevron')
-  const turned = () => projectTwisty.locator('svg').evaluate(el => getComputedStyle(el).transform)
-  const openTurn = await turned()
-  await projectTwisty.click()
-  check(!!(await until(async () => (await page.locator('.tree-row').count()) === 0)), "the project's arrow folds its boards")
-  check(!!(await until(async () => (await turned()) !== openTurn)), 'and the chevron turns')
-  check((await page.locator('.tab').count()) === 0, 'without opening a board')
-  await projectTwisty.click()
-  check(!!(await until(async () => (await page.locator('.tree-row').count()) === rows.length)), 'a second click unfolds them')
+  check((await page.locator('.sidebar-foot').textContent()).includes('Claude Code') === false, "the side panel's foot no longer shows Claude Code's version")
   const { version } = JSON.parse(readFileSync(path.join(appDir, 'package.json'), 'utf8'))
   const updateLine = page.locator('.update-line.update-off')
   await until(async () => (await updateLine.count()) === 1)
@@ -537,7 +552,6 @@ try {
   await projectRow.click()
   await page.locator('.column').first().waitFor()
   check(((await page.locator('.tab.active').getAttribute('title')) ?? '').endsWith(`:${MAIN.path}`), `a click on the project opens its main board, ${MAIN.title}`)
-  check((await page.locator('.tree-row').count()) === rows.length, 'and folds nothing')
   check((await projectRow.getAttribute('class')).includes('active'), "the project's row shows its main board is in front")
   const columns = await page.locator('.column-title').allTextContents()
   check(columns[0] === 'To do' && columns.includes('Next up') && columns.includes('Done'), `kanban columns: ${columns.join(' | ')}`)
@@ -732,8 +746,18 @@ try {
   // Another board of the project, map view: it takes the project's tab, the only tab it has.
   const mainTabText = (await page.locator('.tab.active').textContent()) ?? ''
   check((await page.locator('.tab.active .tab-sub').count()) === 0, `on the main board, the tab names the project alone (${mainTabText})`)
-  await page.locator('.tree-row', { hasText: IDEAS.title }).click()
+  // The header's Boards ▾ lists every board of the project, a child board indented under its parent.
+  await page.locator('.board-head .boards-button').click()
+  const boardsListed = await page.locator('.ctx-menu .ctx-label').allTextContents()
+  check(
+    [MAIN.title, SPARE.title, ...CHILDREN].every(t => boardsListed.some(l => l.includes(t))) && boardsListed.some(l => l.startsWith('\u2003')),
+    `the header's Boards menu lists the project's boards, children indented (${boardsListed.join(' | ')})`,
+  )
+  await page.keyboard.press('Escape')
+  await openBoard(IDEAS.title)
   check(!!(await until(async () => ((await page.locator('.tab.active').getAttribute('title')) ?? '').endsWith(`:${IDEAS.path}`))), 'another board of the project opens')
+  const crumbs = await page.locator('.board-crumbs .crumb').allTextContents()
+  check(IDEAS.path.includes('/') ? crumbs.includes(MAIN.title) : crumbs.length === 0, `its header names the boards above it (${crumbs.join(' › ')})`)
   check((await page.locator('.tab').count()) === 1, "in the project's tab, one tab per project")
   const tabProject = (await page.locator('.tab.active .tab-project').textContent()) ?? ''
   const tabSub = (await page.locator('.tab.active .tab-sub').textContent()) ?? ''
@@ -792,7 +816,7 @@ try {
   await until(async () => (await page.getByRole('dialog').count()) === 0)
   await projectRow.click()
   check(!!(await until(async () => isAt(MAIN.path, 'Board'))) && (await page.locator('.tab').count()) === 1, "the main board comes back into the project's one tab")
-  await page.locator('.tree-row', { hasText: IDEAS.title }).click()
+  await openBoard(IDEAS.title)
   check(await isAt(IDEAS.path, 'Map'), `and the idea board in the view it was last shown in (${JSON.stringify(await where())})`)
   await page.locator('.map-node').first().waitFor()
 
@@ -1317,7 +1341,7 @@ try {
   await runTabs.first().click({ button: 'middle' })
   check(await until(async () => (await runTabs.count()) === 0), 'and a middle click on its row ends it, as any session')
 
-  await page.locator('.tree-row', { hasText: SPARE.title }).first().click()
+  await openBoard(SPARE.title)
   check(await until(async () => (await repoPanel.count()) === 0), 'a board with no code repo shows no panel')
 
   // ---- card detail, commits and tackling ----
@@ -1758,6 +1782,29 @@ try {
   await page.locator('.card-modal').waitFor()
   const firstKind = page.locator('.session-row').first().locator('.term-kind')
   check((await firstKind.getAttribute('class'))?.includes('local') && (await firstKind.textContent()) === '▣', 'a terminal tackle\'s tab shows the terminal glyph')
+  // ---- the session's row: its agent's mark and its menu; the project's arrow folds its sessions ----
+  const tackleRow = page.locator('.session-row').first()
+  check(
+    (await tackleRow.locator('.agent-mark').textContent()) === '✳' && (await tackleRow.locator('.agent-mark').getAttribute('aria-label')) === 'Claude Code',
+    "the session's row carries its agent's mark",
+  )
+  await tackleRow.click({ button: 'right' })
+  const rowMenu = await page.locator('.ctx-menu .ctx-label').allTextContents()
+  check(
+    ['Open in its own window', 'Open its card', 'Copy session id', 'End the session'].every(l => rowMenu.includes(l)),
+    `its menu opens it in its own window or its card, copies its id, ends it (${rowMenu.join(' / ')})`,
+  )
+  await itemNamed('Copy session id').click()
+  check(/^[0-9a-f-]{36}$/.test(await app.evaluate(({ clipboard }) => clipboard.readText())), 'Copy session id puts its id on the clipboard')
+  const mainSessions = () => page.locator(`.project[data-project="${mainProject}"] .session-row`).count()
+  const turned = () => projectTwisty.locator('svg').evaluate(el => getComputedStyle(el).transform)
+  check((await projectTwisty.locator('svg').count()) === 1, 'the project has its arrow, a drawn chevron, once it has a session')
+  const openTurn = await turned()
+  await projectTwisty.click()
+  check(!!(await until(async () => (await mainSessions()) === 0)), "the project's arrow folds its sessions")
+  check(!!(await until(async () => (await turned()) !== openTurn)), 'and the chevron turns')
+  await projectTwisty.click()
+  check(!!(await until(async () => (await mainSessions()) > 0)), 'a second click unfolds them')
   check(!(await page.locator('.session-row').first().locator('.term-title').textContent())?.startsWith('☁'), 'its title is the session name alone')
   check(termText.includes('prompt=given'), 'claude received the prompt (no option swallowed it)')
   const calls = sessionCalls()
@@ -2459,6 +2506,15 @@ try {
   check(!!(await until(() => xtermFocused(page), 10000)), 'the docked terminal takes the focus')
   await page.keyboard.type('echo docked-$((3*3))\n')
   check(!!(await until(async () => ((await dockedRows.textContent()) ?? '').includes('docked-9'), 10000)), 'and its shell runs on')
+  // Dragged onto the main area, a session's row gives it a window of its own; its menu brings it back.
+  const dragWindow = app.waitForEvent('window')
+  await popTab.dragTo(page.locator('.workspace'))
+  const dragged = await dragWindow.then(w => w, () => null)
+  check(!!dragged && !!(await until(async () => (await popTab.getAttribute('class')).includes('away'))), 'a row dragged onto the main area opens its session in a window of its own')
+  await popTab.click({ button: 'right' })
+  await itemNamed('Back in the window').click()
+  check(!!(await until(async () => !(await popTab.getAttribute('class')).includes('away'))), "its row's Back in the window brings it back")
+  await until(() => xtermFocused(page), 10000)
 
 
   // Each tab's icon follows the title Claude Code sets; a turn that ends out of sight stands out.
@@ -2829,21 +2885,19 @@ try {
   const namedMain = () => existsSync(projectFile) && JSON.parse(readFileSync(projectFile, 'utf8')).board
   await pickMain(SPARE.title)
   check((await until(namedMain)) === SPARE.path, `picking ${SPARE.title} as the main board writes it to project.json`)
-  check(!!(await until(async () => (await page.locator('.tree-row', { hasText: MAIN.title }).count()) === 1 && (await page.locator('.tree-row', { hasText: SPARE.title }).count()) === 0)), `${MAIN.title} gets a row under the project, ${SPARE.title} loses its own`)
   await page.locator('.project-row').first().click()
   check(!!(await until(async () => ((await page.locator('.tab.active').getAttribute('title')) ?? '').endsWith(`:${SPARE.path}`))), 'and the project opens it')
   await page.locator('.tab.active .tab-close').click()
   await pickMain(MAIN.title)
   check((await until(async () => namedMain() === MAIN.path)) === true, `picking ${MAIN.title} again`)
   await showMain()
-  await page.locator('.tree-row', { hasText: SPARE.title }).click({ button: 'right' })
+  await boardMenuOf(SPARE.title)
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Move to project' }).hover()
   await page.getByRole('menuitem', { name: 'Side project' }).click()
   await page.getByRole('button', { name: 'Move board' }).click()
   const movedBoard = await until(() => existsSync(path.join(second, SPARE.path, 'board.json')) && !existsSync(path.join(root, SPARE.path)))
   check(movedBoard, `${SPARE.title} moved into the other project, folder and cards`)
   check(cardFiles(path.join(second, SPARE.path, 'cards')).length === SPARE.files, `with its ${SPARE.files} cards`)
-  await page.locator('.project[data-project] .tree-row', { hasText: SPARE.title }).waitFor()
   check((await page.locator('.tab[title^="side-project:"]').count()) === 1 && !!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === `side-project:${SPARE.path}`)), "the moved board opens in the receiving project's one tab")
   const secondLogHas = text => {
     try {
@@ -2866,7 +2920,7 @@ try {
     }, themedId)
   const themedBg = await terminalBg()
   check(!!themedBg && themedBg !== 'rgb(16, 18, 22)', `the terminal wears its project's background (${themedBg})`)
-  await page.locator('.project[data-project] .tree-row', { hasText: SPARE.title }).click()
+  await page.locator('.tab', { hasText: SPARE.title }).click()
   check(!!(await until(async () => (await rootToken('--bg')) === '')), 'a board of a project with no theme shows the app colours')
   await sleep(300)
   check((await terminalBg()) === themedBg, `and the terminal keeps its project's (${await terminalBg()})`)
@@ -2896,7 +2950,8 @@ try {
   check(!!(await until(async () => (await rootToken('--bg')) === '#1f1610')) && (await fades()) === fadesReduced, 'with reduced motion the colours swap without a fade')
   await page.emulateMedia({ reducedMotion: null })
   await page.locator('.tab', { hasText: SPARE.title }).locator('.tab-close').click()
-  await page.locator('.tree-row', { hasText: SPARE.title }).click({ button: 'right' })
+  await page.locator('.project[data-project="side-project"] .project-row').click()
+  await boardMenuOf(SPARE.title)
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /Delete board/ }).click()
   const deleteButton = page.getByRole('dialog').getByRole('button', { name: 'Delete board' })
   check(await deleteButton.isDisabled(), 'deleting a board with cards waits for its name')
@@ -2913,9 +2968,8 @@ try {
     '---\nid: RET-1\ntitle: Old\nlist: todo\npos: 1024\ncreated: 2026-01-01T00:00:00.000Z\nupdated: 2026-01-01T00:00:00.000Z\narchived: true\n---\n',
   )
   writeFileSync(path.join(retired, 'board.json'), `${JSON.stringify({ key: 'RET', title: 'Retired', lists: [{ id: 'todo', title: 'To do' }] }, null, 2)}\n`)
-  const retiredRow = page.locator('.project[data-project] .tree-row', { hasText: 'Retired' })
-  await retiredRow.waitFor()
-  await retiredRow.click({ button: 'right' })
+  await page.locator('.project[data-project="side-project"] .project-row').click()
+  await boardMenuOf('Retired')
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /Delete board/ }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
   check(await until(() => !existsSync(retired)), 'a board with only archived cards deletes on a plain confirm')
@@ -2927,15 +2981,17 @@ try {
   writeFileSync(path.join(qaDir, 'cards/QA-1.md'), '---\nid: QA-1\ntitle: Smoke test\nlist: todo\npos: 1024\n---\n')
   writeFileSync(path.join(qaDir, 'cards/QA-2.md'), '---\nid: QA-2\ntitle: Old check\nlist: todo\npos: 2048\narchived: true\n---\n')
   writeFileSync(path.join(qaDir, 'board.json'), `${JSON.stringify({ key: 'QA', title: 'QA', lists: [{ id: 'todo', title: 'To do' }] }, null, 2)}\n`)
-  const qaRow = page.locator('.project[data-project="side-project"] .tree-row:not(.archived-board)', { hasText: 'QA' })
-  await qaRow.waitFor()
-  await qaRow.click()
-  await qaRow.click({ button: 'right' })
+  await page.locator('.project[data-project="side-project"] .project-row').click()
+  await boardMenuOf('QA')
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /Archive board/ }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Archive board' }).click()
   const qaMeta = () => JSON.parse(readFileSync(path.join(qaDir, 'board.json'), 'utf8'))
   check(!!(await until(() => qaMeta().archived === true)), 'Archive board… writes archived: true in its board.json')
-  check(!!(await until(async () => (await qaRow.count()) === 0)), 'the board leaves the side panel')
+  await page.locator('.project[data-project="side-project"] .project-row').click()
+  await until(async () => (await page.locator('.tab.active').getAttribute('title')) === 'side-project:side-project')
+  await page.locator('.board-head .boards-button').click()
+  check(!!(await until(async () => (await itemNamed('QA').count()) === 0)), "the board leaves the Boards menu")
+  await page.keyboard.press('Escape')
   check((await page.locator('.tab[title="side-project:qa"]').count()) === 0, 'and its tab closes')
   check(existsSync(path.join(qaDir, 'cards/QA-1.md')), 'its folder and cards stay')
   const archivedRow = page.locator('.project[data-project="side-project"] .archived-row')
@@ -2962,8 +3018,10 @@ try {
   await qaArchived.click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Restore' }).click()
   check(!!(await until(() => !('archived' in qaMeta()))), 'Restore takes archived out of board.json')
-  await qaRow.waitFor()
-  check((await archivedRow.count()) === 0, 'the board is back in the side panel, the Archived boards row gone')
+  check(!!(await until(async () => (await archivedRow.count()) === 0)), 'the Archived boards row goes')
+  await page.locator('.project[data-project="side-project"] .project-row').click()
+  await openBoard('QA')
+  check((await page.locator('.board-crumbs h2').textContent()) === 'QA', "the board is back in the project's Boards menu")
   check(readFileSync(path.join(qaDir, 'cards/QA-2.md'), 'utf8').includes('archived: true'), 'its archived card still archived')
 
   // ---- work mode: a project whose code repo never sees a card id ----
@@ -3106,7 +3164,7 @@ try {
   await dialog.getByRole('button', { name: 'Save' }).click()
   check(await until(() => existsSync(path.join(workRoot, 'project.json')) && JSON.parse(readFileSync(path.join(workRoot, 'project.json'), 'utf8')).work === true), 'ticking it writes project.json back')
 
-  // ---- the side panel's order: a board among its siblings, a project among the projects ----
+  // ---- the side panel's order: a project among the projects ----
   const savedOrder = () => JSON.parse(readFileSync(path.join(scratch, 'profile', 'config.json'), 'utf8')).order ?? {}
   // Drags a row by its ⣿ handle to just above another row (the dragged block's middle then lies
   // above every other one, so it lands first).
@@ -3122,24 +3180,16 @@ try {
     // dnd-kit swallows clicks for 50 ms after a drop (the one a drop would otherwise make).
     await sleep(150)
   }
-  const firstProjectId = await page.locator('.project').first().getAttribute('data-project')
-  const siblingRows = page.locator(`.project[data-project="${firstProjectId}"] > [role="group"] > [role="treeitem"] > .tree-row`)
-  const siblingTitles = () => siblingRows.locator('.tree-title').allTextContents()
-  const titlesBefore = await siblingTitles()
-  const lastBoard = titlesBefore.at(-1)
-  check((await siblingRows.first().locator('.drag-handle').evaluate(el => getComputedStyle(el).visibility)) === 'hidden', 'a row hides its ⣿ handle until hovered')
+  check((await page.locator('.project-row').first().locator('.drag-handle').evaluate(el => getComputedStyle(el).visibility)) === 'hidden', 'a row hides its ⣿ handle until hovered')
   const tabBeforeDrag = await page.locator('.tab.active').getAttribute('title')
-  await dragByHandle(siblingRows.last(), siblingRows.first())
-  check(!!(await until(async () => (await siblingTitles())[0] === lastBoard)), `dragging ${lastBoard} by its handle puts it first among its siblings (${(await siblingTitles()).join(', ')})`)
-  check(!!(await until(() => savedOrder().boards?.length === titlesBefore.length)), `the order is saved in this machine's config (${JSON.stringify(savedOrder().boards)})`)
-  check((await page.locator('.tab.active').getAttribute('title')) === tabBeforeDrag, 'a drag opens nothing')
   const projectIds = () => page.locator('.project').evaluateAll(els => els.map(el => el.dataset.project))
   const idsBefore = await projectIds()
   const lastProject = idsBefore.at(-1)
   await dragByHandle(page.locator('.project-row').last(), page.locator('.project-row').first())
   check(!!(await until(async () => (await projectIds())[0] === lastProject)), `dragging the project ${lastProject} puts it first (${(await projectIds()).join(', ')})`)
   check(!!(await until(() => savedOrder().projects?.[0] === lastProject)), `the project order is saved too (${JSON.stringify(savedOrder().projects)})`)
-  rememberedOrder = { projects: await projectIds(), project: firstProjectId, boards: await siblingTitles() }
+  check((await page.locator('.tab.active').getAttribute('title')) === tabBeforeDrag, 'a drag opens nothing')
+  rememberedOrder = { projects: await projectIds() }
 
   // ---- the side panel folds to a rail of project marks ----
   const projectNames = await page.locator('.project-name').allTextContents()
@@ -3150,7 +3200,7 @@ try {
   const railTitles = await page.locator('.rail-mark').evaluateAll(els => els.map(el => el.title))
   check(JSON.stringify(railTitles) === JSON.stringify(projectNames), `each named in its tooltip (${railTitles.join(', ')})`)
   check((await page.locator('.rail-mark .project-icon, .rail-mark .theme-swatch').count()) === projectNames.length, "each mark the project's icon or swatch")
-  const railLeftovers = await page.locator('.sidebar .project-row, .sidebar .tree-row, .sidebar-foot, .sidebar .resize-x, .sidebar .brand').count()
+  const railLeftovers = await page.locator('.sidebar .project-row, .sidebar .session-row, .sidebar-foot, .sidebar .resize-x, .sidebar .brand').count()
   check(railLeftovers === 0, `and nothing else: no rows, footer, title or resize handle (${railLeftovers})`)
   const railWidth = (await page.locator('.sidebar').boundingBox()).width
   const mainLeft = (await page.locator('main.main').boundingBox()).x
@@ -3381,10 +3431,6 @@ if (rememberedOrder) {
       return ids.length === rememberedOrder.projects.length && ids
     })
     check(JSON.stringify(restartedIds) === JSON.stringify(rememberedOrder.projects), `after a restart the projects keep the dragged order (${restartedIds})`)
-    const titlesAgain = await pageAgain
-      .locator(`.project[data-project="${rememberedOrder.project}"] > [role="group"] > [role="treeitem"] > .tree-row .tree-title`)
-      .allTextContents()
-    check(JSON.stringify(titlesAgain) === JSON.stringify(rememberedOrder.boards), `and the boards theirs (${titlesAgain.join(', ')})`)
   } catch (error) {
     console.log('FAIL (restart)', error)
     failures++

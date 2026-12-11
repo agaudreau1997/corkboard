@@ -7,7 +7,6 @@ import {
   isIcon,
   jiraPrefixes,
   mainBoardOf,
-  sideBoards,
   mergeProjectSettings,
   namesKey,
   normalizeKey,
@@ -109,14 +108,6 @@ describe('project.json', () => {
     expect(mainBoardOf({}, top)).toBe('ogc')
     expect(mainBoardOf({ board: 'qa' }, top)).toBe('ogc')
     expect(mainBoardOf({}, [{ path: 'qa', archived: true }])).toBe('qa')
-  })
-
-  it('lists the main board’s children, then the other top-level boards, under the project', () => {
-    type Node = { path: string; children: Node[] }
-    const node = (path: string, children: Node[] = []): Node => ({ path, children })
-    const top = [node('art'), node('cork', [node('cork/ideas')]), node('game')]
-    expect(sideBoards(top, 'cork').map(b => b.path)).toEqual(['cork/ideas', 'art', 'game'])
-    expect(sideBoards(top, undefined).map(b => b.path)).toEqual(['art', 'cork', 'game'])
   })
 
   it('patches the settings: a key given replaces, null clears, one left out stays', () => {

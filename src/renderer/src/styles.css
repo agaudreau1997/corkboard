@@ -32,6 +32,13 @@
   /* What dims the board behind the card modal, and the modal's shadow. */
   --scrim: rgb(5 6 9 / 55%);
   --modal-shadow: rgb(0 0 0 / 60%);
+  /* Each agent's mark on a session's row (`mark` in src/shared/agents.ts), and the ink on it. */
+  --agent-claude: #e0906b;
+  --agent-agy: #8fb8f0;
+  --agent-codex: #b7c2cf;
+  --agent-ink: #111318;
+  /* The main area while a session's row is dragged over it: a drop opens its own window. */
+  --drop-ring: rgb(240 198 116 / 55%);
   /* The type and corners, shared with the companion (src/shared/fonts.ts): keep the two equal. */
   --font: Inter, 'Segoe UI', 'Noto Sans', system-ui, sans-serif;
   --radius: 8px;
@@ -865,6 +872,37 @@ code,
   white-space: nowrap;
 }
 
+/* The boards above this one, its title, and *Boards ▾* (BoardCrumbs). */
+.board-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.crumb {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: var(--text-2);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.crumb:hover {
+  color: var(--text);
+  background: var(--bg-3);
+}
+
+.crumb-sep {
+  color: var(--muted);
+}
+
+.boards-button {
+  flex: none;
+  white-space: nowrap;
+}
+
 /* Hidden from sight only: the buttons keep their full names for screen readers and tests. */
 @container (max-width: 860px) {
   .head-settings .head-word {
@@ -941,7 +979,7 @@ code,
 /* The last of the room: what is left of the title is a sliver of its first letter rather than
    anything to read, and the tab above names the board. */
 @container (max-width: 360px) {
-  .board-head > h2 {
+  .board-crumbs {
     display: none;
   }
 }
@@ -2766,6 +2804,42 @@ select.quiet {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The agent a session runs: its mark, on its own colour. */
+.agent-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  font: 700 9.5px/1 var(--font);
+  font-style: normal;
+  color: var(--agent-ink);
+  background: var(--agent-claude);
+}
+
+.agent-mark.agent-agy {
+  background: var(--agent-agy);
+}
+
+.agent-mark.agent-codex {
+  background: var(--agent-codex);
+}
+
+/* A session in a window of its own: a click on its row brings that window up. */
+.session-away {
+  flex: none;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* A session's row dragged over the main area, which a drop gives a window of its own. */
+.workspace.drop-session {
+  outline: 2px dashed var(--drop-ring);
+  outline-offset: -4px;
 }
 
 /* Sessions of no project (a shell from no board, `claude update`), after the projects. */

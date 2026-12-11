@@ -68,6 +68,7 @@ function SessionHead({ info }: { info: PtyInfo }) {
   return (
     <header className="session-head" onContextMenu={e => openContextMenu(e, sessionMenu(info))}>
       <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
+      <AgentMark info={info} />
       {kind && (
         <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
           {kind.glyph}
@@ -105,6 +106,23 @@ function SessionHead({ info }: { info: PtyInfo }) {
         ⋯
       </button>
     </header>
+  )
+}
+
+/** The drag data a session's row carries, which the main area takes as *Open in its own window*. */
+export const SESSION_DRAG = 'application/x-corkboard-session'
+
+/**
+ * The mark of the agent a session runs, on its own colour: none for a run or a plain shell, which
+ * run no agent.
+ */
+export function AgentMark({ info }: { info: PtyInfo }) {
+  if (info.kind === 'run' || info.kind === 'shell') return null
+  const agent = agentOf(info.agent)
+  return (
+    <i className={`agent-mark agent-${agent.id}`} role="img" aria-label={agent.name} title={agent.name}>
+      {agent.mark}
+    </i>
   )
 }
 

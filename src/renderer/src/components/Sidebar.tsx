@@ -2,18 +2,17 @@ import { closestCenter, DndContext, PointerSensor, useSensor, useSensors, type D
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
-import { sideBoards } from '@shared/project'
 import { sessionProject } from '@shared/sessions'
 import { inOrder } from '@shared/sideorder'
 import { projectTab } from '@shared/tabs'
 import type { BoardNode, ProjectNode, PtyInfo, Renumber, SyncStatus, UpdateStatus } from '@shared/types'
 import { actions, api, flatten, projectIdOf, sessionInFront, useStore } from '../state'
-import { discussPlaces } from '../menus'
-import { discussBoard, untangleCards } from '../tackle'
+import { untangleCards } from '../tackle'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
-import { sessionKind, sessionMenu, sessionState } from './SessionView'
+import { AgentMark, SESSION_DRAG, sessionKind, sessionMenu, sessionState } from './SessionView'
+import { boardMenu } from '../boardmenu'
 
 /** The menu of the side panel's own space: its header, and below the projects. */
 const panelMenu = (): MenuItem[] => [{ label: 'Add project…', onSelect: () => actions.setModal({ kind: 'addProject' }) }]
@@ -50,7 +49,6 @@ export function Sidebar() {
       </div>
       <footer className="sidebar-foot">
         <UpdateLine />
-        <ClaudeLine />
       </footer>
       <ResizeHandle />
     </aside>
@@ -140,22 +138,20 @@ function syncText(sync: SyncStatus): string {
 }
 
 /**
- * A project: one board repo, its sync state, and its boards below it. The row is the way in to its
- * main board, so that board's own row isn't repeated: its child boards and the project's other
- * top-level boards are listed under the project, and only the arrow folds them.
+ * A project: one board repo, its sync state, and the sessions opened for it below it. Its boards
+ * aren't listed: the row is the way in to its main board, whose flow holds the child boards (and
+ * the board header's *Boards* menu every one of them). The arrow folds the sessions, and only it.
  */
 function ProjectRow({ project }: { project: ProjectNode }) {
   const folded = useStore(s => s.foldedProjects.includes(project.id))
   const lastCommit = useStore(s => (s.lastCommit?.projectId === project.id ? s.lastCommit : null))
   const declined = useStore(s => s.noGuide.includes(project.id))
-  const active = useStore(s => !!project.mainBoard && s.activeTab === project.mainBoard)
-  const open = useStore(s => s.tabs.some(t => t.path === project.mainBoard))
-  const boardOrder = useStore(s => s.config?.order?.boards)
+  // In front: the project's tab is, and no session is.
+  const active = useStore(s => !!s.activeTab && projectIdOf(s.activeTab) === project.id && !sessionInFront(s))
+  const open = useStore(s => s.tabs.some(t => projectIdOf(t.path) === project.id))
+  const sessions = useStore(s => s.terminals.some(t => sessionProject(t) === project.id))
   const drag = useReorderable(project.id)
   const main = project.boards.find(b => b.path === project.mainBoard)
-  // One sibling list, in this machine's order: the main board's children and the other top-level
-  // boards, the archived ones left to their own row.
-  const listed = inOrder(live(sideBoards(project.boards, project.mainBoard)), b => b.path, boardOrder)
   const archived = flatten(project.boards).filter(b => b.archivedSelf)
   const offer = !project.guide && !declined
   const tip = [
@@ -190,7 +186,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
         onContextMenu={e => openContextMenu(e, projectMenu(project))}
       >
         {drag.handle}
-        <Twisty open={!folded} hidden={!listed.length && !archived.length && !offer && !!main} onToggle={toggle} />
+        <Twisty open={!folded} hidden={!sessions && !archived.length && !offer && !!main} onToggle={toggle} />
         <ProjectMark project={project} title={project.icon ? undefined : `Colours: ${project.theme?.name ?? 'custom'}`} />
         <span className="project-name">{project.name}</span>
         <span className="dot" aria-label={syncText(project.sync)} />
@@ -209,7 +205,6 @@ function ProjectRow({ project }: { project: ProjectNode }) {
       {!folded && (
         <div role="group">
           <SessionList project={project.id} />
-          <BoardList nodes={listed} depth={1} />
           {archived.length > 0 && <ArchivedBoards project={project} boards={archived} />}
           {/* A project added now always has its main board: only a repo emptied by hand, or made
               by an older build, has none and needs this way in. */}
@@ -269,6 +264,11 @@ function OtherSessions({ projects }: { projects: ProjectNode[] }) {
   )
 }
 
+/**
+ * A session in the side panel: its status, its agent's mark and its kind, its title, bold when a
+ * turn ended out of sight. A click brings it to the front, or brings up its own window; dragged
+ * onto the main area, it moves into a window of its own (the main area takes the drop: App).
+ */
 function SessionRow({ info }: { info: PtyInfo }) {
   const status = useStore(s => s.terminalStatus[info.id])
   const exitCode = useStore(s => s.exited[info.id])
@@ -284,7 +284,14 @@ function SessionRow({ info }: { info: PtyInfo }) {
       role="treeitem"
       className={`session-row${front ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}${away ? ' away' : ''}`}
       data-session={info.id}
-      title={[info.title, kind?.label, state.label, info.worktree ?? info.cwd].filter(Boolean).join('\n')}
+      title={[info.title, kind?.label, state.label, away ? 'In a window of its own' : 'Drag onto the main area for a window of its own', info.worktree ?? info.cwd]
+        .filter(Boolean)
+        .join('\n')}
+      draggable={!away}
+      onDragStart={e => {
+        e.dataTransfer.setData(SESSION_DRAG, info.id)
+        e.dataTransfer.effectAllowed = 'move'
+      }}
       onClick={() => actions.showSession(info.id)}
       // A middle click ends it, as one did a terminal's tab. Otherwise the press would start
       // autoscroll, and the release on Linux would paste the selection.
@@ -298,12 +305,18 @@ function SessionRow({ info }: { info: PtyInfo }) {
       onContextMenu={menu}
     >
       <i className={`term-status ${state.kind}${state.attention ? ' attention' : ''}`} role="img" aria-label={state.label} />
+      <AgentMark info={info} />
       {kind && (
         <i className={`term-kind ${info.kind}`} role="img" aria-label={kind.label}>
           {kind.glyph}
         </i>
       )}
       <span className="term-title">{info.title}</span>
+      {away && (
+        <i className="session-away" role="img" aria-label="In a window of its own" title="In a window of its own">
+          ⧉
+        </i>
+      )}
       <button
         className="icon-button small"
         aria-label="Session menu"
@@ -318,8 +331,6 @@ function SessionRow({ info }: { info: PtyInfo }) {
   )
 }
 
-/** The boards of a sibling list that aren't archived: an archived one has the *Archived boards* row. */
-const live = (nodes: BoardNode[]) => nodes.filter(n => !n.archived)
 
 /**
  * A project's archived boards, folded under one row at the end of its boards: each opens in the
@@ -489,152 +500,7 @@ function projectMenu(project: ProjectNode): MenuItem[] {
   ]
 }
 
-function boardMenu(node: BoardNode): MenuItem[] {
-  const projects = useStore.getState().projects
-  const here = projectIdOf(node.path)
-  const others = projects.filter(p => p.id !== here)
-  // The main board stays while it is the main one: the project opens there.
-  const main = projects.find(p => p.id === here)?.mainBoard === node.path
-  const mainHint = 'the main board: pick another first'
-  return [
-    { label: 'Open', onSelect: () => void actions.openBoard(node.path) },
-    { label: 'Open map', onSelect: () => void actions.openBoard(node.path, 'map') },
-    { label: 'Open table', onSelect: () => void actions.openBoard(node.path, 'table') },
-    'separator',
-    {
-      label: 'Discuss / triage',
-      hint: 'no implementing',
-      disabled: !node.cardCount,
-      items: discussPlaces(node.path, (mode, agent) => () => void discussBoard(node.path, mode, agent)),
-    },
-    'separator',
-    { label: 'New board inside…', onSelect: () => actions.setModal({ kind: 'newBoard', parent: node.path }) },
-    { label: 'Board settings…', onSelect: () => void actions.openSettings('board', { board: node.path }) },
-    { label: 'Open a terminal here', hint: 'its code repo', onSelect: () => void actions.newTerminal(node.path) },
-    { label: 'Copy key', hint: node.key, onSelect: () => actions.copy(node.key) },
-    {
-      label: 'Move to project',
-      hint: main ? mainHint : undefined,
-      disabled: !others.length || main,
-      items: others.map(p => ({
-        label: p.name,
-        onSelect: async () => {
-          const ok = await actions.confirm(
-            `Move “${node.title}” to ${p.name}?`,
-            `The board folder${node.children.length ? ' and its child boards' : ''} moves to the top of ${p.name}'s board repo, cards and ids as they are. It is committed out of this repo and into that one.`,
-            'Move board',
-          )
-          if (!ok) return
-          try {
-            const key = await api.boards.moveToProject(node.path, p.id)
-            actions.closeTab(node.path)
-            await actions.refreshTree()
-            await actions.openBoard(key)
-          } catch (error) {
-            actions.toast((error as Error).message, 'error')
-          }
-        },
-      })),
-    },
-    'separator',
-    {
-      label: 'Archive board…',
-      hint: main ? mainHint : undefined,
-      disabled: main,
-      onSelect: () => void archiveBoard(node),
-    },
-    {
-      label: 'Delete board…',
-      hint: main ? mainHint : undefined,
-      danger: true,
-      disabled: main,
-      onSelect: () => void deleteBoard(node),
-    },
-  ]
-}
-
-async function archiveBoard(node: BoardNode) {
-  const children = node.children.length ? ' Its child boards go with it.' : ''
-  const ok = await actions.confirm(
-    `Archive “${node.title}”?`,
-    `It leaves the side panel and the menus; its folder, its key and its cards stay in the board repo as they are.${children} Archived boards, under the project, opens it in the table view and restores it.`,
-    'Archive board',
-  )
-  if (ok) await actions.archiveBoard(node.path, true)
-}
-
-async function deleteBoard(node: BoardNode) {
-  if (node.cardCount || node.children.length) {
-    // A board with cards asks for its name to be typed (in the modal).
-    actions.setModal({ kind: 'deleteBoard', path: node.path })
-    return
-  }
-  const ok = await actions.confirm(`Delete “${node.title}”?`, 'Its folder is removed from the board repo.', 'Delete')
-  if (!ok) return
-  try {
-    await api.boards.remove(node.path)
-    actions.closeTab(node.path)
-  } catch (error) {
-    actions.toast((error as Error).message, 'error')
-  }
-}
-
-function TreeNode({ node, depth }: { node: BoardNode; depth: number }) {
-  const expanded = useStore(s => s.expanded.includes(node.path))
-  const active = useStore(s => s.activeTab === node.path)
-  const open = useStore(s => s.tabs.some(t => t.path === node.path))
-  const boardOrder = useStore(s => s.config?.order?.boards)
-  const drag = useReorderable(node.path)
-  const children = live(node.children)
-  const hasChildren = children.length > 0
-  const isFolder = node.listCount === 0 && hasChildren
-
-  return (
-    <div
-      role="treeitem"
-      aria-expanded={hasChildren ? expanded : undefined}
-      className={drag.dragging ? 'dragging' : undefined}
-      ref={drag.ref}
-      style={drag.style}
-    >
-      <div
-        className={`tree-row${active ? ' active' : ''}${open ? ' open' : ''}`}
-        style={{ paddingLeft: 8 + depth * 14 }}
-        onClick={() => void actions.openBoard(node.path)}
-        onContextMenu={e => openContextMenu(e, boardMenu(node))}
-        title={`${node.path.slice(node.path.indexOf(':') + 1)} (${node.key})`}
-      >
-        {drag.handle}
-        <Twisty open={expanded} hidden={!hasChildren} onToggle={() => actions.toggleExpanded(node.path)} />
-        <span className="tree-icon">{isFolder ? '▤' : '▦'}</span>
-        <span className="tree-title">{node.title}</span>
-        <span className="tree-count">{node.cardCount}</span>
-      </div>
-      {hasChildren && expanded && (
-        <div role="group">
-          <BoardList nodes={inOrder(children, b => b.path, boardOrder)} depth={depth + 1} />
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** Sibling boards, in the order they are given, reordered by their handles. */
-function BoardList({ nodes, depth }: { nodes: BoardNode[]; depth: number }) {
-  return (
-    <Reorder ids={nodes.map(n => n.path)} onReorder={ids => void actions.reorder('boards', ids)}>
-      {nodes.map(node => (
-        <TreeNode key={node.path} node={node} depth={depth} />
-      ))}
-    </Reorder>
-  )
-}
-
-/**
- * One sibling list of the side panel, reordered by its rows' handles. Each list is a drag context
- * of its own, so a board only lands among its siblings (moving it elsewhere is *Move to project*)
- * and a project among the projects.
- */
+/** The projects of the side panel, reordered by their rows' handles. */
 function Reorder({ ids, onReorder, children }: { ids: string[]; onReorder: (ids: string[]) => void; children: ReactNode }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -679,7 +545,7 @@ function useReorderable(id: string) {
   return { ref: setNodeRef, style, handle, dragging: isDragging }
 }
 
-/** The arrow that folds a project or a board's children, and nothing else: a click on it stays on it. */
+/** The arrow that folds a project's sessions, and nothing else: a click on it stays on it. */
 function Twisty({ open, hidden, onToggle }: { open: boolean; hidden?: boolean; onToggle: () => void }) {
   return (
     <button
@@ -752,21 +618,6 @@ function UpdateLine() {
           {button.label}
         </button>
       )}
-    </div>
-  )
-}
-
-/** The Claude Code the terminals run, and a button that updates it in a terminal tab. */
-function ClaudeLine() {
-  const claude = useStore(s => s.claude)
-  return (
-    <div className="foot-line" title={claude?.path ?? claude?.error}>
-      <span className="foot-text">
-        {claude ? (claude.version ? `Claude Code ${claude.version}` : 'Claude Code not found') : 'Claude Code…'}
-      </span>
-      <button className="foot-button" onClick={() => void actions.updateClaude()} title="Runs `claude update` in a terminal tab">
-        Update
-      </button>
     </div>
   )
 }
