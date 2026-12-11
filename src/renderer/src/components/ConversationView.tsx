@@ -14,10 +14,14 @@
 // among the conversation's, by time (ConversationCards.tsx): those come from the board, not the
 // transcript, and are kept from the session's start, so a view opened late shows them all.
 //
-// Seams for what comes next: the foot of the column (`ConversationFoot`) is where the composer goes,
-// with the ask's buttons on the waiting call's line (CORK-205).
+// The foot of the column is a composer (`Composer`), which types into the session's terminal: a
+// message as a bracketed paste and Enter, Esc, Shift+Tab and a leading `/` as keys
+// (src/shared/ptyinput.ts). A call waiting for a permission gets the menu's options as buttons, but
+// only once the same menu is read off the terminal's screen (src/renderer/src/screens.ts): a key is
+// never sent for a menu the view can't see. Nothing goes to a terminal whose agent isn't running
+// (its shell would take it), and a message waits while an ask's menu is on screen.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -34,9 +38,12 @@ import {
   toolVerb,
   turnRunning,
 } from '@shared/conversation'
+import { agentOf } from '@shared/agents'
 import type { IconName } from '@shared/icons'
+import { answerKey, askEvidence, type AskMenu, type AskOption, KEYS, pasteInput, readAskMenu } from '@shared/ptyinput'
 import { EventLog, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
-import type { PtyInfo } from '@shared/types'
+import type { PtyInfo, TerminalStatus } from '@shared/types'
+import { onScreen, screenRows } from '../screens'
 import { api, useStore } from '../state'
 import { MoveLine, SessionCardsBar } from './ConversationCards'
 import { DiffLines } from './DiffLines'
@@ -135,6 +142,19 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
       return next
     })
   const asking = exited ? undefined : askingTool(events, status)
+  const askingCall = asking ? events.find((e): e is ToolEvent => e.id === asking && e.t === 'tool') : undefined
+  const ask = useAsk(info.id, askingCall)
+  const running = !exited && !transcript.ended && agentRuns(status)
+  // The transcript's latest event an error (a turn's end aside): its *Try again* asks the agent to
+  // go on, once it is back at its prompt.
+  const last = events.findLast(e => e.t !== 'turn')
+  const failed = !exited && !transcript.ended && last?.t === 'error' ? last.id : undefined
+  const retry = () => {
+    const now = useStore.getState().terminalStatus[info.id]
+    if (running && (now === 'waiting' || now === 'error') && !readAskMenu(screenRows(info.id) ?? [])) {
+      api.pty.write(info.id, pasteInput(RETRY))
+    } else onTerminal()
+  }
   // The last event there was when the status turned to working (or when the transcript was first
   // read, for a turn already running then): a turn's end after it ends the line.
   const lastId = events.at(-1)?.id
@@ -188,7 +208,18 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
           )}
           {!transcript.loaded && <div className="conv-empty">Reading the conversation…</div>}
           {recent.items.map(item => (
-            <Item key={itemKey(item)} item={item} boardKey={info.boardKey} open={open} onToggle={toggle} asking={asking} onTerminal={onTerminal} />
+            <Item
+              key={itemKey(item)}
+              item={item}
+              boardKey={info.boardKey}
+              open={open}
+              onToggle={toggle}
+              asking={asking}
+              ask={ask}
+              failed={failed}
+              onRetry={retry}
+              onTerminal={onTerminal}
+            />
           ))}
           {working && (
             <div className="ev-work">
@@ -199,24 +230,172 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
           {transcript.ended && <div className="ev-note conv-ended">The session ended: this is the whole conversation</div>}
         </div>
       </div>
-      {!transcript.ended && <ConversationFoot onTerminal={onTerminal} />}
+      <Composer info={info} status={status} ended={exited || transcript.ended} onTerminal={onTerminal} />
     </div>
   )
 }
 
+/** What *Try again* says after an error: the TUI has no key of its own to retry a turn that died. */
+const RETRY = 'continue'
+
+/** The agent runs in the terminal (at its prompt, or busy), rather than the terminal being at its shell. */
+function agentRuns(status: TerminalStatus | undefined): boolean {
+  return status === 'working' || status === 'waiting' || status === 'permission' || status === 'error'
+}
+
+/** The asking call's menu, read off the terminal's screen as it changes, and how to answer it. */
+type Ask = { menu?: AskMenu; answer: (option: AskOption) => void }
+
+function useAsk(id: string, call: ToolEvent | undefined): Ask {
+  const evidence = call && askEvidence(call)
+  const [menu, setMenu] = useState<AskMenu>()
+  // The call answered from here: its buttons go at once, before the screen and the status catch up.
+  const [answered, setAnswered] = useState<string>()
+  useEffect(() => {
+    setMenu(undefined)
+    if (!call) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const read = () => {
+      timer = undefined
+      const rows = screenRows(id)
+      const next = rows && readAskMenu(rows, evidence)
+      setMenu(now => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
+    }
+    read()
+    const off = onScreen(id, () => {
+      if (!timer) timer = setTimeout(read, 60)
+    })
+    return () => {
+      off()
+      clearTimeout(timer)
+    }
+  }, [id, call?.id, evidence])
+  const answer = (option: AskOption) => {
+    // Read again now: the key goes only while the ask is open and the screen shows that option.
+    if (!call || useStore.getState().terminalStatus[id] !== 'permission') return
+    const key = answerKey(readAskMenu(screenRows(id) ?? [], evidence), option)
+    if (!key) return
+    api.pty.write(id, key)
+    setAnswered(call.id)
+  }
+  return { menu: call && answered !== call.id ? menu : undefined, answer }
+}
+
+/** What the composer's status line says, after the agent's name. */
+const STATUS_TEXT: Record<TerminalStatus, string> = {
+  working: 'working',
+  waiting: 'waiting for you',
+  permission: 'asks for a permission',
+  error: 'stopped on an error',
+  shell: 'not running',
+}
+
+/** A message typed and not sent yet, per session: kept while another view shows. */
+const drafts = new Map<string, string>()
+
 /**
- * The foot of the column, where the composer comes (CORK-205): until then, where to answer.
+ * The foot of the column: a message box that types into the session's terminal, with the agent and
+ * how it stands. Off, saying why, once the session ended or while its terminal is at its shell.
  */
-function ConversationFoot({ onTerminal }: { onTerminal: () => void }) {
+function Composer({ info, status, ended, onTerminal }: { info: PtyInfo; status: TerminalStatus | undefined; ended: boolean; onTerminal: () => void }) {
+  const agent = agentOf(info.agent)
+  const [text, setText] = useState(() => drafts.get(info.id) ?? '')
+  const [held, setHeld] = useState(false)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const runs = !ended && agentRuns(status)
+  const edit = (value: string) => {
+    setText(value)
+    setHeld(false)
+    if (value) drafts.set(info.id, value)
+    else drafts.delete(info.id)
+  }
+  const key = (data: string) => runs && api.pty.write(info.id, data)
+  const send = () => {
+    if (!runs || !text.trim()) return
+    // An ask's menu takes what is typed as its answer: the message waits until it is answered.
+    if (status === 'permission' || readAskMenu(screenRows(info.id) ?? [])) {
+      setHeld(true)
+      return
+    }
+    api.pty.write(info.id, pasteInput(text))
+    edit('')
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      send()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      key(KEYS.esc)
+    } else if (e.key === 'Tab' && e.shiftKey) {
+      e.preventDefault()
+      key(KEYS.shiftTab)
+    } else if (e.key === '/' && !text && runs) {
+      // A slash command is the TUI's own, with its menu: it goes on in the terminal.
+      e.preventDefault()
+      key('/')
+      onTerminal()
+    }
+  }
+  const placeholder = ended
+    ? 'The session ended'
+    : !runs
+      ? `${agent.name} isn't running in this terminal`
+      : status === 'permission'
+        ? 'Answer the ask above, or in the Terminal'
+        : status === 'working'
+          ? 'Type to queue a message'
+          : status === 'error'
+            ? 'Type to try again'
+            : `Reply to ${agent.name}`
   return (
-    <div className="conv-foot">
-      <div className="conv-compose">
-        To answer or say something, type in{' '}
-        <button className="link" onClick={onTerminal}>
-          the Terminal
-        </button>
-        .
-      </div>
+    <div className="composer-wrap">
+      <form
+        className={`composer${runs ? '' : ' off'}`}
+        onSubmit={e => {
+          e.preventDefault()
+          send()
+          box.current?.focus()
+        }}
+      >
+        <textarea
+          ref={box}
+          aria-label={`Message to ${agent.name}`}
+          rows={Math.min(8, text.split('\n').length)}
+          value={text}
+          placeholder={placeholder}
+          disabled={!runs}
+          onChange={e => edit(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        <div className="row">
+          <i className={`term-status ${ended ? 'exited' : runs ? status : 'shell'}`} aria-hidden />
+          <span className="who">
+            {agent.name} · {ended ? 'ended' : STATUS_TEXT[runs ? status! : 'shell']}
+          </span>
+          <span className="gap" />
+          {held ? (
+            <span className="why" role="status">
+              Answer the ask first: the message waits here.
+            </span>
+          ) : ended ? (
+            <span className="why">The session ended: nothing more goes to it.</span>
+          ) : !runs ? (
+            <span className="why">
+              What you type would go to its shell:{' '}
+              <button type="button" className="link" onClick={onTerminal}>
+                open the Terminal
+              </button>
+            </span>
+          ) : (
+            <span className="hint">Esc interrupts · / for commands · Shift+Tab for the mode</span>
+          )}
+          <button type="submit" className="send" aria-label="Send" title="Send (Enter); Shift+Enter for a new line" disabled={!runs || !text.trim()}>
+            <Icon name="arrow-up" />
+          </button>
+        </div>
+      </form>
     </div>
   )
 }
@@ -236,10 +415,14 @@ type ItemProps = {
   open: ReadonlySet<string>
   onToggle: (id: string) => void
   asking: string | undefined
+  ask: Ask
+  /** The error whose line offers *Try again*: the latest event. */
+  failed: string | undefined
+  onRetry: () => void
   onTerminal: () => void
 }
 
-function Item({ item, boardKey, open, onToggle, asking, onTerminal }: ItemProps) {
+function Item({ item, boardKey, open, onToggle, asking, ask, failed, onRetry, onTerminal }: ItemProps) {
   if (item.t === 'move') return <MoveLine move={item.move} boardKey={boardKey} />
   if (item.t === 'reads') {
     const isOpen = open.has(item.id)
@@ -278,12 +461,19 @@ function Item({ item, boardKey, open, onToggle, asking, onTerminal }: ItemProps)
         </div>
       )
     case 'tool':
-      return <Tool tool={event} open={open.has(event.id)} onToggle={onToggle} asking={asking === event.id} onTerminal={onTerminal} />
+      return (
+        <Tool tool={event} open={open.has(event.id)} onToggle={onToggle} asking={asking === event.id} ask={asking === event.id ? ask : undefined} onTerminal={onTerminal} />
+      )
     case 'error':
       return (
         <div className="ev-err" role="alert">
           <i className="term-status error" aria-hidden />
-          {event.text}
+          <span className="tx">{event.text}</span>
+          {failed === event.id && (
+            <button className="small" onClick={onRetry} title="Asks the agent to go on, or opens the Terminal when it can't be asked">
+              Try again
+            </button>
+          )}
         </div>
       )
     case 'note':
@@ -305,7 +495,9 @@ function Prompt({ id, text, full, open, onToggle }: { id: string; text: string; 
   )
 }
 
-function Tool({ tool, open, onToggle, asking, onTerminal }: { tool: ToolEvent; open: boolean; onToggle: (id: string) => void; asking: boolean; onTerminal: () => void }) {
+type ToolProps = { tool: ToolEvent; open: boolean; onToggle: (id: string) => void; asking: boolean; ask?: Ask; onTerminal: () => void }
+
+function Tool({ tool, open, onToggle, asking, ask, onTerminal }: ToolProps) {
   const opens = toolOpens(tool)
   const isOpen = open && opens
   const state = tool.pending ? (asking ? ' asking' : ' pending') : tool.ok === false ? ' failed' : ''
@@ -347,11 +539,22 @@ function Tool({ tool, open, onToggle, asking, onTerminal }: { tool: ToolEvent; o
       )}
       {asking && (
         <div className="ev-asking">
-          <i className="term-status permission" aria-hidden />
-          Waiting for your answer.{' '}
-          <button className="link" onClick={onTerminal}>
-            Answer in the terminal
-          </button>
+          <div className="h">
+            <i className="term-status permission" aria-hidden />
+            Waiting for your answer.{' '}
+            <button className="link" onClick={onTerminal}>
+              Answer in the terminal
+            </button>
+          </div>
+          {ask?.menu && (
+            <div className="opts" role="group" aria-label={ask.menu.question}>
+              {ask.menu.options.map(o => (
+                <button key={o.key} className={o.key === '1' ? 'primary' : ''} title={`${o.key}. ${o.label}`} onClick={() => ask.answer(o)}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

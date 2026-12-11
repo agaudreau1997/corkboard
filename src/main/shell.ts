@@ -44,19 +44,24 @@ const RUN_ARGS =
   'Remove-Item Env:CORKBOARD_ARGS, Env:CORKBOARD_ARGS_LEGACY; ' +
   '$a = @($j | ConvertFrom-Json | ForEach-Object { $_ }); $rest = @($a | Select-Object -Skip 1); & $a[0] @rest'
 
+/** What a Claude Code session sets for what it runs, left out when the app runs from one. */
+const SESSION_VARS = /^(CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$)/
+
 /**
  * The app's environment as the terminals inherit it, without what marks a Claude Code session.
  * When Corkboard itself runs from one (a `claude` that started `npm run dev`), it inherits
  * `CLAUDECODE` and the session's `CLAUDE_CODE_*` variables, and an interactive `claude` started with
  * them writes no transcript, so the session would have no rich view (tried with 2.1.332). Only then
- * are `CLAUDE_CODE_*` left out: set by the person themselves, without `CLAUDECODE`, they are their
- * settings (`CLAUDE_CODE_USE_BEDROCK`), and stay. What the app adds for a session comes after.
+ * are `CLAUDE_CODE_*` left out, with that session's `CLAUDE_PID` and `CLAUDE_EFFORT`, which would
+ * pass its process and its effort on to a session of its own: set by the person themselves, without
+ * `CLAUDECODE`, they are their settings (`CLAUDE_CODE_USE_BEDROCK`), and stay. What the app adds
+ * for a session comes after.
  */
 export function inheritedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const inSession = env.CLAUDECODE !== undefined
   const kept: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || key === 'CLAUDECODE' || (inSession && key.startsWith('CLAUDE_CODE_'))) continue
+    if (value === undefined || key === 'CLAUDECODE' || (inSession && SESSION_VARS.test(key))) continue
     kept[key] = value
   }
   return kept

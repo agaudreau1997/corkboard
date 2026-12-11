@@ -29,13 +29,19 @@ describe('inheritedEnv', () => {
       CLAUDECODE: '1',
       CLAUDE_CODE_ENTRYPOINT: 'cli',
       CLAUDE_CODE_SESSION_ID: 'x',
+      CLAUDE_PID: '4242',
+      CLAUDE_EFFORT: 'high',
       CLAUDE_CONFIG_DIR: '/work',
     })
     expect(env).toEqual({ PATH: '/bin', CLAUDE_CONFIG_DIR: '/work' })
   })
 
   it("keeps the person's own CLAUDE_CODE_ settings otherwise", () => {
-    expect(inheritedEnv({ PATH: '/bin', CLAUDE_CODE_USE_BEDROCK: '1' })).toEqual({ PATH: '/bin', CLAUDE_CODE_USE_BEDROCK: '1' })
+    expect(inheritedEnv({ PATH: '/bin', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_EFFORT: 'low' })).toEqual({
+      PATH: '/bin',
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_EFFORT: 'low',
+    })
   })
 
   it('still gives a session what the app adds for it', () => {

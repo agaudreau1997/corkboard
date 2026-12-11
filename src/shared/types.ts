@@ -304,6 +304,13 @@ export type TackleRequest = {
 }
 
 /**
+ * The size a terminal starts at, before its window lays it out: the pty is spawned at it, and an
+ * xterm made while hidden takes it too, so what it draws of a session never shown (read by the
+ * Conversation view) is laid out as the program drew it.
+ */
+export const TERMINAL_SIZE = { cols: 120, rows: 30 } as const
+
+/**
  * What runs in a terminal tab: a plain shell (or a command, like `claude update`), or a Claude
  * session started from cards, in the code repo (`local`), in a worktree of it, or in the cloud; or
  * the run of a board's project (`run`), started from the status bar.
