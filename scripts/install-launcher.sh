@@ -16,6 +16,7 @@ installed_appimage="$HOME/.local/lib/corkboard/Corkboard.AppImage"
 if [ "${1:-}" = "--remove" ]; then
   rm -f "$apps/corkboard.desktop" "$installed_appimage"
   for size in 16 32 48 64 128 256 512; do rm -f "$icons/${size}x${size}/apps/corkboard.png"; done
+  rm -f "$icons/symbolic/apps/corkboard-symbolic.svg"
   echo "Removed the Corkboard launcher."
   exit 0
 fi
@@ -45,6 +46,9 @@ for size in 16 32 48 64 128 256 512; do
   mkdir -p "$icons/${size}x${size}/apps"
   cp "$src" "$icons/${size}x${size}/apps/corkboard.png"
 done
+# The one-colour icon, which a panel or a themed desktop asks for as corkboard-symbolic.
+mkdir -p "$icons/symbolic/apps"
+cp "$app_dir/build/icon-symbolic.svg" "$icons/symbolic/apps/corkboard-symbolic.svg"
 {
   echo "[Desktop Entry]"
   echo "Type=Application"
