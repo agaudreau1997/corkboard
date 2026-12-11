@@ -260,14 +260,25 @@ writeFileSync(
     'const [name, ...argv] = process.argv.slice(2)',
     `appendFileSync(${JSON.stringify(agentLog)}, [name, ...argv].map(a => a + '\\0').join('') + '\\n--\\n')`,
     "if (argv[0] === '--version') { console.log(name === 'agy' ? '1.5.28' : 'codex-cli 0.176.0'); process.exit(0) }",
-    // Codex's rollout, in the local day's folder, its first line naming the folder it runs in.
+    // Codex's rollout, in the local day's folder, its first line naming the folder it runs in, then
+    // a turn in the shapes codex-cli 0.176.0 writes (tests/fixtures/codex-rollout.jsonl): the
+    // prompt, a command, the answer, the turn's end. It is the session's transcript too.
     "if (name === 'codex' && argv[0] !== 'resume') {",
     '  const d = new Date()',
     "  const p2 = n => String(n).padStart(2, '0')",
     "  const dir = nodePath.join(process.env.CODEX_HOME, 'sessions', String(d.getFullYear()), p2(d.getMonth() + 1), p2(d.getDate()))",
     '  mkdirSync(dir, { recursive: true })',
     '  const id = randomUUID()',
-    "  writeFileSync(nodePath.join(dir, `rollout-2026-12-10T18-33-59-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd: process.cwd() } }) + '\\n')",
+    "  const at = d.toISOString()",
+    "  const done = item => ({ timestamp: at, type: 'event_msg', payload: { type: 'item_completed', turn_id: 't1', item } })",
+    '  const lines = [',
+    "    { timestamp: at, type: 'session_meta', payload: { id, cwd: process.cwd() } },",
+    "    done({ type: 'UserMessage', id: 'u1', content: [{ type: 'text', text: argv.at(-1) }] }),",
+    "    done({ type: 'CommandExecution', id: 'exec-1', command: ['/bin/bash', '-lc', 'npm test'], status: 'completed', aggregated_output: 'Tests  3 passed (3)\\n', exit_code: 0 }),",
+    "    done({ type: 'AgentMessage', id: 'msg-1', content: [{ type: 'Text', text: 'The tests pass.' }] }),",
+    "    { timestamp: at, type: 'event_msg', payload: { type: 'task_complete', turn_id: 't1', duration_ms: 1200 } },",
+    '  ]',
+    "  writeFileSync(nodePath.join(dir, `rollout-2026-12-10T18-33-59-${id}.jsonl`), lines.map(l => JSON.stringify(l) + '\\n').join(''))",
     "  appendFileSync(" + JSON.stringify(agentLog) + ".replace('calls', 'tokens'), (process.env.CORKBOARD_MCP_TOKEN ?? 'none') + '\\n')",
     '}',
     "if (name === 'agy' && !argv.includes('--conversation')) {",
@@ -2500,12 +2511,22 @@ try {
       .filter(block => block.includes(`agent: ${agent}`))
       .map(block => /(?:^|\n\s*)id: ([0-9a-f-]{36})/.exec(block)?.[1])
       .find(Boolean)
+  /** Ends the tab that runs a session, by the id it knows: false when no tab knows it. */
+  const endTabOf = sessionId =>
+    page.evaluate(async id => {
+      const tab = (await window.corkboard.pty.list()).find(t => t.sessionId === id)
+      if (tab) window.corkboard.pty.kill(tab.id)
+      return !!tab
+    }, sessionId)
   const agyId = await until(() => sessionIdOf(talkId, 'agy'), 8000)
   check(!!agyId && existsSync(path.join(agyHome, 'conversations', `${agyId}.db`)), `and gets the id of the conversation agy wrote as it started (${agyId})`)
   await backToBoard()
   await page.locator(`.card[data-card="${talkId}"]`).click()
   const agyRow = page.locator('.card-modal .session', { has: page.locator('.k-agent', { hasText: 'Antigravity' }) })
   check(!!(await until(async () => (await agyRow.count()) === 1)), "the card's session row names its agent")
+  // The tab learns the id too: its row offers Show while it runs, and Resume once it has ended.
+  check(!!(await until(async () => (await agyRow.getByRole('button', { name: 'Show' }).count()) === 1)), 'its tab knows the session it runs, found once it started')
+  check(await endTabOf(agyId), 'by the same id')
   await agyRow.getByRole('button', { name: 'Resume' }).click()
   const agyResume = await until(() => agentCalls('agy')[1], 15000)
   check(agyResume?.join(' ') === `--conversation ${agyId}`, `Resume opens the conversation again in agy, with no folder either (${agyResume?.join(' ')})`)
@@ -2560,6 +2581,35 @@ try {
   await page.locator(`.card[data-card="${talkId}"]`).click()
   const codexRow = page.locator('.card-modal .session', { has: page.locator('.k-agent', { hasText: 'Codex' }) })
   check(!!(await until(async () => (await codexRow.count()) === 1)), 'its session row names Codex')
+  // Its rollout is its conversation, read by the id the tab learned once Codex started.
+  const codexTab = await until(async () => (await page.evaluate(() => window.corkboard.pty.list())).find(t => t.sessionId === codexId))
+  check(codexTab?.agent === 'codex', `its tab knows the session it runs (${codexTab?.sessionId})`)
+  const rolloutOf = id => {
+    const walk = (dir, depth) =>
+      (existsSync(dir) ? readdirSync(dir) : []).flatMap(n => (depth ? walk(path.join(dir, n), depth - 1) : n.endsWith(`-${id}.jsonl`) ? [path.join(dir, n)] : []))
+    return walk(path.join(scratch, 'codex-home', 'sessions'), 3)[0]
+  }
+  const codexWatched = await page.evaluate(async id => {
+    window.__codexTranscript = []
+    window.__codexTranscriptOff = window.corkboard.on.transcript(update => update.sessionId === id && window.__codexTranscript.push(update))
+    return window.corkboard.transcript.watch(id, 'codex')
+  }, codexId)
+  check(
+    shapes(codexWatched?.events ?? []) === 'prompt tool:npm test:true text turn' && codexWatched.events[0].full?.startsWith(`Let's discuss card ${talkId}`),
+    `the window gets a Codex session's conversation from its rollout (${shapes(codexWatched?.events ?? [])})`,
+  )
+  appendFileSync(
+    rolloutOf(codexId),
+    JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'u2', content: [{ type: 'text', text: 'And the e2e?' }] } } }) + '\n',
+  )
+  const codexHeard = () => page.evaluate(() => window.__codexTranscript.flatMap(u => u.events))
+  check(!!(await until(async () => (await codexHeard()).length >= 1)), 'and what Codex writes next')
+  check(shapes(await codexHeard()) === 'user', `only that (${shapes(await codexHeard())})`)
+  await page.evaluate(id => {
+    window.__codexTranscriptOff()
+    return window.corkboard.transcript.unwatch(id)
+  }, codexId)
+  check(await endTabOf(codexId), 'its tab ends')
   await codexRow.getByRole('button', { name: 'Resume' }).click()
   const codexResume = await until(() => agentCalls('codex')[1], 15000)
   check(codexResume?.[0] === 'resume' && codexResume.at(-1) === codexId && codexResume.some(a => a.startsWith('mcp_servers.corkboard.url=')), `Resume runs codex resume <id>, with the server again (${codexResume?.join(' ').slice(0, 80)})`)

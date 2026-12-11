@@ -3,7 +3,7 @@
 // a long session, and what the tab's status adds (a turn running, a call waiting for an answer).
 
 import { describe, expect, it } from 'vitest'
-import { ANTIGRAVITY, CLAUDE_CODE } from '../src/shared/agents'
+import { ANTIGRAVITY, CLAUDE_CODE, CODEX } from '../src/shared/agents'
 import {
   askingTool,
   conversationItems,
@@ -30,10 +30,14 @@ describe('which sessions have a conversation', () => {
     expect(hasConversation({ kind: 'shell', sessionId: 's1' }, CLAUDE_CODE)).toBe(false)
     expect(hasConversation({ kind: 'run', sessionId: 's1' }, CLAUDE_CODE)).toBe(false)
     expect(hasConversation({ kind: 'local', sessionId: 's1' }, ANTIGRAVITY)).toBe(false)
+    // Codex keeps one too, once its tab has learnt the session's id.
+    expect(hasConversation({ kind: 'local', sessionId: 's1' }, CODEX)).toBe(true)
+    expect(hasConversation({ kind: 'local' }, CODEX)).toBe(false)
   })
 
   it("names the rich view among the agent's capabilities, struck when it keeps no transcript", () => {
     expect(richViewCapability(CLAUDE_CODE)).toEqual({ key: 'transcript', label: 'Rich view', on: true })
+    expect(richViewCapability(CODEX).on).toBe(true)
     expect(richViewCapability(ANTIGRAVITY)).toEqual({ key: 'transcript', label: 'No rich view', on: false })
   })
 })

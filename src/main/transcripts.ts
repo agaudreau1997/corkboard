@@ -6,7 +6,9 @@
 // `~/.claude` (or `CLAUDE_CONFIG_DIR` as the app was given it) for the personal account, the work
 // folder for a work project's sessions. A session started before the setting changed may be in
 // either, and a session id is unique, so both are looked in. The file may not exist yet (Claude
-// Code writes it with the first prompt), so the tail looks for it until it appears.
+// Code writes it with the first prompt), so the tail looks for it until it appears. Codex's
+// rollout is under `~/.codex` (or `CODEX_HOME`), in a folder per day; its session's id is the one
+// the app read off that same file once Codex started (src/main/sessionfind.ts), so it is there.
 //
 // One tail per session, started when the first window asks for it and stopped when the last one
 // lets go (or closes), or when the session's tab ends. It reads from where it stopped, never the
@@ -15,7 +17,8 @@
 // (`EventLog`, capped): a window that comes late gets those, with how many came before.
 //
 // Test seam: `CORKBOARD_TRANSCRIPTS_DIR` is the one folder looked in, in place of every account's
-// (the end-to-end test's stand-in `claude` writes a transcript there).
+// (the end-to-end test's stand-in `claude` writes a transcript there). An agent with no accounts
+// has one folder, and its own variable for it is the seam (`CODEX_HOME`, for Codex's stand-in).
 
 import { promises as fs, watch, type FSWatcher } from 'node:fs'
 import os from 'node:os'
@@ -34,7 +37,8 @@ const READ_BYTES = 1 << 20
 /**
  * The folders an agent's transcripts are in, in each account's folder: the personal one first,
  * then the work one (`workDir`, for an agent whose account is that folder's). The test seam's
- * folder alone when it is set.
+ * folder alone when it is set, for an agent with accounts: one without has a single folder, whose
+ * own variable is its seam (`CODEX_HOME`, whose rollouts the app reads a session's id from too).
  */
 export function transcriptDirs(
   agent: AgentDefinition,
@@ -44,7 +48,7 @@ export function transcriptDirs(
 ): string[] {
   const source = agent.transcript
   if (!source) return []
-  if (env.CORKBOARD_TRANSCRIPTS_DIR) return [env.CORKBOARD_TRANSCRIPTS_DIR]
+  if (env.CORKBOARD_TRANSCRIPTS_DIR && agent.account) return [env.CORKBOARD_TRANSCRIPTS_DIR]
   const homes = [env[source.home.envVar] || path.join(home, source.home.dir)]
   if (workDir?.trim() && agent.account?.configVar === source.home.envVar) homes.push(workDir.trim())
   return [...new Set(homes.map(h => path.join(h, source.folder)))]

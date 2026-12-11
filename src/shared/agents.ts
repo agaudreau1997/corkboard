@@ -10,6 +10,7 @@
 // the main process, keyed by the agent's id.
 
 import { claudeTranscriptParser } from './claudetranscript'
+import { codexTranscriptParser } from './codextranscript'
 import type { TranscriptSource } from './transcript'
 import type { AppConfig, TerminalStatus } from './types'
 
@@ -238,7 +239,8 @@ function codexMcp(mcp?: SessionMcp): string[] {
  * the token, which the session's environment gets), so the user's `config.toml` is never written.
  * It can't be given a session id or a name: it writes `sessions/<y>/<m>/<d>/rollout-…-<uuid>.jsonl`
  * as it starts, whose first line names the folder it runs in, which the app watches for
- * (src/main/sessionfind.ts). Its title is a braille spinner while it works, the folder's name (and
+ * (src/main/sessionfind.ts); the same rollout is the session's transcript for the rich view
+ * (src/shared/codextranscript.ts). Its title is a braille spinner while it works, the folder's name (and
  * the thread's) once it waits, and empty once it quits. Its config folder is `CODEX_HOME`, not
  * wired to a work account yet; it asks its own trust question for the folder it starts in, has a
  * `--cloud` of its own that isn't offered, and reads `AGENTS.md`.
@@ -261,6 +263,15 @@ export const CODEX: AgentDefinition = {
   },
   headless: prompt => ['exec', prompt],
   instructions: 'AGENTS.md',
+  // The rollout is the session's transcript: `<CODEX_HOME>/sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl`,
+  // the id being the one the app found it by.
+  transcript: {
+    home: { dir: '.codex', envVar: 'CODEX_HOME' },
+    folder: 'sessions',
+    depth: 3,
+    isFile: (name, sessionId) => name.startsWith('rollout-') && name.endsWith(`-${sessionId}.jsonl`),
+    parser: codexTranscriptParser,
+  },
 }
 
 export const AGENTS: AgentDefinition[] = [CLAUDE_CODE, ANTIGRAVITY, CODEX]

@@ -222,10 +222,9 @@ describe('LineSplitter', () => {
 })
 
 describe('the transcript capability', () => {
-  it("is Claude Code's alone for now, a file named after the session in a project's folder", () => {
-    expect(AGENTS.filter(a => a.transcript)).toEqual([CLAUDE_CODE])
+  it("is Claude Code's and Codex's, and Claude Code's is a file named after the session in a project's folder", () => {
+    expect(AGENTS.filter(a => a.transcript)).toEqual([CLAUDE_CODE, CODEX])
     expect(ANTIGRAVITY.transcript).toBeUndefined()
-    expect(CODEX.transcript).toBeUndefined()
     const source = CLAUDE_CODE.transcript!
     expect(source).toMatchObject({ home: { dir: '.claude', envVar: 'CLAUDE_CONFIG_DIR' }, folder: 'projects', depth: 1 })
     expect(source.isFile('abc.jsonl', 'abc')).toBe(true)

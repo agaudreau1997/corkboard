@@ -178,7 +178,9 @@ export async function tackle(
     const info = ptys.create({ title: name, cwd: startDir, command, env, cardIds: ids, kind: req.mode, worktree: worktreeDir, boardKey, sessionId, ...tabAgent })
     opened.push(info)
     await recordSession(store, req.boardPath, group, ref)
-    if (finder && known) watchForFoundSession(store, req.boardPath, ids, started, finder, known, startDir)
+    if (finder && known) {
+      watchForFoundSession(store, req.boardPath, ids, started, finder, known, startDir, found => ptys.identify(info.id, found))
+    }
 
     if (cloud) {
       // `claude --cloud` prints the new session's claude.ai/code URL; keep it on the cards.
@@ -512,7 +514,8 @@ const FOUND_WATCH_MS = 10 * 60_000
 /**
  * An agent that takes no session id up front writes its session's file once it has started (its
  * definition's `sessionId: 'found'`): poll for it and put the id on the cards, which then offer a
- * resume. It gives up after a while: a session that never got going has nothing to resume.
+ * resume, and on its tab (`onFound`), whose conversation is read by it. It gives up after a while:
+ * a session that never got going has nothing to resume.
  */
 function watchForFoundSession(
   store: BoardStore,
@@ -522,6 +525,7 @@ function watchForFoundSession(
   finder: SessionFinder,
   known: Set<string>,
   cwd: string,
+  onFound: (sessionId: string) => void,
 ): void {
   const since = Date.parse(started)
   const timer = setInterval(async () => {
@@ -529,6 +533,7 @@ function watchForFoundSession(
     const found = await finder.find(known, cwd).catch(() => undefined)
     if (!found || !watchers.has(timer) || !claim(found)) return
     stopWatch(timer)
+    onFound(found)
     const board = store.board(boardPath)
     for (const id of ids) {
       const card = board.cards.find(c => c.id === id)

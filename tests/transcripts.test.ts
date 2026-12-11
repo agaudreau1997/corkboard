@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ANTIGRAVITY, CLAUDE_CODE } from '../src/shared/agents'
+import { ANTIGRAVITY, CLAUDE_CODE, CODEX } from '../src/shared/agents'
 import type { TranscriptSource, TranscriptUpdate } from '../src/shared/transcript'
 import { findTranscript, TranscriptTails, transcriptDirs } from '../src/main/transcripts'
 
@@ -41,6 +41,45 @@ describe('transcriptDirs', () => {
   it('looks in the test seam alone when it is set, and nowhere for an agent with no transcript', () => {
     expect(transcriptDirs(CLAUDE_CODE, '/work', { CORKBOARD_TRANSCRIPTS_DIR: '/t' }, '/home/me')).toEqual(['/t'])
     expect(transcriptDirs(ANTIGRAVITY, '/work', {}, '/home/me')).toEqual([])
+  })
+
+  it("looks in Codex's one folder, CODEX_HOME's when set, with no work account and no seam but that", () => {
+    const j = path.join
+    expect(transcriptDirs(CODEX, '/work', {}, j('/home', 'me'))).toEqual([j('/home', 'me', '.codex', 'sessions')])
+    expect(transcriptDirs(CODEX, '/work', { CODEX_HOME: '/c', CORKBOARD_TRANSCRIPTS_DIR: '/t' }, '/home/me')).toEqual([j('/c', 'sessions')])
+  })
+})
+
+describe("the tail of a Codex session's rollout", () => {
+  let dir: string
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('finds it by the id the app read off it, in its day folder, and reads it as it grows', async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'corkboard-codex-tail-'))
+    const sessions = path.join(dir, 'sessions')
+    const id = '01a26349-d36e-79f1-a3da-a090038aead3'
+    const day = path.join(sessions, '2026', '12', '10')
+    mkdirSync(day, { recursive: true })
+    // A file of the same day whose name ends in the id, without being that session's: not this one.
+    writeFileSync(path.join(day, `rollout-2026-12-10T23-00-00-0${id}.jsonl`), '')
+    const file = path.join(day, `rollout-2026-12-10T23-08-32-${id}.jsonl`)
+    const line = (item: Record<string, unknown>) =>
+      JSON.stringify({ timestamp: '2026-12-11T04:08:33.727Z', ordinal: 1, type: 'event_msg', payload: { type: 'item_completed', item } }) + '\n'
+    writeFileSync(file, JSON.stringify({ timestamp: '2026-12-11T04:08:33.005Z', ordinal: 0, type: 'session_meta', payload: { id, cwd: '/code' } }) + '\n')
+    expect(await findTranscript([sessions], CODEX.transcript!, id)).toBe(file)
+
+    const sent: TranscriptUpdate[] = []
+    const tails = new TranscriptTails<string>({ send: (_to, update) => sent.push(update), pollMs: 20 })
+    try {
+      const first = await tails.watch('w', { sessionId: id, source: CODEX.transcript!, dirs: transcriptDirs(CODEX, undefined, { CODEX_HOME: dir }) })
+      expect(first.events).toEqual([])
+      appendFileSync(file, line({ type: 'UserMessage', id: 'u1', content: [{ type: 'text', text: 'Run the tests' }] }))
+      appendFileSync(file, line({ type: 'CommandExecution', id: 'e1', command: ['/bin/bash', '-lc', 'npm test'], status: 'completed', aggregated_output: 'ok\n', exit_code: 0 }))
+      await until(() => sent.flatMap(u => u.events).length === 2)
+      expect(sent.flatMap(u => u.events).map(e => (e.t === 'tool' ? `${e.title} ${e.ok}` : e.t))).toEqual(['prompt', 'npm test true'])
+    } finally {
+      tails.stopAll()
+    }
   })
 })
 
