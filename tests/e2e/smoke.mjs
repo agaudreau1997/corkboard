@@ -2333,6 +2333,54 @@ try {
   check(!!coverBox && coverBox.h <= 140 && Math.abs(coverBox.width - coverBox.card) <= 2, `the card's face shows it across its top, at most 140 px tall (${JSON.stringify(coverBox)})`)
   check(!!(await until(async () => (await page.locator('.card-modal .cm-cover img').count()) === 1)), 'and the card modal, as a banner')
   await shot('04b-card-cover')
+
+  // ---- the lightbox: a card's images whole, over the window, stepped through in their order ----
+  // The description names the pasted image, the one not pulled yet, then the dropped one (the cover).
+  const lightbox = page.locator('.lightbox')
+  const lbState = () =>
+    lightbox
+      .evaluate(el => {
+        const img = el.querySelector('.lb-stage img')
+        return {
+          name: el.querySelector('.lb-name')?.textContent,
+          count: el.querySelector('.lb-count')?.textContent,
+          w: img?.naturalWidth ?? 0,
+          fits: !img || (img.getBoundingClientRect().width <= innerWidth && img.getBoundingClientRect().height <= innerHeight),
+          missing: !!el.querySelector('.lb-missing'),
+        }
+      })
+      .catch(() => null)
+  const lbShows = (name, count) => until(async () => {
+    const s = await lbState()
+    return s && s.name === name && s.count === count && (s.missing || s.w > 0) ? s : null
+  })
+  const baseName = src => src.split('/').at(-1)
+  await page.locator('.card-modal .markdown img.zoomable').first().click()
+  const lbFirst = await lbShows(baseName(pastedImage), '1 of 3')
+  check(!!lbFirst && lbFirst.fits, `a click on an image of the description opens it in the lightbox, with its name and 1 of 3 (${JSON.stringify(lbFirst ?? (await lbState()))})`)
+  check((await page.locator('.card-modal .body-input').count()) === 0, 'and leaves the description unedited')
+  await page.keyboard.press('ArrowRight')
+  check(!!(await lbShows('not-pulled-yet.png', '2 of 3'))?.missing, '→ steps to the next image, one not here yet saying so')
+  await page.keyboard.press('ArrowRight')
+  const lbThird = await lbShows(baseName(droppedImage), '3 of 3')
+  check(!!lbThird && lbThird.fits, `and to the third, the big one fitted to the window (${JSON.stringify(lbThird ?? (await lbState()))})`)
+  // Past its fade in, so the picture shows it at rest.
+  await page.waitForTimeout(250)
+  await shot('04c-lightbox')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => (await lightbox.count()) === 0)) && (await page.locator('.card-modal').count()) === 1, 'Escape closes the lightbox, and the card stays open')
+  await page.locator('.card-modal .cm-cover').click()
+  check(!!(await lbShows(baseName(droppedImage), '3 of 3')), 'a click on the cover banner opens the cover, at its place among the images')
+  await lightbox.getByRole('button', { name: 'Next image' }).click()
+  check(!!(await lbShows(baseName(pastedImage), '1 of 3')), 'the next button steps on, from the last round to the first')
+  await lightbox.locator('.lb-stage').click({ position: { x: 4, y: 4 } })
+  check(!!(await until(async () => (await lightbox.count()) === 0)) && (await page.locator('.card-modal').count()) === 1, 'a click on the scrim closes it, the card still open')
+  await page.locator('.card-modal').getByRole('button', { name: `Open ${pastedImage}` }).click()
+  check(!!(await lbShows(baseName(pastedImage), '1 of 3')), "a cover's magnifier in the picker opens that image")
+  await lightbox.getByRole('button', { name: 'Close the image' }).click()
+  check(!!(await until(async () => (await lightbox.count()) === 0)), '× closes it')
+  check(readFileSync(imageCardFile, 'utf8').includes(`\ncover: ${droppedImage}\n`), 'and the magnifier left the cover as it was')
+
   await page.locator('.card-modal .covers').getByRole('button', { name: 'None' }).click()
   check(!!(await until(() => !readFileSync(imageCardFile, 'utf8').includes('cover:'))) && (await until(async () => (await faceCover.count()) === 0)), 'None takes the cover off the card and its face')
   // A card with no image in its description still has Cover: Add an image picks a file, saved

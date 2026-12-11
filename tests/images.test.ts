@@ -3,9 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  cardGallery,
   cardImageOf,
   cardImages,
   imageMarkdown,
+  imageName,
   imagePath,
   imageUrl,
   insertAt,
@@ -36,6 +38,25 @@ describe('card image paths', () => {
       '![](MB-12/3f2a.png) ![](MB-12/notes.txt) [not an image](MB-12/b.png)',
     ].join('\n')
     expect(cardImages(body)).toEqual(['MB-12/3f2a.png', 'MB-12/with space.jpg'])
+  })
+
+  it("lists a card's images for the lightbox: the description's in order, then a cover it lacks", () => {
+    const body = 'Two ![](MB-12/b.png) shots ![](MB-12/a.png) and ![](MB-12/b.png) again'
+    expect(cardGallery(body)).toEqual(['MB-12/b.png', 'MB-12/a.png'])
+    // A cover the description names keeps its place there; one it doesn't comes last.
+    expect(cardGallery(body, 'MB-12/a.png')).toEqual(['MB-12/b.png', 'MB-12/a.png'])
+    expect(cardGallery(body, 'MB-12/cover.jpg')).toEqual(['MB-12/b.png', 'MB-12/a.png', 'MB-12/cover.jpg'])
+    expect(cardGallery('', 'MB-12/cover.jpg')).toEqual(['MB-12/cover.jpg'])
+    expect(cardGallery('No images')).toEqual([])
+    // A cover that is no path in the repo has nothing to show.
+    expect(cardGallery('', 'https://example.com/x.png')).toEqual([])
+  })
+
+  it('names an image by its file', () => {
+    expect(imageName('MB-12/3f2a.png')).toBe('3f2a.png')
+    expect(imageName('MB-12/a%20b.png?x=1')).toBe('a b.png')
+    expect(imageName('../../cards/MB-3/a.png')).toBe('a.png')
+    expect(imageName('MB-12/100%.png')).toBe('100%.png')
   })
 
   it('writes the Markdown for a saved image, bracketing a path with spaces', () => {
