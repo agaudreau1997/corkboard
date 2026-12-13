@@ -1,7 +1,7 @@
 // Paints the window in the colours of the project in front: the theme's tokens go on the root
 // element over the stylesheet's own, and come off again when another project (or none) is in front.
-// In the Agents mode the project in front is that of the session filling the main area, so its
-// conversation and its changes wear the colours its terminal does, not those of the board last seen;
+// With a session in front, the project in front is that session's, so its conversation and its
+// changes wear the colours its terminal does, not those of the board last seen;
 // a session of no project (a shell opened with no board) shows the app's own.
 // The terminals are not painted from here: each wears its own project's colours (SessionView).
 //
@@ -54,8 +54,8 @@ function paint(theme: ProjectTheme | null | undefined): void {
 }
 
 /**
- * The theme on screen: the one being edited in the settings, else that of the session in front
- * (the Agents mode) or the board in front, or of `projectId` when given (a pop-out terminal's).
+ * The theme on screen: the one being edited in the settings, else that of the session or the board
+ * in front, or of `projectId` when given (a pop-out terminal's).
  */
 export function useProjectTheme(projectId?: string): void {
   const previewing = useStore(s => !!s.themePreview)

@@ -4,7 +4,20 @@ import { patchMeta } from '@shared/boardmeta'
 import { isUnder, movedPath, rekeyRecord } from '@shared/boardmove'
 import { applyLayoutChange, layoutChange } from '@shared/layout'
 import { emptyHistory, step, visit, type Place } from '@shared/navhistory'
-import { agentInFront, agentTabs, closeTabAction, frontAfterClose, modeAfterTabs, modeAtStart, otherMode, savedMode, type Mode } from '@shared/agenttabs'
+import {
+  afterClose,
+  agentInFront,
+  agentTabs,
+  closeTabAction,
+  modeAfterTabs,
+  modeAtStart,
+  otherMode,
+  reorderWithin,
+  savedMode,
+  tabRows,
+  type Mode,
+  type TabRow,
+} from '@shared/agenttabs'
 import { linkSelection, pruneSelection, selectionUnder, selectRange as withRange, unlinkSelection } from '@shared/selection'
 import { inOrder, reordered } from '@shared/sideorder'
 import { nextWaiting, needsYou, sessionsByProject } from '@shared/sessions'
@@ -92,14 +105,15 @@ export type ViewMode = 'board' | 'map' | 'table'
 export type Tab = { path: string; view: ViewMode }
 
 type UiPrefs = {
-  /** Which tabs the tab bar shows: the projects' (Boards) or the sessions' (Agents). */
+  /** What fills the main area, and so which tab of the bar is lit: a board's, or a session's. */
   mode: Mode
+  /** The projects' tabs, one each: the board each shows, and its view. */
   tabs: Tab[]
-  /** The Boards mode's tab in front. */
+  /** The board's tab in front: the one lit while a board fills the main area. */
   activeTab: string | null
   /**
-   * The Agents mode's tab in front: the session last brought to the front. Sessions end with the
-   * app, so after a restart it names none, and the Agents bar shows the latest one opened.
+   * The session's tab in front: the session last brought to the front. Sessions end with the app,
+   * so after a restart it names none, and the latest one opened stands in for it.
    */
   activeTerminal: string | null
   /** The view each board was last shown in, for when it comes back into a tab. */
@@ -188,7 +202,7 @@ export type State = UiPrefs & {
    * brings their tab back.
    */
   hiddenSessions: string[]
-  /** The Agents bar's tabs as last dragged into an order, by session id; the rest follow as opened. */
+  /** The sessions' tabs as last dragged into an order, by session id; the rest follow as opened. */
   sessionOrder: string[]
   /** Sessions in windows of their own: still listed and counted here, drawn there. */
   poppedOut: string[]
@@ -335,8 +349,8 @@ useStore.subscribe(state => {
   }
 })
 
-// The last tab leaving the Agents bar takes the main window back to its boards: an empty Agents
-// mode is a dead end (modeAfterTabs).
+// The last session's tab leaving the bar takes the main window back to its board: a session in
+// front with none to show is a dead end (modeAfterTabs).
 useStore.subscribe((now, before) => {
   if (POPOUT || PROJECT || now.mode !== 'agents') return
   const mode = modeAfterTabs(now.mode, sessionTabs(before).length, sessionTabs(now).length)
@@ -369,7 +383,7 @@ function midTurn(status: TerminalStatus | undefined): boolean {
 
 /**
  * The tabs and the tab in front once `path` is shown in its project's tab (`showBoard`), in `view`
- * when given. A board shown switches to the Boards mode.
+ * when given. A board shown takes the main area from a session.
  */
 function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'activeTab' | 'mode'> {
   // An archived board is only ever shown in the table view, the way in to what is archived.
@@ -378,31 +392,46 @@ function shown(s: State, path: string, view?: ViewMode): Pick<State, 'tabs' | 'a
   return { tabs, activeTab: path, mode: 'boards' }
 }
 
-/** A session brought to the front: the Agents mode, its tab in front (back in the bar if it was hidden). */
+/** A session brought to the front: it fills the main area, its tab lit (back in the bar if it was hidden). */
 function fronted(s: State, id: string): Partial<State> {
   return { mode: 'agents', activeTerminal: id, hiddenSessions: s.hiddenSessions.filter(t => t !== id) }
 }
 
 type TabsOf = Pick<State, 'terminals' | 'sessionOrder' | 'hiddenSessions' | 'poppedOut'>
 
-/** The sessions with a tab in the Agents bar, in its order (`agentTabs`). */
+/** The sessions with a tab in the bar, in its order (`agentTabs`). */
 export function sessionTabs(s: TabsOf): string[] {
   return agentTabs(s.terminals, s.sessionOrder, s.hiddenSessions, s.poppedOut)
 }
 
-/** The Agents bar's tab in front, whatever the mode: the one it had, else its latest. */
+/** The tab bar's rows of sessions (`tabRows`): a row per project, in the side panel's order. */
+export function sessionRows(s: TabsOf & Pick<State, 'projects' | 'config'>): TabRow[] {
+  const known = new Map(s.terminals.map(t => [t.id, t]))
+  const inBar = sessionTabs(s).flatMap(id => known.get(id) ?? [])
+  const projects = inOrder(s.projects, p => p.id, s.config?.order?.projects).map(p => p.id)
+  return tabRows(inBar, projects)
+}
+
+/** The session's tab in front, whether or not a session fills the main area: the one that was, else the latest. */
 export function agentTabInFront(s: TabsOf & Pick<State, 'activeTerminal'>): string | null {
   return agentInFront(sessionTabs(s), s.activeTerminal)
 }
 
-/** The session filling the main area, if one does: the Agents mode's tab in front. */
+/** The session filling the main area, if one does: the session's tab in front, while it is lit. */
 export function sessionInFront(s: TabsOf & Pick<State, 'mode' | 'activeTerminal'>): string | null {
   return s.mode === 'agents' ? agentTabInFront(s) : null
 }
 
-/** The Agents bar's tab in front once `id` leaves it (closed, hidden, popped out). */
-function frontWithout(s: State, id: string): string | null {
-  return frontAfterClose(sessionTabs(s), id, agentTabInFront(s))
+/**
+ * What is in front once the session `id` leaves the bar (closed, hidden, popped out): the tab
+ * beside it on its row, and after the row's last one its project's board (`afterClose`). The board
+ * takes the main area only from the session itself: with a board in front already, that one stays.
+ */
+function frontWithout(s: State, id: string): Pick<State, 'activeTerminal'> & Partial<Pick<State, 'mode' | 'activeTab'>> {
+  const next = afterClose(sessionRows(s), id, agentTabInFront(s), project => !!projectTab(s.tabs, project))
+  const tab = next.board ? projectTab(s.tabs, next.board) : undefined
+  if (!tab || s.mode !== 'agents') return { activeTerminal: next.session }
+  return { activeTerminal: null, mode: 'boards', activeTab: tab.path }
 }
 
 /** The sessions in the side panel's order: by project, in this machine's order, then the rest. */
@@ -584,7 +613,7 @@ export const actions = {
     await actions.afterProjectsLoaded()
     // A main window loaded again while projects were out (a reload) leaves their tabs out.
     for (const place of await api.windows.projects()) actions.projectLeft(place.project)
-    // Sessions don't outlive the app: left in Agents, it starts on its boards unless one is there.
+    // Sessions don't outlive the app: left on a session, it starts on its board unless one is there.
     set(s => ({ mode: modeAtStart(s.mode, sessionTabs(s).length) }))
   },
 
@@ -825,8 +854,8 @@ export const actions = {
   },
 
   /**
-   * Brings a session to the front of the main area, in the Agents mode, its tab back in the bar if
-   * it was closed; one in a window of its own has that window brought up instead.
+   * Brings a session to the front of the main area, its tab lit, back in the bar if it was closed;
+   * one in a window of its own has that window brought up instead.
    */
   showSession(id: string) {
     const s = get()
@@ -845,14 +874,14 @@ export const actions = {
     if (next) actions.showSession(next)
   },
 
-  /** The toggle, and Ctrl+`: to the other mode (or `mode`), on the tab it had in front. */
-  setMode(mode?: Mode) {
-    set(s => ({ mode: mode ?? otherMode(s.mode) }))
+  /** Ctrl+`: from the board in front to the session shown last, and back (`otherMode`). */
+  switchFront() {
+    set(s => ({ mode: otherMode(s.mode, sessionTabs(s).length) }))
   },
 
-  /** Puts the Agents bar's tabs in the order of `ids` (a tab dragged along the bar). */
+  /** Puts a row's sessions' tabs in the order of `ids` (a tab dragged along its row). */
   reorderSessionTabs(ids: string[]) {
-    set({ sessionOrder: ids })
+    set(s => ({ sessionOrder: reorderWithin(sessionTabs(s), ids) }))
   },
 
   /**
@@ -868,17 +897,23 @@ export const actions = {
     else actions.hideSession(id)
   },
 
-  /** Takes a session's tab out of the Agents bar; the session runs on, listed in the side panel. */
+  /** Takes a session's tab out of the bar; the session runs on, listed in the side panel. */
   hideSession(id: string) {
     set(s => ({
-      activeTerminal: frontWithout(s, id),
+      ...frontWithout(s, id),
       hiddenSessions: s.hiddenSessions.includes(id) ? s.hiddenSessions : [...s.hiddenSessions, id],
     }))
   },
 
-  /** Puts the project tabs in the order of `paths` (a tab dragged along the bar). */
+  /**
+   * Puts the project tabs named in the order of `paths` (a tab dragged along the last row, which
+   * holds only the projects with no session): the others keep their places.
+   */
   reorderTabs(paths: string[]) {
-    set(s => ({ tabs: inOrder(s.tabs, t => t.path, paths) }))
+    set(s => {
+      const all = s.tabs.map(t => t.path)
+      return { tabs: inOrder(s.tabs, t => t.path, reorderWithin(all, paths)) }
+    })
   },
 
   setView(path: string, view: ViewMode) {
@@ -1452,17 +1487,6 @@ export const actions = {
     await api.pty.create({ title: 'shell', boardPath })
   },
 
-  /**
-   * The Agents bar's **+**: a blank terminal in the code folder of the project in front, the
-   * session in front's in Agents, else the Boards tab's.
-   */
-  async newTerminalInFront() {
-    const s = get()
-    const front = agentTabInFront(s)
-    const board = s.terminals.find(t => t.id === front)?.boardKey
-    await actions.newTerminal((s.mode === 'agents' && board) || s.activeTab || s.projects[0]?.mainBoard || undefined)
-  },
-
   /** Closes a terminal from its tab, asking first when closing would stop something running in it. */
   async requestCloseTerminal(id: string) {
     const s = get()
@@ -1481,7 +1505,7 @@ export const actions = {
     actions.closeTerminal(id)
   },
 
-  /** Ends a session at once; when its tab was in front, the one beside it takes its place. */
+  /** Ends a session at once; when its tab was in front, the one beside it takes its place (`frontWithout`). */
   closeTerminal(id: string) {
     api.pty.kill(id)
     set(s => {
@@ -1495,7 +1519,7 @@ export const actions = {
         attention: s.attention.filter(t => t !== id),
         hiddenSessions: s.hiddenSessions.filter(t => t !== id),
         sessionOrder: s.sessionOrder.filter(t => t !== id),
-        activeTerminal: frontWithout(s, id),
+        ...frontWithout(s, id),
       }
     })
     ptyBuffers.delete(id)
@@ -1514,8 +1538,8 @@ export const actions = {
     set(s => ({
       poppedOut: s.poppedOut.includes(id) ? s.poppedOut : [...s.poppedOut, id],
       attention: s.attention.filter(t => t !== id),
-      // It leaves the Agents bar: the tab beside it comes to the front.
-      activeTerminal: frontWithout(s, id),
+      // It leaves the bar: the tab beside it comes to the front.
+      ...frontWithout(s, id),
     }))
     void api.pty.popOut(info)
   },

@@ -804,30 +804,82 @@ code,
   min-height: 0;
 }
 
+/* The tab bar: a stack of rows, one per project with a session (its board's tab, then its
+   sessions'), then the other projects' tabs together on the last. The rows' first tabs share the
+   first column, so every row's sessions start at the same place; it takes what its widest tab
+   asks for, up to a share of the bar that leaves the sessions the rest. With more rows than
+   half the window holds, the bar scrolls rather than push the board out of it. */
 .tabbar {
-  display: flex;
-  gap: 8px;
-  padding: 6px 8px 0;
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   background: var(--bg-2);
   border-bottom: 1px solid var(--line);
-  overflow: hidden;
+  overflow: hidden auto;
+  max-height: 50vh;
   flex: none;
+}
+
+.tab-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  column-gap: 8px;
+  padding: 6px 8px 0;
+  min-width: 0;
   min-height: 37px;
 }
 
-/* *Boards | Agents*, at the bar's left end, level with the tabs whichever mode is in front. */
-.mode-switch {
-  flex: none;
-  align-self: flex-start;
-  margin-top: 2px;
+.tab-row + .tab-row {
+  border-top: 1px solid var(--line);
 }
 
-.mode-switch button {
-  padding: 2px 10px;
-  font-size: 12px;
+/* The last row, of the projects with no session: their tabs in a line across both columns. */
+.tab-row.projects {
+  display: flex;
+  gap: 8px;
 }
 
-/* The tabs of the mode in front: they scroll sideways, the switch, the + and the count stay put. */
+/* A row's first button, its project's board: a long board title is cut short, not the sessions. */
+.tab-head {
+  display: flex;
+  min-width: 0;
+}
+
+.tab-head .tab {
+  min-width: 0;
+}
+
+.tab-head .tab-project {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A project with sessions and no tab here (closed, or in a window of its own): its name alone. */
+.tab.closed {
+  padding-right: 12px;
+}
+
+/* In place of a board, over the sessions of no project. */
+.tab-row-label {
+  align-self: center;
+  padding: 0 4px 4px 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* A row's sessions, its + and, on the last row, the count of those waiting. */
+.tab-row-tabs {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The tabs of a row: they scroll sideways, the board before them, the + and the count stay put. */
 .tab-strip {
   display: flex;
   gap: 2px;
@@ -845,7 +897,7 @@ code,
   border: none;
 }
 
-/* A project's tab and a session's look alike: the mode is the only thing that changes. */
+/* A project's tab and a session's look alike: the one that is lit fills the main area. */
 .tab,
 .agent-tab {
   display: flex;
@@ -889,7 +941,7 @@ code,
   color: var(--muted);
 }
 
-/* The Agents bar's **+**: a new blank terminal. */
+/* A row's **+**: a new blank terminal in its project's code folder. */
 .agent-new {
   flex: none;
   align-self: center;

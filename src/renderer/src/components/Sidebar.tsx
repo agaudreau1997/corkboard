@@ -181,7 +181,7 @@ function ProjectRow({ project }: { project: ProjectNode }) {
   const folded = useStore(s => s.foldedProjects.includes(project.id)) && hasSessions
   const lastCommit = useStore(s => (s.lastCommit?.projectId === project.id ? s.lastCommit : null))
   const declined = useStore(s => s.noGuide.includes(project.id))
-  // In front: the project's tab is, in Boards.
+  // In front: the project's tab is lit, a board of it filling the main area.
   const active = useStore(s => s.mode === 'boards' && !!s.activeTab && projectIdOf(s.activeTab) === project.id)
   const open = useStore(s => s.tabs.some(t => projectIdOf(t.path) === project.id))
   const away = useStore(s => !!s.projectsOut[project.id])
@@ -262,8 +262,8 @@ function ProjectRow({ project }: { project: ProjectNode }) {
 }
 
 /**
- * A project's sessions, in the order they were opened, in both modes: a session whose tab was
- * closed while a program ran in it is still here. A click brings one to the front, in Agents.
+ * A project's sessions, in the order they were opened: a session whose tab was closed while a
+ * program ran in it is still here. A click brings one to the front.
  */
 function SessionList({ project }: { project: string }) {
   const all = useStore(s => s.terminals)
@@ -304,8 +304,8 @@ function OtherSessions({ projects }: { projects: ProjectNode[] }) {
 
 /**
  * A session in the side panel: its status, its agent's mark and its kind, its title, bold when a
- * turn ended out of sight. A click brings it to the front in Agents (its tab back, if it was
- * closed), or brings up its own window; a middle click ends it, asking first while a program runs
+ * turn ended out of sight. A click brings it to the front (its tab back, if it was closed), or
+ * brings up its own window; a middle click ends it, asking first while a program runs
  * in it; dragged onto the main area, it moves into a window of its own (the main area takes the
  * drop: App).
  */
