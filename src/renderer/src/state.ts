@@ -1179,11 +1179,16 @@ export const actions = {
     if (info && get().changes?.id === info.id) set({ changes: { id: info.id, data } })
   },
 
-  /** Follows a board's code repos in the status bar (null: none shown). */
+  /**
+   * Follows a board's code repos in the status bar (null: none shown). Asked again for the board
+   * it follows (its repos changed), it keeps what the bar shows until the answer. Only the latest
+   * call's answer is kept: main answers an overtaken one with nothing, which may come last.
+   */
   async watchRepo(path: string | null) {
-    set({ repo: path ? { path, statuses: get().repo?.path === path ? (get().repo?.statuses ?? []) : [] } : null })
+    const ticket = ++repoTicket
+    if ((get().repo?.path ?? null) !== path) set({ repo: path ? { path, statuses: [] } : null })
     const statuses = await api.git.watchRepo(path).catch(() => [])
-    if (path && get().repo?.path === path) set(s => ({ repo: { ...s.repo!, statuses } }))
+    if (path && ticket === repoTicket && get().repo?.path === path) set(s => ({ repo: { ...s.repo!, statuses } }))
   },
 
   /** Pushes a code repo's branch (by its name on the board), once the person agrees to where it goes. */
@@ -1737,6 +1742,9 @@ function flushDeltas(): void {
   // archive and its count; every board's changes come here, loaded or not.
   for (const project of new Set(deltas.map(d => projectIdOf(d.path)))) void actions.loadArchive(project)
 }
+
+/** The latest `watchRepo` asked for: only its answer is kept. */
+let repoTicket = 0
 
 /** Per project, the latest `loadArchive` asked for: only its answer is kept. */
 const archiveTickets = new Map<string, number>()

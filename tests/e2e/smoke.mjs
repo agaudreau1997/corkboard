@@ -5039,6 +5039,15 @@ try {
   mkdirSync(engineRepo)
   execFileSync('git', ['init', '-q', '-b', 'master'], { cwd: engineRepo })
   execFileSync('git', ['-c', 'user.email=e@x', '-c', 'user.name=E', 'commit', '-q', '--allow-empty', '-m', `Louder drills in the engine\n\nCard: ${COMMITTED}`], { cwd: engineRepo })
+  // The engine's first status takes a while, as a big tree's does when the disk reads its files
+  // for the first time: git asks this stand-in for a file system monitor before it answers, and
+  // the stand-in takes its time, once.
+  const slowStatus = path.join(scratch, 'slow-status.sh')
+  const wasSlow = path.join(scratch, 'slow-status-done')
+  const inShell = file => file.split(path.sep).join('/')
+  writeFileSync(slowStatus, `#!/bin/sh\nif [ ! -f "${inShell(wasSlow)}" ]; then : > "${inShell(wasSlow)}"; sleep 2; fi\n`)
+  chmodSync(slowStatus, 0o755)
+  execFileSync('git', ['config', 'core.fsmonitor', `'${inShell(slowStatus)}'`], { cwd: engineRepo })
   await showMain()
   await page.getByRole('tab', { name: 'Board', exact: true }).click().catch(() => {})
   await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
@@ -5056,15 +5065,27 @@ try {
   await settingsSection('run')
   await dialog.getByLabel('Command in engine').fill(mainMeta.run.command)
   await shot('22-several-repos-settings')
+  const repoNames = () => repoPanel.locator('.repo-name').allTextContents()
   await dialog.getByRole('button', { name: 'Save' }).click()
+  // What the bar shows from the save until both repos have answered.
+  const boxesMeanwhile = []
+  const bothBoxes = await until(async () => {
+    const now = (await repoNames()).join()
+    if (boxesMeanwhile.at(-1) !== now) boxesMeanwhile.push(now)
+    return now === 'game,engine'
+  }, 15000)
   await until(async () => (await appDialogs().count()) === 0)
   const savedMeta = JSON.parse(readFileSync(path.join(root, MAIN.path, 'board.json'), 'utf8'))
   check(
     savedMeta.codeRepo === codeRepo && JSON.stringify(savedMeta.repos?.map(r => [r.name, r.path])) === JSON.stringify([['game', codeRepo], ['engine', engineRepo]]),
     `board.json names both repos, the main one also as codeRepo (${JSON.stringify(savedMeta.repos)})`,
   )
-  const repoNames = () => repoPanel.locator('.repo-name').allTextContents()
-  check(!!(await until(async () => (await repoNames()).join() === 'game,engine')), `the status bar has a box per repo, named (${(await repoNames()).join()})`)
+  check(!!bothBoxes, `the status bar has a box per repo, named (${(await repoNames()).join()})`)
+  check(
+    !boxesMeanwhile.includes('') && boxesMeanwhile.includes('game'),
+    `it kept a box while the engine's slow first status was read, the game's not waiting for it (${boxesMeanwhile.join(' → ')})`,
+  )
+  execFileSync('git', ['config', '--unset', 'core.fsmonitor'], { cwd: engineRepo })
   check((await repoPanel.getByRole('group', { name: 'engine', exact: true }).locator('.repo-branch').textContent()) === 'master', "each box shows its own repo's branch")
   const edges = await repoPanel.locator('.repo-box').evaluateAll(els => els.map(el => getComputedStyle(el, '::before').backgroundColor))
   check(new Set(edges).size === 2, `each with a colour edge of its own, from its name (${edges.join(' / ')})`)

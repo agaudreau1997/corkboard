@@ -1,7 +1,8 @@
 // The status bar's git: the status it reads, and push and pull against a scratch bare remote.
 
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -57,7 +58,9 @@ describe('push and pull', () => {
 
   // A watch stopped mid-read can leave a `git status` running in the folder for a moment, and
   // Windows refuses to remove a folder a process still has open (EPERM): try again until it ends.
-  afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+  // Not `rmSync`: it gives up on Windows's "access denied" at once, and would hold up the loop
+  // that closes the watch's own handles on the folder.
+  afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
   it('a missing folder or one that is not a repo has no status', async () => {
     expect(await repoStatus(path.join(dir, 'nowhere'))).toBeNull()
@@ -136,10 +139,101 @@ describe('push and pull', () => {
         { name: 'game', branch: 'main' },
         { name: 'engine', branch: 'master' },
       ])
+      // What a slow machine sent ahead of that answer (one repo before the other) is not the commit.
+      seen.length = 0
       commit(engine, 'Engine fix')
       const end = Date.now() + 5000
       while (!seen.length && Date.now() < end) await new Promise(r => setTimeout(r, 50))
       expect(seen.at(-1)?.map(s => s.name)).toEqual(['game', 'engine'])
+    } finally {
+      watch.stop()
+    }
+  })
+
+  it('a repo slow to answer does not hold the others back, and joins them when it has', async () => {
+    const code = path.join(dir, 'code')
+    run(dir, 'init', '-q', '-b', 'master', 'engine')
+    const engine = path.join(dir, 'engine')
+    commit(engine, 'Engine')
+    // The engine's status, as a big tree's read for the first time: it answers when told to.
+    let answerEngine = () => {}
+    const engineRead = new Promise<void>(resolve => (answerEngine = resolve))
+    const status: typeof repoStatus = async (repo, name) => {
+      if (name === 'engine') await engineRead
+      return repoStatus(repo, name)
+    }
+    const seen: string[][] = []
+    const watch = new CodeRepoWatch((_key, statuses) => seen.push(statuses.map(s => s.name)), Infinity, 50, { earlyMs: 20, status })
+    try {
+      const answer = watch.watch('p:board', [
+        { name: 'game', path: code },
+        { name: 'engine', path: engine },
+      ])
+      const end = Date.now() + 5000
+      while (!seen.length && Date.now() < end) await new Promise(r => setTimeout(r, 20))
+      expect(seen).toEqual([['game']])
+      answerEngine()
+      expect((await answer).map(s => s.name)).toEqual(['game', 'engine'])
+      // Sent on its own that once: what the watch may have sent since (a file read wakes it on
+      // Windows) has them both.
+      expect(seen.filter(names => names.join() === 'game')).toHaveLength(1)
+    } finally {
+      answerEngine()
+      watch.stop()
+    }
+  })
+
+  it('a watch replaced while a repo of its is slow sends no more for it', async () => {
+    const code = path.join(dir, 'code')
+    // Two repos that answer when told to, beside one that answers at once.
+    const told: Record<string, () => void> = {}
+    const reads: Record<string, Promise<void>> = {
+      slow: new Promise(resolve => (told.slow = resolve)),
+      slower: new Promise(resolve => (told.slower = resolve)),
+    }
+    const status: typeof repoStatus = async (repo, name) => {
+      await reads[name ?? '']
+      return repoStatus(repo, name)
+    }
+    const seen: string[] = []
+    const sent = (key: string, statuses: RepoStatus[]) => seen.push(`${key}: ${statuses.map(s => s.name).join()}`)
+    const watch = new CodeRepoWatch(sent, Infinity, 50, { earlyMs: 0, status })
+    try {
+      const first = watch.watch(
+        'p:board',
+        ['slow', 'slower', 'code'].map(name => ({ name, path: code })),
+      )
+      const end = Date.now() + 5000
+      while (!seen.length && Date.now() < end) await new Promise(r => setTimeout(r, 20))
+      expect(seen).toEqual(['p:board: code'])
+      // Another board comes in front before the first one's repos have all answered.
+      expect((await watch.watch('p:other', [{ name: 'code', path: code }])).map(s => s.name)).toEqual(['code'])
+      told.slow()
+      told.slower()
+      expect(await first).toEqual([])
+      expect(seen.filter(s => s.startsWith('p:board'))).toEqual(['p:board: code'])
+    } finally {
+      told.slow()
+      told.slower()
+      watch.stop()
+    }
+  })
+
+  it('asked twice at once for the same repos, it still watches them', async () => {
+    const code = path.join(dir, 'code')
+    const seen: RepoStatus[][] = []
+    const watch = new CodeRepoWatch((_key, statuses) => seen.push(statuses), Infinity, 50)
+    try {
+      const repos = [{ name: 'code', path: code }]
+      const [first, second] = await Promise.all([watch.watch('p:board', repos), watch.watch('p:board', repos)])
+      // The first, overtaken, answers nothing; the second answers, and its watch is in place.
+      expect(first).toEqual([])
+      expect(second).toMatchObject([{ name: 'code', branch: 'main' }])
+      commit(code, 'Second')
+      const moved = () => seen.some(statuses => statuses[0] && statuses[0].head !== second[0].head)
+      const end = Date.now() + 5000
+      while (!moved() && Date.now() < end) await new Promise(r => setTimeout(r, 50))
+      expect(moved()).toBe(true)
     } finally {
       watch.stop()
     }

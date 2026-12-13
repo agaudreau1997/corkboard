@@ -6,9 +6,10 @@
 // - one box per code repo of that board, each with a colour edge taken from its name, its name,
 //   branch, how far it is ahead of (↑) and behind (↓) its upstream, and how many files are changed
 //   (or *clean*). The main process watches the repos, so a commit made in a terminal shows at once.
-//   Push, Pull and Run sit joined at the box's end, so it is plain which repo they act on; Run is
-//   Stop and Restart while that repo's run goes, and each repo's run is its own, so a game and its
-//   engine run side by side. Push asks first; Pull only fast-forwards.
+//   A repo slow to answer (a big tree, read for the first time) gets its box once it has, and the
+//   others don't wait for it. Push, Pull and Run sit joined at the box's end, so it is plain which
+//   repo they act on; Run is Stop and Restart while that repo's run goes, and each repo's run is
+//   its own, so a game and its engine run side by side. Push asks first; Pull only fast-forwards.
 // - the board repo's sync, only while it runs (once it has run a while) or once it stopped
 //   (useSyncNotice): syncing it is the app's job, so while all is well it says nothing. Stopped,
 //   it says what happened, with *Look* (a shell in the board repo, where `git status` tells the
@@ -41,7 +42,7 @@ function ProjectStatus({ path }: { path: string }) {
   const busy = useStore(s => (s.repo?.path === path ? s.repo.busy : undefined))
   const project = useStore(s => s.projects.find(p => p.id === projectIdOf(path)))
   const notice = useSyncNotice(project?.sync)
-  // Watched again when the board's repos change (a path set in its settings).
+  // Watched again when the board's repos change (a path set in its settings, a repo added).
   const watched = JSON.stringify(repos?.map(r => [r.name, r.path]) ?? [])
 
   useEffect(() => {
@@ -49,10 +50,13 @@ function ProjectStatus({ path }: { path: string }) {
     if (!loaded) void actions.loadBoard(path).catch(() => {})
   }, [path, loaded])
 
+  // The watch doesn't end between one set of repos and the next: the bar keeps its boxes until
+  // the new ones answer, and a big repo read for the first time takes its time.
   useEffect(() => {
     void actions.watchRepo(path)
-    return () => void actions.watchRepo(null)
   }, [path, watched])
+  // The watch ends with the bar: another board in front, or none.
+  useEffect(() => () => void actions.watchRepo(null), [path])
 
   if (!statuses?.length && !notice) return null
   return (

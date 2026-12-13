@@ -226,6 +226,10 @@ export function diverged(status: Pick<RepoStatus, 'branch' | 'upstream' | 'ahead
  * minutes) keeps *behind* meaningful; one that fails (offline, a credential the helper lacks) is
  * not tried again in the background, where it could only fail quietly or prompt.
  *
+ * A repo can be slow to answer: a big tree's first status, its files not read since the machine
+ * started, takes many seconds on a spinning disk. The others don't wait for it: past `earlyMs`,
+ * those that answered are sent on their own, and the slow one joins them when it has.
+ *
  * A session's Changes view follows its folders with one of its own (`workTree`): that one also
  * watches the folders its tracked files are in, since an edit touches no git file, and tells of
  * every change (`onChange`), not only one to the statuses: a file edited twice changes no count.
@@ -246,10 +250,21 @@ export class CodeRepoWatch {
     private onStatus: (key: string, statuses: RepoStatus[]) => void,
     private fetchEveryMs = 5 * 60_000,
     private debounceMs = 250,
-    private options: { workTree?: boolean; onChange?: (key: string) => void } = {},
+    private options: {
+      workTree?: boolean
+      onChange?: (key: string) => void
+      /** How long the first statuses wait for a slow repo before those that answered are sent. */
+      earlyMs?: number
+      /** Reads a repo's status: `repoStatus`, unless a test stands in for it. */
+      status?: typeof repoStatus
+    } = {},
   ) {}
 
-  /** Watches a board's code repos (none: stops watching); answers where those that are git repos stand. */
+  /**
+   * Watches a board's code repos (none: stops watching); answers where those that are git repos
+   * stand. A call overtaken by a later one answers nothing: the later one's answer is the one to
+   * keep.
+   */
   async watch(key: string | null, repos: WatchedRepo[]): Promise<RepoStatus[]> {
     const generation = ++this.generation
     if (!key || !repos.length) {
@@ -258,10 +273,13 @@ export class CodeRepoWatch {
     }
     if (JSON.stringify(repos) !== JSON.stringify(this.repos)) {
       this.stop()
-      this.repos = repos
       const dirs = (await Promise.all(repos.map(r => gitDirs(r.path)))).flat()
       if (this.options.workTree) dirs.push(...(await Promise.all(repos.map(r => workTreeDirs(r.path)))).flat())
       if (generation !== this.generation) return []
+      // Named as watched only now that their watches are made: a call for the same repos that
+      // came meanwhile then makes its own, rather than count on those of the call it overtook,
+      // which has just returned without making any.
+      this.repos = repos
       for (const [dir, recursive] of dirs) {
         try {
           // A worktree's root holds `.git`, which git's own writes would wake for nothing.
@@ -274,7 +292,8 @@ export class CodeRepoWatch {
       }
     }
     this.key = key
-    const statuses = await statusesOf(repos)
+    const early = (known: RepoStatus[]) => generation === this.generation && this.onStatus(key, known)
+    const statuses = await statusesOf(repos, this.options.status, { afterMs: this.options.earlyMs ?? EARLY_MS, tell: early })
     if (generation !== this.generation) return []
     this.last = JSON.stringify(statuses)
     this.fetchIfStale()
@@ -305,7 +324,7 @@ export class CodeRepoWatch {
     const { key, repos } = this
     if (!key || !repos.length) return
     this.options.onChange?.(key)
-    const statuses = await statusesOf(repos)
+    const statuses = await statusesOf(repos, this.options.status)
     if (key !== this.key || repos !== this.repos) return
     const text = JSON.stringify(statuses)
     if (text === this.last) return
@@ -331,10 +350,42 @@ export class CodeRepoWatch {
 /** A code repo the panel follows: its name on the board and its folder here. */
 export type WatchedRepo = { name: string; path: string }
 
-/** Where the repos that are git repos stand, in their order. */
-async function statusesOf(repos: WatchedRepo[]): Promise<RepoStatus[]> {
-  const statuses = await Promise.all(repos.map(r => repoStatus(r.path, r.name).catch(() => null)))
-  return statuses.filter((s): s is RepoStatus => !!s)
+/** How long a board's first statuses wait for a slow repo before the others are sent without it. */
+const EARLY_MS = 300
+
+/**
+ * Where the repos that are git repos stand, in their order. With `early`, a repo slow to answer
+ * doesn't hold the others back: once `afterMs` have passed, `tell` hears of those that answered,
+ * and again as each of the rest does, but for the last, whose answer completes what is returned.
+ */
+async function statusesOf(
+  repos: WatchedRepo[],
+  read = repoStatus,
+  early?: { afterMs: number; tell: (known: RepoStatus[]) => void },
+): Promise<RepoStatus[]> {
+  const found: (RepoStatus | null)[] = []
+  const known = () => repos.flatMap((_, i) => found[i] ?? [])
+  let waiting = repos.length
+  let late = false
+  const tell = () => {
+    const statuses = known()
+    if (waiting && statuses.length) early?.tell(statuses)
+  }
+  const timer =
+    early &&
+    setTimeout(() => {
+      late = true
+      tell()
+    }, early.afterMs)
+  await Promise.all(
+    repos.map(async (r, i) => {
+      found[i] = await read(r.path, r.name).catch(() => null)
+      waiting--
+      if (late) tell()
+    }),
+  )
+  clearTimeout(timer)
+  return known()
 }
 
 /** The most working-tree folders a watch follows in one repo. */
