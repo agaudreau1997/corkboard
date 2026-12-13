@@ -1,130 +1,186 @@
-// The tab bar, in one of two modes switched at its left end (and by Ctrl+`): *Boards*, one tab per
-// project, showing the project's board opened last; and *Agents*, one tab per running session, the
-// session filling the main area. Each mode keeps its own tab in front (`activeTab`,
-// `activeTerminal`), so a switch lands back where that mode was left; a session is never shown
-// inside a project's tab. Every running session has a tab, in the order opened unless dragged into
-// another; closing one hides it while a program runs in it (the side panel brings it back), and
-// ends an idle shell (`closeTabAction`). The Agents bar ends with **+**, a blank terminal in the
-// project in front's code folder. At the bar's end in both modes, *n waiting for you* counts the
-// sessions waiting for the person and shows the next one, in Agents. A tab dragged out onto the
-// main area moves its project, or its session, into a window of its own; its tab leaves the bar
-// until that window closes.
+// The tab bar: a stack of rows, so a project's board and its sessions are one click apart and every
+// session is in sight whichever one is in front. Each project with a session in the bar has a row
+// of its own: its board's tab first, then a tab per session of it, then **+**, a blank terminal in
+// its code folder. The sessions of no project (a shell opened from no board, `claude update`)
+// share a row under those. The projects with no session need no row: their tabs sit together on
+// the last one. The rows follow the side panel's order of projects (`sessionRows`), and their
+// first tabs share a column, so every row's sessions start at the same place.
+//
+// The tab that is lit fills the main area, a board or a session, and only one is: Ctrl+` goes
+// between the board and the session shown last (`activeTab`, `activeTerminal`). Every running
+// session has a tab, in the order opened unless dragged along its row; closing one hides it while a
+// program runs in it (the side panel brings it back), and ends an idle shell (`closeTabAction`). At
+// the end of the last row, *n waiting for you* counts the sessions waiting for the person and shows
+// the next one. A tab dragged out onto the main area moves its project, or its session, into a
+// window of its own; a session's tab leaves the bar until that window closes, and a project's
+// board is then a click on its row's first button away (or on its row in the side panel).
 
-import { useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import type { TabRow } from '@shared/agenttabs'
 import { foldName, nameTooltip } from '@shared/sessioncards'
-import type { PtyInfo } from '@shared/types'
-import { actions, findNode, projectIdOf, sessionInFront, sessionTabs, useStore, waitingSessions, type Tab } from '../state'
+import { projectTab } from '@shared/tabs'
+import type { ProjectNode, PtyInfo } from '@shared/types'
+import { actions, findNode, projectIdOf, sessionInFront, sessionRows, useStore, waitingSessions, type Tab } from '../state'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
-import { AgentMark, sessionKind, sessionMenu, sessionState, useTerminalProject } from './SessionView'
+import { AgentMark, sessionKind, sessionMenu, sessionState } from './SessionView'
 import { projectMenu } from './Sidebar'
 import { TabStrip, useTabDrag } from './TabStrip'
 
+/** The main area, which takes a tab dragged out of the bar. */
+const workspace = () => document.querySelector<HTMLElement>('.workspace')
+
+/** Says while a project's tab is dragged over the main area, for it to show where the drop lands. */
+const overWorkspace = (over: boolean) => useStore.getState().tabDragOut !== over && useStore.setState({ tabDragOut: over })
+
 export function TabBar() {
-  const mode = useStore(s => s.mode)
+  // As text, so the bar is drawn again only when a row changes.
+  const key = useStore(s => JSON.stringify(sessionRows(s)))
+  const rows = useMemo(() => JSON.parse(key) as TabRow[], [key])
+  const tabs = useStore(s => s.tabs)
+  const rest = tabs.filter(t => !rows.some(r => r.project === projectIdOf(t.path)))
+  // With every project's tab on a row of its own, the bar ends on the last of those; an empty bar
+  // keeps its one row, and its height.
+  const lastRow = rest.length > 0 || !rows.length
   return (
-    <div className={`tabbar mode-${mode}`}>
-      <ModeSwitch />
-      {mode === 'boards' ? <BoardTabs /> : <AgentTabs />}
+    <div className="tabbar">
+      {rows.map((row, i) => (
+        <SessionsRow key={row.project ?? ''} row={row} last={!lastRow && i === rows.length - 1} />
+      ))}
+      {lastRow && <ProjectsRow tabs={rest} />}
+    </div>
+  )
+}
+
+/**
+ * A row of sessions: a project's, with its board first, its sessions' tabs and **+**; or that of
+ * the sessions of no project, under a label. `last` ends it with *n waiting for you*.
+ */
+function SessionsRow({ row, last }: { row: TabRow; last: boolean }) {
+  const project = useStore(s => s.projects.find(p => p.id === row.project))
+  const tab = useStore(s => (row.project ? projectTab(s.tabs, row.project) : undefined))
+  const lit = useStore(s => s.mode === 'boards' && !!tab && s.activeTab === tab.path)
+  const terminals = useStore(s => s.terminals)
+  const front = useStore(sessionInFront)
+  const head = useRef<HTMLDivElement>(null)
+  const strip = useRef<HTMLDivElement>(null)
+  const name = project?.name ?? 'Other sessions'
+  return (
+    <div className={`tab-row${project ? '' : ' other'}`} role="group" aria-label={name} data-project={project?.id}>
+      <div className="tab-head" role={project ? 'tablist' : undefined} aria-label={project ? `${name}: board` : undefined} ref={head}>
+        {tab ? (
+          // A strip of one: it has nowhere to go along the bar, but still drags out to a window.
+          <TabStrip
+            ids={[tab.path]}
+            bar={head}
+            onReorder={() => {}}
+            outside={workspace}
+            onOverOutside={overWorkspace}
+            onDropOut={path => actions.popOutProject(projectIdOf(path))}
+          >
+            <ProjectTab tab={tab} active={lit} />
+          </TabStrip>
+        ) : project ? (
+          <BoardButton project={project} />
+        ) : (
+          <span className="tab-row-label">{name}</span>
+        )}
+      </div>
+      <div className="tab-row-tabs">
+        <div className="tab-strip" role="tablist" aria-label={project ? `${name}: sessions` : name} ref={strip}>
+          <TabStrip
+            ids={row.sessions}
+            bar={strip}
+            onReorder={actions.reorderSessionTabs}
+            outside={workspace}
+            onDropOut={id => actions.popOutTerminal(id)}
+          >
+            {row.sessions.map(id => {
+              const info = terminals.find(t => t.id === id)
+              return info ? <SessionTab key={id} info={info} active={id === front} /> : null
+            })}
+          </TabStrip>
+        </div>
+        {project && (
+          <button
+            className="agent-new"
+            aria-label={`New terminal in ${name}`}
+            title={`A new terminal, in the code folder of ${name}`}
+            // The code repo of the board in the project's tab, else the main board's.
+            onClick={() => void actions.newTerminal(tab?.path ?? project.mainBoard)}
+          >
+            <Icon name="plus" />
+          </button>
+        )}
+        {last && <WaitingForYou />}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The last row: the tabs of the projects with no session in the bar, dragged sideways among
+ * themselves, then *n waiting for you*.
+ */
+function ProjectsRow({ tabs }: { tabs: Tab[] }) {
+  const front = useStore(s => (s.mode === 'boards' ? s.activeTab : null))
+  const strip = useRef<HTMLDivElement>(null)
+  return (
+    <div className="tab-row projects">
+      <div className="tab-strip" role="tablist" aria-label="Projects" ref={strip}>
+        <TabStrip
+          ids={tabs.map(t => t.path)}
+          bar={strip}
+          onReorder={actions.reorderTabs}
+          outside={workspace}
+          onOverOutside={overWorkspace}
+          onDropOut={path => actions.popOutProject(projectIdOf(path))}
+        >
+          {tabs.map(tab => (
+            <ProjectTab key={tab.path} tab={tab} active={tab.path === front} />
+          ))}
+        </TabStrip>
+      </div>
       <WaitingForYou />
     </div>
   )
 }
 
-/** *Boards | Agents*: which tabs the bar shows, and so what fills the main area. */
-function ModeSwitch() {
-  const mode = useStore(s => s.mode)
-  return (
-    <div className="segmented mode-switch" role="radiogroup" aria-label="Tabs" title="Ctrl+` switches">
-      <button role="radio" aria-checked={mode === 'boards'} className={mode === 'boards' ? 'on' : ''} onClick={() => actions.setMode('boards')}>
-        Boards
-      </button>
-      <button role="radio" aria-checked={mode === 'agents'} className={mode === 'agents' ? 'on' : ''} onClick={() => actions.setMode('agents')}>
-        Agents
-      </button>
-    </div>
-  )
-}
-
-/** The Boards mode's tabs: one per project here. */
-function BoardTabs() {
-  const tabs = useStore(s => s.tabs)
-  const activeTab = useStore(s => s.activeTab)
-  const bar = useRef<HTMLDivElement>(null)
-  return (
-    <div className="tab-strip" role="tablist" aria-label="Projects" ref={bar}>
-      <TabStrip
-        ids={tabs.map(t => t.path)}
-        bar={bar}
-        onReorder={actions.reorderTabs}
-        outside={() => document.querySelector<HTMLElement>('.workspace')}
-        onOverOutside={over => useStore.getState().tabDragOut !== over && useStore.setState({ tabDragOut: over })}
-        onDropOut={path => actions.popOutProject(projectIdOf(path))}
-      >
-        {tabs.map(tab => (
-          <ProjectTab key={tab.path} tab={tab} active={tab.path === activeTab} />
-        ))}
-      </TabStrip>
-    </div>
-  )
-}
-
-/** The Agents mode's tabs: one per running session not hidden nor in a window of its own, then **+**. */
-function AgentTabs() {
-  const ids = useStore(s => sessionTabs(s).join('\n'))
-  const terminals = useStore(s => s.terminals)
-  const front = useStore(sessionInFront)
-  const bar = useRef<HTMLDivElement>(null)
-  const tabs = ids ? ids.split('\n') : []
-  return (
-    <>
-      <div className="tab-strip" role="tablist" aria-label="Sessions" ref={bar}>
-        <TabStrip
-          ids={tabs}
-          bar={bar}
-          onReorder={actions.reorderSessionTabs}
-          outside={() => document.querySelector<HTMLElement>('.workspace')}
-          onDropOut={id => actions.popOutTerminal(id)}
-        >
-          {tabs.map(id => {
-            const info = terminals.find(t => t.id === id)
-            return info ? <SessionTab key={id} info={info} active={id === front} /> : null
-          })}
-        </TabStrip>
-      </div>
-      <button
-        className="agent-new"
-        aria-label="New terminal"
-        title="A new terminal, in the code folder of the project in front"
-        onClick={() => void actions.newTerminalInFront()}
-      >
-        <Icon name="plus" />
-      </button>
-    </>
-  )
-}
-
-/** A session's tab: its project's mark, its status, its agent and kind, its title folded short. */
+/** A session's tab: its status, its agent and kind, its title folded short. Its row names its project. */
 function SessionTab({ info, active }: { info: PtyInfo; active: boolean }) {
   const status = useStore(s => s.terminalStatus[info.id])
   const exitCode = useStore(s => s.exited[info.id])
   const attention = useStore(s => s.attention.includes(info.id))
-  const project = useTerminalProject(info.boardKey)
   const drag = useTabDrag(info.id)
   const state = sessionState(status, exitCode, attention)
   const kind = sessionKind(info)
   const menu: MenuItem[] = [{ label: 'Close the tab', onSelect: () => void actions.closeSessionTab(info.id) }, 'separator', ...sessionMenu(info)]
+  // Brought to the front (started, picked in the side panel, next in line), its tab comes into
+  // sight: a row with more tabs than fit scrolls, and the lit one may be past either end. Only its
+  // own strip is scrolled, sideways.
+  const tab = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const strip = tab.current?.parentElement
+    if (!active || !tab.current || !strip) return
+    const own = tab.current.getBoundingClientRect()
+    const box = strip.getBoundingClientRect()
+    if (own.left < box.left) strip.scrollLeft -= box.left - own.left
+    else if (own.right > box.right) strip.scrollLeft += own.right - box.right
+  }, [active])
   return (
     <div
-      ref={drag.ref}
+      ref={node => {
+        tab.current = node
+        drag.ref(node)
+      }}
       style={drag.style}
       {...drag.listeners}
       role="tab"
       aria-selected={active}
       className={`agent-tab${active ? ' active' : ''}${exitCode !== undefined ? ' exited' : ''}${state.kind === 'finished' || state.attention ? ' attention' : ''}`}
       data-session={info.id}
-      title={[nameTooltip(info.title, info.cardIds), project?.name, kind?.label, state.label].filter(Boolean).join('\n')}
+      title={[nameTooltip(info.title, info.cardIds), kind?.label, state.label].filter(Boolean).join('\n')}
       onClick={() => actions.showSession(info.id)}
       // A middle click closes it, as the × does. Otherwise the press would start autoscroll, and
       // the release on Linux would paste the selection.
@@ -137,7 +193,6 @@ function SessionTab({ info, active }: { info: PtyInfo; active: boolean }) {
       }}
       onContextMenu={e => openContextMenu(e, menu)}
     >
-      <ProjectMark project={project} />
       <i className={`term-status ${state.kind}${state.attention ? ' attention' : ''}`} role="img" aria-label={state.label} />
       <AgentMark info={info} />
       {kind && (
@@ -173,6 +228,7 @@ function tabMenu(tab: Tab): MenuItem[] {
   ]
 }
 
+/** A project's tab: its board, the first button of its row when it has sessions. */
 function ProjectTab({ tab, active }: { tab: Tab; active: boolean }) {
   const tree = useStore(s => s.tree)
   const project = useStore(s => s.projects.find(p => tab.path.startsWith(`${p.id}:`)))
@@ -225,9 +281,36 @@ function ProjectTab({ tab, active }: { tab: Tab; active: boolean }) {
 }
 
 /**
+ * The first button of the row of a project with sessions but no tab here: its tab was closed, or
+ * it is in a window of its own. It is its board all the same: a click shows the project's main
+ * board in a tab again, or brings its window up.
+ */
+function BoardButton({ project }: { project: ProjectNode }) {
+  const away = useStore(s => !!s.projectsOut[project.id])
+  return (
+    <div
+      role="tab"
+      aria-selected={false}
+      className={`tab closed${away ? ' away' : ''}`}
+      data-project={project.id}
+      title={away ? 'In a window of its own: a click brings it up' : 'Its tab is closed: a click opens its main board'}
+      onClick={() => void actions.showProject(project.id)}
+      onContextMenu={e => openContextMenu(e, projectMenu(project))}
+    >
+      <ProjectMark project={project} />
+      <span className="tab-project">{project.name}</span>
+      {away && (
+        <i className="session-away" role="img" aria-label="In a window of its own">
+          ⧉
+        </i>
+      )}
+    </div>
+  )
+}
+
+/**
  * *n waiting for you*: the sessions at their prompt, asking for a permission or stopped on an error,
- * the one in front left out of the count. A click shows the next one down the side panel, in
- * Agents (from Boards too).
+ * the one in front left out of the count. A click shows the next one down the side panel.
  */
 function WaitingForYou() {
   const count = useStore(s => {

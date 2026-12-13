@@ -8,14 +8,13 @@ import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { SESSION_DRAG, SessionStage } from './components/SessionView'
 import { StatusBar } from './components/StatusBar'
-import { actions, sessionInFront, useStore } from './state'
+import { actions, useStore } from './state'
 import { useProjectTheme } from './theme'
 
 export function App() {
   const config = useStore(s => s.config)
   const activeTab = useStore(s => s.activeTab)
   const mode = useStore(s => s.mode)
-  const session = useStore(sessionInFront)
   const [dropping, setDropping] = useState(false)
   const tabOver = useStore(s => s.tabDragOut)
   const toast = useStore(s => s.toast)
@@ -43,7 +42,7 @@ export function App() {
       <Sidebar />
       <main className="main">
         <TabBar />
-        {/* The board in Boards, the session in Agents: each fills it all. */}
+        {/* The board or the session whose tab is lit: either fills it all. */}
         <div
           className={`workspace${dropping ? ' drop-session' : ''}${tabOver ? ' drop-tab' : ''}`}
           // A session's row dropped here moves the session into a window of its own.
@@ -64,11 +63,10 @@ export function App() {
         >
           {mode === 'boards' && (activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />)}
           {mode === 'boards' && <CardDetail />}
-          {mode === 'agents' && !session && <NoSessions />}
           <SessionStage />
         </div>
         {/* Under the board and under a session alike: the project's code repos (the session's own
-            project's in Agents), and its sync when it needs a word. */}
+            project's, under a session), and its sync when it needs a word. */}
         <StatusBar />
       </main>
       <SearchEverywhere />
@@ -90,15 +88,15 @@ export function App() {
 
 /**
  * The keys of a window showing boards: Escape leaves the open card's field, then closes the card,
- * then clears the selection; and in the main window, Ctrl+` switches between Boards and Agents and
- * Ctrl+K opens the search (the main window has it, in its side panel).
+ * then clears the selection; and in the main window, Ctrl+` goes between the board and the session
+ * shown last, and Ctrl+K opens the search (the main window has it, in its side panel).
  */
 export function useBoardKeys(main: boolean) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (main && e.ctrlKey && e.key === '`') {
         e.preventDefault()
-        actions.setMode()
+        actions.switchFront()
       } else if (main && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         // Search everywhere, and Ctrl+K again puts it away. A terminal keeps the key (a shell's
         // kill to the end of the line), and a dialog keeps the window to itself.
@@ -123,21 +121,6 @@ export function useBoardKeys(main: boolean) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [main])
-}
-
-/** The Agents mode with no session to show: every tab closed, or none started yet. */
-function NoSessions() {
-  const hidden = useStore(s => s.hiddenSessions.length)
-  return (
-    <div className="empty-state">
-      <p>
-        {hidden
-          ? 'No session has a tab open. Pick one in the side panel to bring its tab back, or start another.'
-          : 'No session is running. Tackle or discuss a card, or open a terminal.'}
-      </p>
-      <button onClick={() => void actions.newTerminalInFront()}>New terminal</button>
-    </div>
-  )
 }
 
 function EmptyState() {

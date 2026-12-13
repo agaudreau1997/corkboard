@@ -3,8 +3,8 @@
 // of its boards was opened last, and a board shown before in it is still somewhere to go back to.
 // A tab is named by the board it shows, so opening another board of the project renames the tab
 // rather than adding one. Each board keeps its own view (board, map, table) in `views`, so it
-// comes back as it was left. These are the Boards mode's tabs; the sessions' are the Agents
-// mode's (agenttabs.ts).
+// comes back as it was left. A project with sessions has its tab at the head of their row in the
+// tab bar; the sessions' tabs and the rows are in agenttabs.ts.
 
 export type BoardTab = { path: string; view: string }
 
