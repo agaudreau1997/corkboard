@@ -3035,7 +3035,15 @@ try {
   // COMMITTED has a commit in the scratch code repo.
   await closeCard()
   await page.locator('.filter').fill(COMMITTED)
-  await page.locator('.card', { hasText: COMMITTED }).first().click()
+  // The board draws its cards again for the filter, and a click on one being replaced opens
+  // nothing: click until the card is open.
+  const committedOpen = async () => (await page.locator('.card-modal .card-id', { hasText: COMMITTED }).count()) === 1
+  await until(async () => {
+    if (await committedOpen()) return true
+    await page.locator(`.card[data-card="${COMMITTED}"]`).first().click({ timeout: 2000 }).catch(() => {})
+    await sleep(300)
+    return committedOpen()
+  }, 15000)
   await showCommits()
   check((await until(async () => (await page.locator('.card-modal .commits li').count()) === 1)) === true, `${COMMITTED} lists its Card: commit`)
   check((await page.locator(`.card[data-card="${COMMITTED}"] .badge.commit`).count()) === 1, 'the card face shows the commit badge')
