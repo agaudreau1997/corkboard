@@ -126,7 +126,14 @@ function FolderView({ info, folder, worktree }: { info: PtyInfo; folder: FolderC
               <FileRow key={f.path} file={f} on={f === file} onPick={() => setChosenFile(c => ({ ...c, [scope]: f.path }))} />
             ))}
           </nav>
-          <Diff info={info} folder={folder} scope={scope} file={file} />
+          <Diff
+            owner={sessionOwner(info.id)}
+            dir={folder.dir}
+            scope={scope}
+            file={file}
+            stamp={folder}
+            read={() => api.changes.texts(info, folder.dir, scope, file.path, file.from)}
+          />
         </div>
       ) : (
         <div className="ch-empty">
@@ -149,7 +156,7 @@ const STATUS_LABEL: Record<string, string> = {
   '?': 'Untracked',
 }
 
-function FileRow({ file, on, onPick }: { file: ChangedFile; on: boolean; onPick: () => void }) {
+export function FileRow({ file, on, onPick }: { file: ChangedFile; on: boolean; onPick: () => void }) {
   const status = file.status === '?' ? 'U' : file.status
   return (
     <button className={`ch-file${on ? ' on' : ''}`} aria-current={on || undefined} title={file.from ? `${file.from} → ${file.path}` : file.path} onClick={onPick}>
@@ -187,10 +194,26 @@ function savedInline(): boolean {
 let models = 0
 
 /**
- * The picked file's diff, its two texts read when it, its scope or the folder's changes change. One
- * diff editor for the view, its models swapped as the file changes.
+ * The picked file's diff, its two texts read (`read`) when it, its scope or `stamp` change (the
+ * folder's changes, sent again by the watch). One diff editor for the view, its models swapped as
+ * the file changes. `owner` is the Files view an edit of the right side joins; a commit's diff (a
+ * session's, or the History page's) is read only.
  */
-function Diff({ info, folder, scope, file }: { info: PtyInfo; folder: FolderChanges; scope: ChangesScope; file: ChangedFile }) {
+export function Diff({
+  owner,
+  dir,
+  scope,
+  file,
+  stamp,
+  read,
+}: {
+  owner: string
+  dir: string
+  scope: ChangesScope
+  file: ChangedFile
+  stamp?: unknown
+  read: () => Promise<FileTexts>
+}) {
   const [texts, setTexts] = useState<{ key: string; texts?: FileTexts; error?: string }>()
   const [inline, setInline] = useState(savedInline)
   // The Files buffer of the file (none when it couldn't be read as text: the diff is read only then).
@@ -200,19 +223,21 @@ function Diff({ info, folder, scope, file }: { info: PtyInfo; folder: FolderChan
   // What the editor shows: the file's key, and its buffer when the right side is one.
   const showing = useRef<{ key: string; buffered?: Buffer } | null>(null)
   const [ready, setReady] = useState(false)
-  const key = `${folder.dir}\0${scope}\0${file.path}`
-  const ref = { dir: folder.dir, file: file.path }
+  const key = `${dir}\0${scope}\0${file.path}`
+  const ref = { dir, file: file.path }
   const shown = texts?.key === key ? texts : undefined
   // The right side is the file on disk, in its Files buffer, when the scope ends on the working tree.
   const editable = !!shown?.texts?.workTree && shown.texts.modified !== null
   const loaded = buffer?.key === key ? buffer : undefined
-  const conflict = useStore(s => s.fileConflicts.includes(`${folder.dir}\0${file.path}`))
-  const unsaved = useStore(s => s.unsaved.includes(`${folder.dir}\0${file.path}`))
-  const owner = sessionOwner(info.id)
+  const conflict = useStore(s => s.fileConflicts.includes(`${dir}\0${file.path}`))
+  const unsaved = useStore(s => s.unsaved.includes(`${dir}\0${file.path}`))
+  // The read of the render that asked for it: a new function each render.
+  const reader = useRef(read)
+  reader.current = read
 
   useEffect(() => {
     let live = true
-    api.changes.texts(info, folder.dir, scope, file.path, file.from).then(
+    reader.current().then(
       t => live && setTexts({ key, texts: t }),
       error => live && setTexts({ key, error: errorText(error) }),
     )
@@ -220,7 +245,7 @@ function Diff({ info, folder, scope, file }: { info: PtyInfo; folder: FolderChan
       live = false
     }
     // The folder's changes are a new object each time the watch sends them: the diff follows.
-  }, [key, folder])
+  }, [key, stamp])
 
   // The Files buffer of a file the diff lets you edit, held while it is shown.
   useEffect(() => {

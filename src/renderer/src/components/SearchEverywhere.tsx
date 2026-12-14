@@ -272,7 +272,11 @@ function actionItems(
     out.push(
       action('open-file', 'Open a file…', <Icon name="file" />, () => togglePicker('files'), { where: 'Ctrl+P', words: ['files', 'code', 'editor'] }),
       action('find-in-files', 'Find in files…', <Icon name="search" />, () => togglePicker('grep'), { where: 'Ctrl+Shift+F', words: ['grep', 'text', 'code'] }),
-      action('files', 'Show the files', <Icon name="file" />, () => showFilesTab(project.id), { where: `${project.name}'s code repo`, words: ['editor', 'code', 'tab'] }),
+      action('files', 'Show the files', <Icon name="file" />, () => showFilesTab(project.id, 'files'), { where: `${project.name}'s code repo`, words: ['editor', 'code', 'tab'] }),
+      action('history', 'Show the history', <Icon name="branch" />, () => showFilesTab(project.id, 'history'), {
+        where: `${project.name}'s code repo`,
+        words: ['commits', 'log', 'git', 'branch'],
+      }),
     )
   }
   if (board) {

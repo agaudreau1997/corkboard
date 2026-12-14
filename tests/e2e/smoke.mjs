@@ -2325,6 +2325,58 @@ try {
   check(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: codeRepo }).toString().trim() === 'From the other machine', 'fast-forwarding the branch')
   check((await readFileSync(path.join(codeRepo, 'notes.txt'), 'utf8')) === 'not committed\n', 'and leaving the uncommitted file alone')
 
+  // ---- the branch picker: a new branch, back to main; the History page from its foot ----
+  const branchNow = () => execFileSync('git', ['branch', '--show-current'], { cwd: codeRepo }).toString().trim()
+  const branchPicker = page.locator('.branch-picker')
+  await repoPanel.locator('.repo-branch').click()
+  check(
+    !!(await until(async () => ((await branchPicker.locator('.search-result').first().textContent().catch(() => '')) ?? '').startsWith('main'))),
+    'the branch in the box opens the branch picker, the branch checked out first',
+  )
+  await branchPicker.locator('input').fill('e2e-moon')
+  check(
+    ((await branchPicker.locator('.search-result').first().textContent()) ?? '').includes('Make e2e-moon from main'),
+    'a name no branch has offers to make it from the branch checked out',
+  )
+  await page.keyboard.press('Enter')
+  check(!!(await until(async () => (await repoPanel.locator('.repo-branch').textContent()) === 'e2e-moon')), 'Enter makes it and switches to it; the box follows')
+  check(branchNow() === 'e2e-moon', 'in the code repo itself')
+  check(existsSync(path.join(codeRepo, 'notes.txt')), 'the uncommitted file coming along')
+  await repoPanel.locator('.repo-branch').click()
+  await branchPicker.locator('input').fill('mai')
+  await page.keyboard.press('Enter')
+  check(!!(await until(async () => (await repoPanel.locator('.repo-branch').textContent()) === 'main')) && branchNow() === 'main', 'typing part of a name and Enter switches back to main')
+  // A commit with a file in it, not pushed yet: the code repo's others are empty.
+  writeFileSync(path.join(codeRepo, 'rover.txt'), 'six wheels\n')
+  execFileSync('git', ['add', 'rover.txt'], { cwd: codeRepo })
+  execFileSync('git', ['-c', 'user.email=e@x', '-c', 'user.name=E', 'commit', '-q', '-m', 'Give the rover six wheels'], { cwd: codeRepo })
+  await repoPanel.locator('.repo-branch').click()
+  await branchPicker.getByRole('button', { name: 'History of main' }).click()
+  const historyTab = page.locator('.files-tab-button')
+  check(
+    !!(await until(async () => (await page.locator('.history-view').isVisible()) && (await historyTab.textContent())?.includes('History'))),
+    "the picker's foot opens the History page, in the project's Files tab, which says so",
+  )
+  const subjects = () => page.locator('.history-commit .history-subject').allTextContents()
+  check(
+    !!(await until(async () => (await subjects()).slice(0, 2).join() === '↑Give the rover six wheels,From the other machine')),
+    `the branch's commits, newest first, the one not pushed marked (${(await subjects()).slice(0, 3)})`,
+  )
+  check(
+    !!(await until(async () => (await page.locator('.history-detail .ch-file .ch-path').allTextContents()).join() === 'rover.txt')),
+    'the newest is picked, with its files',
+  )
+  check(!!(await until(async () => (await page.locator('.history-detail .ch-monaco').isVisible()))), 'and the diff of the first')
+  execFileSync('git', ['push', '-q'], { cwd: codeRepo })
+  check(!!(await until(async () => (await page.locator('.history-unpushed').count()) === 0)), 'a push, seen by the status bar, clears the mark')
+  await page.locator('.history-commit', { hasText: 'Fix the drill sound' }).click()
+  const cardChip = page.locator('.history-card', { hasText: COMMITTED })
+  check(!!(await until(async () => (await cardChip.count()) === 1)), `a commit's Card: trailer names its card (${COMMITTED})`)
+  await page.locator('.files-pages').getByRole('tab', { name: 'Files' }).click()
+  check(!!(await until(async () => (await page.locator('.history-view').count()) === 0 && (await historyTab.textContent())?.includes('Files'))), 'the switch goes back to the Files page')
+  await historyTab.getByRole('button', { name: 'Close the Files tab' }).click()
+  check(!!(await until(async () => (await historyTab.count()) === 0)), 'and its × closes the tab')
+
   // ---- the board's run command: Run, Restart, Stop ----
   const runs = () => (existsSync(runLog) ? readFileSync(runLog, 'utf8').split('\n').filter(Boolean) : [])
   const runTabs = page.locator('.session-row', { hasText: `Run: ${MAIN.title}` })

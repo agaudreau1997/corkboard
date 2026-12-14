@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BoardPane } from './components/BoardPane'
+import { BranchPicker } from './components/BranchPicker'
 import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
 import { FilePicker, usePickerKeys } from './components/FilePicker'
@@ -76,6 +77,7 @@ export function App() {
       </main>
       <SearchEverywhere />
       <FilePicker />
+      <BranchPicker />
       <Modals />
       <ContextMenuHost />
       {toast && (

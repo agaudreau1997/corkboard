@@ -1,6 +1,7 @@
 // The bridge the preload script exposes as `window.corkboard`.
 
-import type { ChangesScope, FileTexts, SessionChanges } from './changes'
+import type { ChangedFile, ChangesScope, FileTexts, SessionChanges } from './changes'
+import type { Branch, RepoHistory, SwitchHow } from './history'
 import type { FileContent, FileRoot, FilesTarget, GrepOptions, GrepResult } from './files'
 import type {
   AgentInfo,
@@ -194,6 +195,16 @@ export type CorkboardApi = {
     push(boardPath: string, repo?: string): Promise<RepoStatus | null>
     /** Pulls a code repo's upstream, fast-forward only; answers how many commits came in. */
     pull(boardPath: string, repo?: string): Promise<{ status: RepoStatus | null; pulled: number }>
+    /** A page of the history of the branch a code repo (by its name on the board) has checked out. */
+    history(boardPath: string, repo: string, skip?: number): Promise<RepoHistory>
+    /** The files a commit of that history changed, against its first parent. */
+    commitChanges(boardPath: string, repo: string, sha: string): Promise<ChangedFile[]>
+    /** One file of such a commit, before and after it; `from` is a rename's old path. */
+    commitTexts(boardPath: string, repo: string, sha: string, file: string, from?: string): Promise<FileTexts>
+    /** The branches a code repo's checkout can switch to. */
+    branches(boardPath: string, repo: string): Promise<Branch[]>
+    /** Switches a code repo's checkout to a branch (`git switch`); answers where it then stands. */
+    switchBranch(boardPath: string, repo: string, branch: string, how: SwitchHow): Promise<RepoStatus | null>
   }
   changes: {
     /**

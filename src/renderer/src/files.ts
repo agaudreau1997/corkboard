@@ -239,12 +239,17 @@ export function showOwner(owner: string) {
   if ('session' in o) {
     set(s => ({ sessionViews: { ...s.sessionViews, [o.session]: 'files' } }))
     if (!POPOUT) actions.showSession(o.session)
-  } else showFilesTab(o.project)
+  } else showFilesTab(o.project, 'files')
 }
 
-/** A project's Files tab, opened if it wasn't, fills the main area. */
-export function showFilesTab(projectId: string) {
-  set(s => ({ filesTabs: s.filesTabs.includes(projectId) ? s.filesTabs : [...s.filesTabs, projectId], activeFiles: projectId, mode: 'files' }))
+/** A project's Files tab, opened if it wasn't, fills the main area: on `page`, else the one it was left on. */
+export function showFilesTab(projectId: string, page?: 'files' | 'history') {
+  set(s => ({
+    filesTabs: s.filesTabs.includes(projectId) ? s.filesTabs : [...s.filesTabs, projectId],
+    activeFiles: projectId,
+    mode: 'files',
+    ...(page ? { projectPages: { ...s.projectPages, [projectId]: page } } : {}),
+  }))
 }
 
 /** Picks the folder a Files view opens files from (and its quick open lists). */

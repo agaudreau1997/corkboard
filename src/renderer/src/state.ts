@@ -24,6 +24,7 @@ import { nextWaiting, needsYou, sessionsByProject } from '@shared/sessions'
 import { foldTabs, hasPlace, projectTab, showBoard } from '@shared/tabs'
 import type { CorkboardApi } from '@shared/api'
 import type { SessionChanges } from '@shared/changes'
+import type { SwitchHow } from '@shared/history'
 import type { ProjectArchive } from '@shared/archive'
 import { type AgentDefinition, AGENTS, chosenAgent } from '@shared/agents'
 import { cardMove, type CardMove, heldChange, KEPT_MOVES, listName } from '@shared/conversation'
@@ -236,7 +237,7 @@ export type State = UiPrefs & {
    * The status bar's: the board in front (a session's own, under a session), where each of its
    * code repos stands (main first), and a push or pull under way, in the repo it names.
    */
-  repo: { path: string; statuses: RepoStatus[]; busy?: { repo: string; op: 'push' | 'pull' } } | null
+  repo: { path: string; statuses: RepoStatus[]; busy?: { repo: string; op: 'push' | 'pull' | 'switch' } } | null
   /** The session in front's changes, for its Changes view: its terminal's id, and them (none yet: null). */
   changes: { id: string; data: SessionChanges | null } | null
   /**
@@ -262,6 +263,12 @@ export type State = UiPrefs & {
   activeFiles: string | null
   /** The view each session shows (its header's switch); its first until one is picked. */
   sessionViews: Record<string, SessionViewId>
+  /** The page each project's Files tab shows: its files (the default) or its branch's history. */
+  projectPages: Record<string, 'files' | 'history'>
+  /** The code repo (by its name on the board) each project's History page follows; the first until one is picked. */
+  historyRepos: Record<string, string>
+  /** The status bar's branch picker, while it is open: for a board's code repo, by its name on the board. */
+  branchPicker: { path: string; repo: string } | null
   /** Ctrl+P's file picker (`files`) or Ctrl+Shift+F's search (`grep`), over the window, for an owner. */
   picker: { kind: 'files' | 'grep'; owner: string; seed?: string } | null
   /** An image file opened from a Files view, shown in the lightbox (a data URL). */
@@ -342,6 +349,9 @@ export const useStore = create<State>(() => ({
   filesTabs: [],
   activeFiles: null,
   sessionViews: {},
+  projectPages: {},
+  historyRepos: {},
+  branchPicker: null,
   picker: null,
   fileImage: null,
 }))
@@ -1286,8 +1296,63 @@ export const actions = {
     })
   },
 
+  /**
+   * Switches a code repo's checkout (by its name on the board) to a branch: one of its own, a
+   * remote's, or a new one at HEAD. An agent's session working in that checkout (not in a worktree
+   * of its own) would find its files changed under it: that asks first.
+   */
+  async switchBranch(path: string, name: string, branch: string, how: SwitchHow) {
+    const s = get()
+    const status = s.repo?.path === path ? s.repo.statuses.find(r => r.name === name) : undefined
+    const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '')
+    const inside = status
+      ? s.terminals.filter(
+          t => !t.worktree && t.kind !== 'shell' && t.kind !== 'run' && t.kind !== 'cloud' && s.exited[t.id] === undefined && norm(t.cwd) === norm(status.repo),
+        )
+      : []
+    const target = how === 'remote' ? branch.slice(branch.indexOf('/') + 1) : branch
+    if (inside.length) {
+      const which = inside.length === 1 ? `A session (${inside[0].title}) works` : `${inside.length} sessions work`
+      const ok = await actions.confirm(
+        `Switch ${name} to ${target}?`,
+        `${which} in this checkout, not in a worktree of its own: its files change under it.`,
+        'Switch',
+      )
+      if (!ok) return
+    }
+    const where = (s.repo?.statuses.length ?? 0) > 1 ? ` (${name})` : ''
+    await actions.repoOperation(path, name, 'switch', async () => {
+      const after = await api.git.switchBranch(path, name, branch, how)
+      actions.toast(how === 'create' ? `Made ${target} and switched to it${where}` : `Switched to ${target}${where}`)
+      void actions.loadCommits(path)
+      return after
+    })
+  },
+
+  /** Opens the status bar's branch picker for a code repo of a board, by its name on the board. */
+  openBranchPicker(path: string, repo: string) {
+    set({ branchPicker: { path, repo }, picker: null, searchOpen: false, contextMenu: null })
+  },
+
+  /** Shows a project's Files tab on its History page, following one of its board's code repos. */
+  showHistory(projectId: string, repo?: string) {
+    // As showFilesTab (files.ts) opens it.
+    set(s => ({
+      filesTabs: s.filesTabs.includes(projectId) ? s.filesTabs : [...s.filesTabs, projectId],
+      activeFiles: projectId,
+      mode: 'files',
+      projectPages: { ...s.projectPages, [projectId]: 'history' },
+      ...(repo ? { historyRepos: { ...s.historyRepos, [projectId]: repo } } : {}),
+    }))
+  },
+
+  /** Shows a project's Files tab on one of its pages. */
+  showProjectPage(projectId: string, page: 'files' | 'history') {
+    set(s => ({ projectPages: { ...s.projectPages, [projectId]: page } }))
+  },
+
   /** A push or pull in one repo: the status bar's buttons wait for it, and what went wrong is a toast. */
-  async repoOperation(path: string, name: string, op: 'push' | 'pull', run: () => Promise<RepoStatus | null>) {
+  async repoOperation(path: string, name: string, op: 'push' | 'pull' | 'switch', run: () => Promise<RepoStatus | null>) {
     const mark = (next: Partial<NonNullable<State['repo']>>) =>
       set(s => (s.repo?.path === path ? { repo: { ...s.repo, ...next } } : s))
     mark({ busy: { repo: name, op } })

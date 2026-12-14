@@ -70,7 +70,7 @@ export async function findBase(dir: string, recorded?: string): Promise<ChangesB
 }
 
 /** The files a `git diff` range changed. */
-async function diffFiles(dir: string, range: string[]): Promise<ChangedFile[]> {
+export async function diffFiles(dir: string, range: string[]): Promise<ChangedFile[]> {
   const [numstat, names] = await Promise.all([
     run(dir, ['diff', '--numstat', '-z', '-M', ...range, '--']),
     run(dir, ['diff', '--name-status', '-z', '-M', ...range, '--']),

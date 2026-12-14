@@ -32,6 +32,7 @@ import type {
   UpdateStatus,
 } from '@shared/types'
 import { type ChangesScope, recordedSession, type SessionFolder, sessionFolders } from '@shared/changes'
+import type { SwitchHow } from '@shared/history'
 import type { FileRoot, FilesTarget, GrepOptions } from '@shared/files'
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
@@ -44,6 +45,7 @@ import { openUrl } from './openurl'
 import { ChangesWatch, scopeTexts } from './changes'
 import { FileRoots, GrepRunner, listFiles, OpenFilesWatch, readFile, writeFile } from './files'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
+import { branchesOf, commitChanges, commitTexts, repoHistory, switchBranch } from './history'
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
 import { modDir } from './mod'
@@ -881,6 +883,20 @@ function registerIpc(): void {
     commitCache.clear()
     repoWatch.refresh()
     return result
+  })
+  // The History page and the branch picker, over a board's code repo by its name on the board.
+  ipcMain.handle('git:history', (_e, key: string, name: string, skip = 0) => repoHistory(repoOf(key, name), Number(skip) || 0))
+  ipcMain.handle('git:commitChanges', (_e, key: string, name: string, sha: string) => commitChanges(repoOf(key, name), String(sha)))
+  ipcMain.handle('git:commitTexts', (_e, key: string, name: string, sha: string, file: string, from?: string) =>
+    commitTexts(repoOf(key, name), String(sha), String(file), from),
+  )
+  ipcMain.handle('git:branches', (_e, key: string, name: string) => branchesOf(repoOf(key, name)))
+  ipcMain.handle('git:switch', async (_e, key: string, name: string, branch: string, how: SwitchHow) => {
+    if (how !== 'local' && how !== 'remote' && how !== 'create') throw new Error(`No such switch: ${how}`)
+    const status = await switchBranch(repoOf(key, name), String(branch), how)
+    commitCache.clear()
+    repoWatch.refresh()
+    return status
   })
   ipcMain.handle('sync:now', async (_e, id?: string) => {
     const list = id ? [projects.get(id)].filter((p): p is Project => !!p) : [...projects.values()]
