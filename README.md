@@ -5,7 +5,7 @@
 <h1 align="center">Corkboard</h1>
 
 <p align="center">
-  A kanban board and mind map kept as plain files in git, that hands its cards to Claude Code and follows them to their commits.
+  An agentic development environment built on a board: what there is to do across all your repos, in one place, handed to Claude Code and other agents, several at once, and followed to its commits.
 </p>
 
 <p align="center">
@@ -18,9 +18,11 @@
 
 ## What it's for
 
-**Notes and task lists you own.** Corkboard is a desktop board for whatever you keep lists of: lists as columns and cards you drag between them, a mind map of the same cards to think in, a table to sort them. Boards nest like folders, and every project can wear its own colours. Each card is a Markdown file in a git repo that the app commits and syncs between your machines by itself, so your notes stay plain text: readable in any editor, versioned, never locked in an app. None of this needs Claude.
+**One place for the work of many repos.** Corkboard is a desktop board for whatever you keep lists of: lists as columns and cards you drag between them, a mind map of the same cards to think in, a table to sort them. A project pairs a board repo with the code repos its cards are about, so the to-do lists of every repo you work on sit side by side, each project in its own colours. Each card is a Markdown file in a git repo that the app commits and syncs between your machines by itself, so your notes stay plain text: readable in any editor, versioned, never locked in an app. None of this needs an agent.
 
-**A pipeline from card to commit.** When a card is work for code, one click hands it to a Claude Code session, with the card's title, description and linked cards as its prompt: in a terminal inside the app, in its own git worktree, or in the cloud (or copy its prompt into a session of your own). A whole list or a selection goes as one session, or as one per card in parallel. The session moves the card along by editing its file, the card keeps the session so you can resume it, and the commits that name the card show on it. Before anything is built, *Discuss* talks a card or a whole list through with Claude and writes the outcome back into the cards.
+**Agents dispatched from the cards.** When a card is work for code, one click hands it to an agent session (Claude Code, Codex or Antigravity), with the card's title, description and linked cards as its prompt: in a terminal inside the app, in its own git worktree, or in the cloud. A whole list or a selection goes as one session, or as one per card in parallel, and the tab bar keeps every running session in sight, with whose turn it is. Before anything is built, *Discuss* talks a card or a whole list through with an agent and writes the outcome back into the cards.
+
+**The work reviewed where it was asked for.** Each session reads as a conversation, with the card it works above it and the card's moves as they happen. Its *Changes* show the diff of what it did, its *Files* open the code in an editor, and the status bar keeps every code repo's branch, commits to push and pull, and uncommitted files in sight, with *Push*, *Pull*, a branch picker and the history of the branch. The card keeps its sessions, ready to resume, and the commits that name it.
 
 ## Highlights
 
@@ -54,6 +56,10 @@ A Claude Code or Codex session reads as a conversation, from the transcript the 
 
 Every session Corkboard starts in a terminal is handed a small Claude Code plugin of the app's. Above the prompt it draws the card the session is for — its list, its description, the cards it links to, the commits that name it — with buttons to move it to Done or bring it up in the window, and `/corkboard-mod:card` finishes a card, notes on it or makes a new one without spending a turn. It also holds the session to the card-id rule: a commit with no `Card:` trailer is refused, and in a [work project](docs/work-mode.md) so is anything that would write a card id into the code repo.
 
+### Git without leaving the board
+
+Under the board and under every session, a status bar has a box for each code repo: its branch, the commits to push and to pull, and how many files are changed. *Push* and *Pull* (fast-forward only) are in the box, and a click on the branch switches the main checkout to another, or makes one. The *History* page lists the branch's commits, each with the cards its `Card:` trailers name and its files' diffs, and *Run* starts the project itself (`npm run dev`, a game) in a tab of its own, beside the agents working on it.
+
 ### Colours per project
 
 ![The same board in the Cork colours](docs/images/colours.png)
@@ -73,7 +79,7 @@ Download the newest release from the [releases page](https://github.com/agaudrea
 | macOS | `Corkboard-<version>-arm64.dmg` | Apple silicon. Drag it to Applications; updates itself. |
 | | `Corkboard-<version>.dmg` | Intel. The same. |
 
-The Windows exes are unsigned, so SmartScreen warns on first run (*More info → Run anyway*). The Mac app isn't notarized by Apple, so macOS refuses its first open: in *System Settings → Privacy & Security*, *Open Anyway* (or `xattr -dr com.apple.quarantine /Applications/Corkboard.app`). The updates it installs itself aren't asked about. To tackle cards, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) too: Corkboard runs the same `claude` your terminal does.
+The Windows exes are unsigned, so SmartScreen warns on first run (*More info → Run anyway*). The Mac app isn't notarized by Apple, so macOS refuses its first open: in *System Settings → Privacy & Security*, *Open Anyway* (or `xattr -dr com.apple.quarantine /Applications/Corkboard.app`). The updates it installs itself aren't asked about. To tackle cards, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code) too (or Codex, or Antigravity: see [Which agent](docs/tackling.md#which-agent)): Corkboard runs the same `claude` your terminal does.
 
 ## Quick start
 
