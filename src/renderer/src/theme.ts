@@ -11,9 +11,12 @@
 // window and its project's terminals together rather than the terminals jumping ahead. The first
 // paint, a reduced-motion setting and the theme editor's picks (a fade per step of a picker's drag
 // would trail the pointer) swap at once.
+//
+// An element can also wear one project's colours whatever the window's (`useOwnColours`): each row
+// of the tab bar shows its own project's, so the bar says which sessions are whose at a glance.
 
-import { useEffect, useRef } from 'react'
-import { themeTokens } from '@shared/theme'
+import { type CSSProperties, useEffect, useMemo, useRef } from 'react'
+import { ownTokens, SCHEME_PROPS, themeTokens, TOKEN_NAMES } from '@shared/theme'
 import type { ProjectTheme } from '@shared/types'
 import { projectIdOf, sessionInFront, type State, useStore } from './state'
 
@@ -80,4 +83,50 @@ function projectInFront(s: State): string | undefined {
   }
   if (s.mode === 'files' && s.activeFiles) return s.activeFiles
   return s.activeTab ? projectIdOf(s.activeTab) : undefined
+}
+
+let app: Record<string, string> | undefined
+
+/**
+ * The stylesheet's own values of the properties a theme sets, read from its `:root` rule: the
+ * root element's computed ones are the window's project's, once a theme is painted on it.
+ */
+function appTokens(): Record<string, string> {
+  if (app) return app
+  const out: Record<string, string> = {}
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList
+    try {
+      rules = sheet.cssRules
+    } catch {
+      continue
+    }
+    for (const rule of Array.from(rules)) {
+      if (!(rule instanceof CSSStyleRule) || rule.selectorText !== ':root') continue
+      for (const name of [...TOKEN_NAMES, ...SCHEME_PROPS]) {
+        const value = rule.style.getPropertyValue(name).trim()
+        if (value) out[name] = value
+      }
+    }
+  }
+  // Kept once found: the stylesheet does not change while the window is open.
+  if (Object.keys(out).length) app = out
+  return out
+}
+
+/**
+ * The inline style that paints an element in a project's own colours (the one being edited, while
+ * its settings are open), whichever project the window shows; with no project, the app's own.
+ */
+export function useOwnColours(projectId: string | undefined): CSSProperties {
+  const theme = useStore(s => {
+    if (!projectId) return undefined
+    if (s.themePreview?.projectId === projectId) return s.themePreview.theme
+    return s.projects.find(p => p.id === projectId)?.theme
+  })
+  return useMemo(() => {
+    const style: Record<string, string> = {}
+    for (const [name, value] of Object.entries(ownTokens(theme, appTokens()))) style[name === 'color-scheme' ? 'colorScheme' : name] = value
+    return style as CSSProperties
+  }, [theme])
 }
