@@ -118,11 +118,22 @@ describe('theme tokens', () => {
     expect(tokens['color-scheme']).toBe('dark')
   })
 
+  it('paints the app in neutral greys where no theme says otherwise', () => {
+    // The window's own shades are greys without a hue (only the accent and the status colours
+    // have one), so the default reads like most apps rather than tinted blue.
+    const css = stylesheetTokens()
+    const greys = ['--bg', '--bg-2', '--bg-3', '--panel', '--column', '--card', '--card-hover', '--line', '--line-2', '--text', '--text-2', '--muted', '--hover', '--scrollbar', '--term-bg']
+    for (const name of [...greys.map(n => css[n]), DEFAULT_COLORS.background, DEFAULT_COLORS.surface, DEFAULT_COLORS.line, DEFAULT_COLORS.text]) {
+      const [r, g, b] = channels(name)
+      expect(Math.max(r, g, b) - Math.min(r, g, b), name).toBe(0)
+    }
+  })
+
   it('makes a light theme light, keeping the terminals dark', () => {
     const paper = THEME_PRESETS.find(p => p.name === 'Paper')!
     const tokens = themeTokens(paper)
     expect(tokens['color-scheme']).toBe('light')
-    expect(tokens['--term-bg']).toBe('#101216')
+    expect(tokens['--term-bg']).toBe('#111111')
     // The code repos' colour edges darken with it, so they still stand out from the background.
     expect(luminance(tokens['--repo-edge'])).toBeLessThan(luminance(themeTokens({ colors: { ...DEFAULT_COLORS } })['--repo-edge']))
     expect(luminance(tokens['--bg-3'])).toBeLessThan(luminance(tokens['--bg']))

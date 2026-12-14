@@ -87,6 +87,6 @@ describe('painting a repo', () => {
 
   it('draws a swatch the desktop’s way', () => {
     expect(swatchColors(paper)).toEqual(['#f4f1ea', '#ffffff', '#c7852a'])
-    expect(swatchColors(undefined)[0]).toBe('#15171c')
+    expect(swatchColors(undefined)[0]).toBe('#161616')
   })
 })

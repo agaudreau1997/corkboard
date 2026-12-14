@@ -1,17 +1,17 @@
 :root {
-  --bg: #15171c;
-  --bg-2: #1b1e25;
-  --bg-3: #232731;
-  --panel: #1e2129;
-  --column: #20242d;
-  --card: #2a2f3a;
-  --card-hover: #313744;
-  --card-edit: #191b20;
-  --line: #2f3440;
-  --line-2: #3a4050;
-  --text: #dfe2e8;
-  --text-2: #a7adba;
-  --muted: #7c8392;
+  --bg: #161616;
+  --bg-2: #1d1d1d;
+  --bg-3: #272727;
+  --panel: #212121;
+  --column: #242424;
+  --card: #2a2a2a;
+  --card-hover: #333333;
+  --card-edit: #1a1a1a;
+  --line: #2e2e2e;
+  --line-2: #3b3b3b;
+  --text: #e2e2e2;
+  --text-2: #aeaeae;
+  --muted: #848484;
   --accent: #f0c674;
   --accent-ink: #1a1408;
   --accent-hover: #f5d38f;
@@ -19,13 +19,13 @@
   --green: #4cb782;
   --red: #e06c6c;
   /* Shades a project's theme recomputes too (src/shared/theme.ts): keep the two in step. */
-  --hover: #2b303b;
-  --active: #2a3040;
-  --select-bg: #2c2a20;
-  --select-line: #5a4d2a;
-  --danger-bg: #2e1f22;
-  --term-bg: #101216;
-  --scrollbar: #343a47;
+  --hover: #303030;
+  --active: #2c313b;
+  --select-bg: #2c281f;
+  --select-line: #5c4e34;
+  --danger-bg: #2f2121;
+  --term-bg: #111111;
+  --scrollbar: #3b3b3b;
   --purple: #c49cf0;
   --cyan: #7cc4f5;
   --idea: #c9b458;
@@ -36,26 +36,26 @@
      to nothing. A light theme takes a stronger white (theme.ts), as a faint one is lost on it. */
   --sheen: rgb(255 255 255 / 3.5%);
   /* What dims the board behind the card modal, and the modal's shadow. */
-  --scrim: rgb(5 6 9 / 55%);
+  --scrim: rgb(5 5 5 / 55%);
   --modal-shadow: rgb(0 0 0 / 60%);
   /* The lightbox showing a card's image whole: dark under every theme, so a picture reads the
      same on any, with light type and controls over it. */
-  --lightbox-scrim: rgb(6 7 10 / 92%);
-  --lightbox-ink: #eceef2;
+  --lightbox-scrim: rgb(8 8 8 / 92%);
+  --lightbox-ink: #eeeeee;
   --lightbox-control: rgb(255 255 255 / 10%);
   --lightbox-control-hover: rgb(255 255 255 / 20%);
   /* Each agent's mark on a session's row (`mark` in src/shared/agents.ts), and the ink on it. */
   --agent-claude: #e0906b;
   --agent-agy: #8fb8f0;
   --agent-codex: #b7c2cf;
-  --agent-ink: #111318;
+  --agent-ink: #121212;
   /* The main area while a session's row is dragged over it: a drop opens its own window. */
   --drop-ring: rgb(240 198 116 / 55%);
   /* A diff's added and removed lines and its hunk headers, in a session's Changes view: the
      background tinted with the success, danger and link colours. */
-  --diff-add: #1d2d2a;
-  --diff-del: #312327;
-  --diff-hunk: #1b202d;
+  --diff-add: #1e2d25;
+  --diff-del: #322222;
+  --diff-hunk: #1c2027;
   /* The type and corners, shared with the companion (src/shared/fonts.ts): keep the two equal. */
   --font: Inter, 'Segoe UI', 'Noto Sans', system-ui, sans-serif;
   --radius: 8px;
@@ -5690,7 +5690,7 @@ select.quiet {
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: rgb(5 6 8 / 60%);
+  background: rgb(6 6 6 / 60%);
   display: grid;
   place-items: center;
 }

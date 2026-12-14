@@ -76,7 +76,7 @@ function withAlpha(hex: string, alpha: number): string {
 
 /** The editor's theme from the window's tokens (hex, by name); a token missing leaves Monaco's own. */
 export function editorTheme(tokens: Partial<Record<EditorToken, string>>): EditorThemeData {
-  const bg = tokens.bg ?? '#15171c'
+  const bg = tokens.bg ?? '#161616'
   const light = isLight(bg)
   const colors: Record<string, string> = {}
   const set = (name: string, value: string | undefined) => value && (colors[name] = value)

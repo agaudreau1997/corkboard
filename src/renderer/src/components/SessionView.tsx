@@ -379,14 +379,14 @@ function useTerminalPreviewing(boardKey: string | undefined): boolean {
 }
 
 /** The stylesheet's own `--term-bg`, for a terminal whose project has no theme. */
-const APP_TERM_BG = '#101216'
+const APP_TERM_BG = '#111111'
 
 /** A terminal's colours: the theme's terminal background, and its accent for the cursor. */
 function terminalColors(theme: ProjectTheme | null | undefined) {
   const tokens = themeTokens(theme)
   return {
     background: tokens['--term-bg'] ?? APP_TERM_BG,
-    foreground: '#d7dae0',
+    foreground: '#dadada',
     cursor: tokens['--accent'] ?? DEFAULT_COLORS.accent,
     selectionBackground: '#3a4252',
   }
