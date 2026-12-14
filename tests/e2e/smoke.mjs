@@ -4306,7 +4306,7 @@ try {
   }
   await openProjectSettings()
   const dialog = page.getByRole('dialog')
-  check((await dialog.locator('.theme-tile .theme-preview').count()) === 7, 'Colours shows a tile with a preview for the default and each theme')
+  check((await dialog.locator('.theme-tile .theme-preview').count()) === 10, 'Colours shows a tile with a preview for the default and each theme')
   await dialog.getByRole('button', { name: 'Cork' }).click()
   check((await rootToken('--bg')) === '#1f1610', 'picking Cork repaints the window before saving')
   await dialog.getByRole('button', { name: 'Tide' }).click()
@@ -4531,7 +4531,7 @@ try {
     // the last row (of several projects) the app's while the window is Cork-coloured.
     const rowToken = (row, name) => row.evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name)
     check(
-      (await rowToken(tabRow(mainProject), '--bg')) === '#1f1610' && (await rowToken(page.locator('.tabbar .tab-row.projects'), '--bg')) === '#15171c',
+      (await rowToken(tabRow(mainProject), '--bg')) === '#1f1610' && (await rowToken(page.locator('.tabbar .tab-row.projects'), '--bg')) === '#161616',
       "a project's row of the tab bar wears its colours, the last row the app's own under a themed window",
     )
     await shot('32-rows-two-projects')
@@ -4560,7 +4560,7 @@ try {
     check(
       !!(await until(async () => (await rootToken('--bg')) === '')) &&
         (await rowToken(tabRow(mainProject), '--bg')) === '#1f1610' &&
-        (await rowToken(tabRow('side-project'), '--bg')) === '#15171c' &&
+        (await rowToken(tabRow('side-project'), '--bg')) === '#161616' &&
         (await rowToken(tabRow(mainProject), 'background-color')) !== (await rowToken(tabRow('side-project'), 'background-color')),
       "each row of the tab bar shows its own project's colours, whichever project the window shows",
     )

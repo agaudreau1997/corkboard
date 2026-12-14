@@ -30,7 +30,7 @@ describe('the companion and src/shared', () => {
   it('sets every token the desktop has, at its values', () => {
     const set = tokens()
     for (const name of TOKEN_NAMES) expect(set[name], name).toMatch(/^#[0-9a-f]{6}$/)
-    expect(set['--bg']).toBe('#15171c')
+    expect(set['--bg']).toBe('#161616')
     expect(set['--accent']).toBe('#f0c674')
   })
 

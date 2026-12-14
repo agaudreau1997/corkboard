@@ -25,10 +25,10 @@ export const THEME_COLORS: { key: ThemeColor; label: string; hint: string }[] = 
 
 /** The stylesheet's own values (`:root` in styles.css), which an unset colour falls back to. */
 export const DEFAULT_COLORS: Record<ThemeColor, string> = {
-  background: '#15171c',
-  surface: '#2a2f3a',
-  line: '#2f3440',
-  text: '#dfe2e8',
+  background: '#161616',
+  surface: '#2a2a2a',
+  line: '#2e2e2e',
+  text: '#e2e2e2',
   accent: '#f0c674',
   link: '#5b8def',
   success: '#4cb782',
@@ -69,6 +69,51 @@ export const THEME_PRESETS: ProjectTheme[] = [
   {
     name: 'Paper',
     colors: { background: '#f4f1ea', surface: '#ffffff', text: '#2b2a28', accent: '#c7852a', link: '#2f6fd6', success: '#2e8f5e', danger: '#c8423b' },
+  },
+  {
+    // Black, mid greys and a forest green, after a storefront's brand.
+    name: 'Pine',
+    colors: {
+      background: '#000000',
+      surface: '#4a4a4a',
+      text: '#ffffff',
+      line: '#525252',
+      accent: '#088750',
+      link: '#3dc68a',
+      success: '#2d9c5a',
+      danger: '#de2929',
+    },
+    tokens: { '--muted': '#a6a6a6', '--accent-ink': '#ffffff', '--accent-hover': '#196d4a' },
+  },
+  {
+    // A design system's light scheme: warm off-white and near-black, with a plum accent.
+    name: 'Linen',
+    colors: {
+      background: '#fafaf9',
+      surface: '#ffffff',
+      text: '#0d0d0c',
+      line: '#d3d3d0',
+      accent: '#8c3a6a',
+      link: '#8c3a6a',
+      success: '#2e8f5e',
+      danger: '#c8423b',
+    },
+    tokens: { '--muted': '#5f5f5a', '--accent-ink': '#fbf4f8', '--accent-hover': '#722e57' },
+  },
+  {
+    // The same design system's dark scheme: near-black and warm greys, with a pale orchid accent.
+    name: 'Orchid',
+    colors: {
+      background: '#0d0d0c',
+      surface: '#2c2c2a',
+      text: '#fafaf9',
+      line: '#5f5f5a',
+      accent: '#eccadd',
+      link: '#eccadd',
+      success: '#4cb782',
+      danger: '#e06c6c',
+    },
+    tokens: { '--muted': '#a8a8a3', '--accent-ink': '#3f1a31', '--accent-hover': '#f6e6ef' },
   },
 ]
 
@@ -221,7 +266,7 @@ const TOKENS: { name: string; from: ThemeColor[]; value: (c: Bases) => string }[
   {
     name: '--term-bg',
     from: ['background'],
-    value: c => (c.light ? '#101216' : hex(mix(c.background, BLACK, 0.22))),
+    value: c => (c.light ? '#111111' : hex(mix(c.background, BLACK, 0.22))),
   },
   // Fixed hues (commits, cloud sessions, ideas) made dark enough to read on a light background.
   { name: '--purple', from: ['background', 'text'], value: c => (c.light ? hex(mix(rgb('#c49cf0'), BLACK, 0.4)) : '#c49cf0') },

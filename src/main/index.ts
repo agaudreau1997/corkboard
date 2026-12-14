@@ -1252,7 +1252,7 @@ function appWindow(size: Pick<Electron.BrowserWindowConstructorOptions, 'width' 
   const w = new BrowserWindow({
     ...size,
     show: false,
-    backgroundColor: '#15171c',
+    backgroundColor: '#161616',
     autoHideMenuBar: true,
     icon: path.join(__dirname, '../../build/icon.png'),
     webPreferences: {
