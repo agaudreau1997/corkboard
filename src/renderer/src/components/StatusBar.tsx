@@ -5,10 +5,11 @@
 //
 // - one box per code repo of that board, each with a colour edge taken from its name, its name,
 //   branch, how far it is ahead of (↑) and behind (↓) its upstream, and how many files are changed
-//   (or *clean*). The main process watches the repos, so a commit made in a terminal shows at once.
-//   A repo slow to answer (a big tree, read for the first time) gets its box once it has, and the
-//   others don't wait for it. Push, Pull and Run sit joined at the box's end, so it is plain which
-//   repo they act on; Run is Stop and Restart while that repo's run goes, and each repo's run is
+//   (or *clean*). The branch is a button: it opens the branch picker (BranchPicker.tsx), which
+//   switches the checkout and leads to its History page. The main process watches the repos, so a
+//   commit made in a terminal shows at once. A repo slow to answer (a big tree, read for the first
+//   time) gets its box once it has, and the others don't wait for it. Push, Pull and Run sit joined
+//   at the box's end, so it is plain which repo they act on; Run is Stop and Restart while that repo's run goes, and each repo's run is
 //   its own, so a game and its engine run side by side. Push asks first; Pull only fast-forwards.
 // - the board repo's sync, only while it runs (once it has run a while) or once it stopped
 //   (useSyncNotice): syncing it is the app's job, so while all is well it says nothing. Stopped,
@@ -116,8 +117,8 @@ function RepoBox({
   status: RepoStatus
   def?: CodeRepo
   several: boolean
-  busy?: 'push' | 'pull'
-  /** A push or pull is under way in one of the repos: the buttons wait for it. */
+  busy?: 'push' | 'pull' | 'switch'
+  /** A push, pull or switch is under way in one of the repos: the buttons wait for it. */
   locked: boolean
   /** The repo's run command: it runs in that repo's checkout. */
   run?: BoardRun
@@ -148,9 +149,15 @@ function RepoBox({
       title={def?.about ? `${status.repo}: ${def.about}` : status.repo}
     >
       <span className="repo-name">{name}</span>
-      <span className="repo-branch" title={branch ? `On ${branch}` : 'HEAD is detached'}>
-        {branch ?? `detached at ${status.head ?? '?'}`}
-      </span>
+      <button
+        className="repo-branch"
+        title={`${branch ? `On ${branch}` : 'HEAD is detached'}: switch the branch, or see its history${where}`}
+        aria-haspopup="dialog"
+        disabled={locked}
+        onClick={() => actions.openBranchPicker(path, name)}
+      >
+        {busy === 'switch' ? 'Switching…' : (branch ?? `detached at ${status.head ?? '?'}`)}
+      </button>
       <span className={`repo-state${diverged ? ' diverged' : ''}`}>
         {upstream ? (
           <>

@@ -1100,15 +1100,27 @@ code,
   color: var(--text);
 }
 
-/* The branch may be long: it is cut, not wrapped. */
+/* The branch may be long: it is cut, not wrapped. A button (the branch picker), drawn as text
+   until it is pointed at. */
 .repo-branch {
   min-width: 0;
   max-width: 22ch;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  margin: 0 -5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--text-2);
+}
+
+.repo-branch:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .repo-state {
@@ -4183,6 +4195,144 @@ select.quiet {
   text-align: center;
 }
 
+/* ---- the History page of a project's Files tab (HistoryView.tsx) -------------------------- */
+
+/* The commits down the left, the one picked on the right: its message, then its files and diff as
+   the Changes view draws them. */
+.history-bar {
+  padding-bottom: 4px;
+}
+
+.history-bar > .segmented,
+.history-bar > .ghost {
+  margin-bottom: 0;
+}
+
+.history-branch {
+  font-family: var(--mono);
+  color: var(--text-2);
+}
+
+.history-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(240px, 360px) minmax(0, 1fr);
+}
+
+.history-commits {
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.history-commit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  min-width: 0;
+  flex: none;
+}
+
+.history-commit:hover {
+  background: var(--hover);
+}
+
+.history-commit.on {
+  background: var(--active);
+}
+
+.history-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.history-unpushed {
+  margin-right: 5px;
+  font-family: var(--mono);
+  color: var(--accent);
+}
+
+.history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.history-sha {
+  font-family: var(--mono);
+  color: var(--text-2);
+}
+
+.history-ref {
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  font: 10.5px var(--mono);
+  color: var(--cyan);
+}
+
+.history-more {
+  margin: 6px auto;
+}
+
+.history-detail {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.history-card {
+  padding: 1px 7px;
+  font: 11px var(--mono);
+}
+
+.history-message {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  font: 12px var(--mono);
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+/* ---- the status bar's branch picker (BranchPicker.tsx), in the look of Ctrl+P --------------- */
+
+.search-result.disabled {
+  cursor: default;
+}
+
+.search-result.disabled .search-label {
+  color: var(--muted);
+}
+
+.search-foot .spacer {
+  flex: 1;
+}
+
+.search-foot button {
+  padding: 0 8px;
+  font-size: 11px;
+}
+
 /* ---- the Files view (FilesView.tsx) and Ctrl+P (FilePicker.tsx) ------------------------- */
 
 /* A session's Files view, or a project's Files tab: its open files along the top, the editor under
@@ -4233,8 +4383,14 @@ select.quiet {
   font: 10.5px var(--mono);
 }
 
-.files-roots {
+.files-roots,
+.files-pages {
   margin-bottom: 4px;
+}
+
+.files-pages button {
+  padding: 2px 10px;
+  font-size: 12px;
 }
 
 .files-roots button,

@@ -6,9 +6,10 @@
 // the last one. The rows follow the side panel's order of projects (`sessionRows`); each row's
 // sessions start right after its own board's tab, not under a longer project name of another row.
 //
-// A project's Files tab (its code repo's files in an editor, FilesView.tsx) sits right after its
-// board's tab, once opened (Ctrl+P with no session in front, or the tab's menu); a project with one
-// open has a row of its own, as one with a session does.
+// A project's Files tab (its code repo's files in an editor, FilesView.tsx, or the History of its
+// branch, HistoryView.tsx) sits right after its board's tab, once opened (Ctrl+P with no session in
+// front, the tab's menu, or the status bar's branch picker); a project with one open has a row of
+// its own, as one with a session does.
 //
 // The tab that is lit fills the main area, a board, a Files tab or a session, and only one is: Ctrl+` goes
 // between the board and the session shown last (`activeTab`, `activeTerminal`). Every running
@@ -241,6 +242,7 @@ function SessionTab({ info, active }: { info: PtyInfo; active: boolean }) {
 function FilesTab({ project }: { project: ProjectNode }) {
   const open = useStore(s => s.filesTabs.includes(project.id))
   const lit = useStore(s => s.mode === 'files' && s.activeFiles === project.id)
+  const history = useStore(s => s.projectPages[project.id] === 'history')
   const unsaved = useStore(s => {
     const view = s.fileViews[projectOwner(project.id)]
     return !!view && view.open.some(r => s.unsaved.includes(fileKey(r)))
@@ -252,14 +254,14 @@ function FilesTab({ project }: { project: ProjectNode }) {
       aria-selected={lit}
       className={`tab files-tab-button${lit ? ' active' : ''}${unsaved ? ' unsaved' : ''}`}
       data-project={project.id}
-      title={`The files of ${project.name}'s code repo${unsaved ? '\nSome are not saved' : ''}`}
+      title={`${history ? 'The history of' : 'The files of'} ${project.name}'s code repo${unsaved ? '\nSome files are not saved' : ''}`}
       onClick={() => showFilesTab(project.id)}
       onMouseDown={e => e.button === 1 && e.preventDefault()}
       onAuxClick={e => e.button === 1 && void closeFilesTab(project.id)}
       onContextMenu={e => openContextMenu(e, [{ label: 'Close the tab', onSelect: () => void closeFilesTab(project.id) }])}
     >
-      <Icon name="file" />
-      <span className="tab-project">Files</span>
+      <Icon name={history ? 'branch' : 'file'} />
+      <span className="tab-project">{history ? 'History' : 'Files'}</span>
       <button
         className="tab-close"
         aria-label="Close the Files tab"
@@ -279,7 +281,12 @@ function tabMenu(tab: Tab): MenuItem[] {
   const project = useStore.getState().projects.find(p => p.id === projectIdOf(tab.path))
   return [
     { label: 'Open in its own window', onSelect: () => actions.popOutProject(projectIdOf(tab.path)) },
-    { label: 'Files', hint: 'Ctrl+P', onSelect: () => showFilesTab(projectIdOf(tab.path)) },
+    {
+      label: 'Files',
+      hint: 'Ctrl+P',
+      onSelect: () => showFilesTab(projectIdOf(tab.path), 'files'),
+    },
+    { label: 'History', onSelect: () => showFilesTab(projectIdOf(tab.path), 'history') },
     { label: 'Close the tab', onSelect: () => actions.closeTab(tab.path) },
     ...(project ? ['separator' as const, ...projectMenu(project, false)] : []),
   ]

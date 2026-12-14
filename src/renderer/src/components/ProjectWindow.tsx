@@ -10,6 +10,7 @@ import { useBoardKeys } from '../App'
 import { actions, PROJECT, useStore } from '../state'
 import { useProjectTheme } from '../theme'
 import { BoardPane } from './BoardPane'
+import { BranchPicker } from './BranchPicker'
 import { CardDetail } from './CardDetail'
 import { ContextMenuHost } from './ContextMenu'
 import { Modals } from './Modals'
@@ -50,6 +51,7 @@ export function ProjectWindow() {
         <CardDetail />
       </div>
       <StatusBar />
+      <BranchPicker />
       <Modals />
       <ContextMenuHost />
       {toast && (

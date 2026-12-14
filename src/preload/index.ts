@@ -103,6 +103,11 @@ const api: CorkboardApi = {
     watchRepo: boardPath => invoke('git:watchRepo', boardPath),
     push: (boardPath, repo) => invoke('git:push', boardPath, repo),
     pull: (boardPath, repo) => invoke('git:pull', boardPath, repo),
+    history: (boardPath, repo, skip) => invoke('git:history', boardPath, repo, skip),
+    commitChanges: (boardPath, repo, sha) => invoke('git:commitChanges', boardPath, repo, sha),
+    commitTexts: (boardPath, repo, sha, file, from) => invoke('git:commitTexts', boardPath, repo, sha, file, from),
+    branches: (boardPath, repo) => invoke('git:branches', boardPath, repo),
+    switchBranch: (boardPath, repo, branch, how) => invoke('git:switch', boardPath, repo, branch, how),
   },
   pty: {
     create: opts => invoke('pty:create', opts),

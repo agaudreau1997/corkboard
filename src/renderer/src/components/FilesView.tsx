@@ -10,7 +10,7 @@
 // unsaved, else a bar asks which to keep and can show the two side by side (src/renderer/src/files.ts
 // does the work; this draws it).
 
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { baseName, type FileContent, type FileRoot } from '@shared/files'
 import {
   type Buffer,
@@ -35,8 +35,9 @@ import {
   togglePicker,
 } from '../files'
 import type { Monaco } from '../monaco'
-import { errorText, type FileRef, useStore } from '../state'
+import { actions, errorText, type FileRef, useStore } from '../state'
 import { useWheelSideways } from '../wheelSideways'
+import { HistoryView } from './HistoryView'
 import { Icon } from './Icon'
 
 type Editor = ReturnType<Monaco['editor']['create']>
@@ -64,7 +65,7 @@ function useRoots(owner: string): FileRoot[] | null {
   return roots
 }
 
-export function FilesView({ owner }: { owner: string }) {
+export function FilesView({ owner, lead }: { owner: string; lead?: ReactNode }) {
   const roots = useRoots(owner)
   const view = useStore(s => s.fileViews[owner])
   const unsaved = useStore(s => s.unsaved)
@@ -81,6 +82,7 @@ export function FilesView({ owner }: { owner: string }) {
   if (roots && !roots.length) {
     return (
       <div className="files-view">
+        {lead && <div className="files-bar">{lead}</div>}
         <div className="files-empty">{'project' in parseOwner(owner) ? 'This board has no code repo on this machine: set one in its settings.' : 'This session has no folder here.'}</div>
       </div>
     )
@@ -88,6 +90,7 @@ export function FilesView({ owner }: { owner: string }) {
   return (
     <div className="files-view">
       <div className="files-bar">
+        {lead}
         {roots && roots.length > 1 && (
           <div className="segmented files-roots" role="tablist" aria-label="Repo">
             {roots.map(r => (
@@ -155,12 +158,26 @@ export function FilesView({ owner }: { owner: string }) {
   )
 }
 
-/** A project's Files tab: its Files view over the code repo of its board, filling the main area. */
+/**
+ * A project's Files tab, filling the main area: its Files page (the Files view over the code repo
+ * of its board) or its History page (the commits of that repo's branch, HistoryView.tsx), switched
+ * at the start of either one's bar.
+ */
 export function ProjectFiles({ projectId }: { projectId: string }) {
   const name = useStore(s => s.projects.find(p => p.id === projectId)?.name)
+  const page = useStore(s => s.projectPages[projectId] ?? 'files')
+  const lead = (
+    <div className="segmented files-pages" role="tablist" aria-label="Page">
+      {(['files', 'history'] as const).map(p => (
+        <button key={p} role="tab" aria-selected={p === page} className={p === page ? 'on' : ''} onClick={() => actions.showProjectPage(projectId, p)}>
+          {p === 'files' ? 'Files' : 'History'}
+        </button>
+      ))}
+    </div>
+  )
   return (
-    <section className="files-page" aria-label={`Files: ${name ?? projectId}`}>
-      <FilesView owner={projectOwner(projectId)} />
+    <section className="files-page" aria-label={`${page === 'files' ? 'Files' : 'History'}: ${name ?? projectId}`}>
+      {page === 'files' ? <FilesView owner={projectOwner(projectId)} lead={lead} /> : <HistoryView projectId={projectId} lead={lead} />}
     </section>
   )
 }
