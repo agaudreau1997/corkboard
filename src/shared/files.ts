@@ -168,3 +168,90 @@ export function baseName(file: string): string {
 export function isImageFile(file: string): boolean {
   return /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(file)
 }
+
+// ---- find in files (Ctrl+Shift+F) ----------------------------------------------------------------
+
+/** The search's toggles, as VS Code's: match case, whole word, regular expression. */
+export type GrepOptions = { caseSensitive?: boolean; word?: boolean; regex?: boolean }
+
+/** A line that matched: its file, its number (from 1) and its text (cut short past MAX_GREP_LINE). */
+export type GrepMatch = { file: string; line: number; text: string }
+
+/** A search's answer: the lines found, at most MAX_GREP_MATCHES, and whether there were more. */
+export type GrepResult = { matches: GrepMatch[]; more: boolean }
+
+/** The lines a search lists at most: past this it stops, and says there are more. */
+export const MAX_GREP_MATCHES = 2000
+/** A matching line's text is cut past this many characters (a minified file has lines of megabytes). */
+export const MAX_GREP_LINE = 400
+
+/**
+ * `git grep`'s arguments for a query: line numbers, NUL between the fields (so a path holds any
+ * character), binary files left out, untracked files in (the ignored still out), and the query
+ * as a fixed string unless it is a regular expression (git's extended ones).
+ */
+export function grepArgs(query: string, opts: GrepOptions): string[] {
+  return [
+    '--no-optional-locks',
+    '-c',
+    'core.quotepath=off',
+    'grep',
+    '-n',
+    '-z',
+    '-I',
+    '--untracked',
+    '--no-color',
+    ...(opts.caseSensitive ? [] : ['-i']),
+    ...(opts.word ? ['-w'] : []),
+    opts.regex ? '-E' : '-F',
+    '-e',
+    query,
+  ]
+}
+
+/** One line of `git grep -n -z`'s output (`path\0line\0text`); null for anything else. */
+export function parseGrepLine(raw: string): GrepMatch | null {
+  const a = raw.indexOf('\0')
+  const b = a < 0 ? -1 : raw.indexOf('\0', a + 1)
+  if (a <= 0 || b < 0) return null
+  const line = Number(raw.slice(a + 1, b))
+  if (!Number.isInteger(line) || line < 1) return null
+  const text = raw.slice(b + 1).replace(/\r$/, '')
+  return { file: raw.slice(0, a), line, text: text.length > MAX_GREP_LINE ? `${text.slice(0, MAX_GREP_LINE)}…` : text }
+}
+
+/**
+ * Where a query matches in a line, for the highlight: `[start, end)` pairs, read again in the
+ * window as git matched it (a regular expression that JavaScript reads otherwise just goes
+ * unmarked).
+ */
+export function matchRanges(text: string, query: string, opts: GrepOptions): [number, number][] {
+  if (!query) return []
+  let pattern = opts.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (opts.word) pattern = `(?<![A-Za-z0-9_])(?:${pattern})(?![A-Za-z0-9_])`
+  let re: RegExp
+  try {
+    re = new RegExp(pattern, opts.caseSensitive ? 'g' : 'gi')
+  } catch {
+    return []
+  }
+  const out: [number, number][] = []
+  for (let m = re.exec(text); m && out.length < 50; m = re.exec(text)) {
+    if (m[0].length === 0) {
+      re.lastIndex++
+      continue
+    }
+    out.push([m.index, m.index + m[0].length])
+  }
+  return out
+}
+
+/** The lines found, by file, in the order git listed them. */
+export function groupMatches(matches: GrepMatch[]): { file: string; matches: GrepMatch[] }[] {
+  const groups = new Map<string, GrepMatch[]>()
+  for (const m of matches) {
+    if (!groups.has(m.file)) groups.set(m.file, [])
+    groups.get(m.file)!.push(m)
+  }
+  return [...groups].map(([file, list]) => ({ file, matches: list }))
+}

@@ -191,6 +191,14 @@ async function changedOnDisk(dir: string, file: string) {
   replaceText(buffer, theirs)
 }
 
+const revealed = new Set<(ref: FileRef) => void>()
+
+/** Hears a line asked for in a file, for an editor that shows it already. */
+export function onReveal(hear: (ref: FileRef) => void): () => void {
+  revealed.add(hear)
+  return () => revealed.delete(hear)
+}
+
 /** The line to show a file at when it next comes up in a view (and forgets it). */
 export function takeReveal(ref: FileRef): number | undefined {
   const line = reveals.get(fileKey(ref))
@@ -210,6 +218,7 @@ export async function openFile(owner: string, ref: FileRef, line?: number): Prom
     return
   }
   if (line) reveals.set(fileKey(ref), line)
+  if (line) queueMicrotask(() => revealed.forEach(hear => hear(ref)))
   set(s => {
     const view: FileView = s.fileViews[owner] ?? { root: ref.dir, open: [], active: 0 }
     const at = view.open.findIndex(r => sameRef(r, ref))
@@ -321,8 +330,11 @@ export function ownerInFront(s: State): string | null {
   return s.activeTab ? projectOwner(projectIdOf(s.activeTab)) : null
 }
 
-/** Ctrl+P (`files`) or Ctrl+Shift+F (`grep`): its picker over the window, for the view in front; again, it closes. */
-export function togglePicker(kind: 'files' | 'grep') {
+/**
+ * Ctrl+P (`files`) or Ctrl+Shift+F (`grep`): its picker over the window, for the view in front;
+ * again, it closes. `seed` is what the search starts on (the editor's selection).
+ */
+export function togglePicker(kind: 'files' | 'grep', seed?: string) {
   const s = get()
   if (s.picker?.kind === kind) return set({ picker: null })
   const owner = ownerInFront(s)
@@ -330,7 +342,7 @@ export function togglePicker(kind: 'files' | 'grep') {
     actions.toast('Open a project first: its files are those of its code repo.')
     return
   }
-  set({ picker: { kind, owner }, searchOpen: false, contextMenu: null })
+  set({ picker: { kind, owner, ...(seed ? { seed } : {}) }, searchOpen: false, contextMenu: null })
 }
 
 /** Whether a picker's second action, naming the file in a session's prompt, is there for an owner. */

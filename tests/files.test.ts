@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fuzzyScore, looksLikeText, matchFiles, mention } from '../src/shared/files'
+import { fuzzyScore, grepArgs, groupMatches, looksLikeText, matchFiles, matchRanges, mention, parseGrepLine } from '../src/shared/files'
 
 describe('fuzzyScore', () => {
   it('matches letters in order, in any case, spaces left out', () => {
@@ -86,5 +86,62 @@ describe('looksLikeText', () => {
   it('takes a NUL for binary', () => {
     expect(looksLikeText(new TextEncoder().encode('plain text\n'))).toBe(true)
     expect(looksLikeText(new Uint8Array([0x89, 0x50, 0x00, 0x47]))).toBe(false)
+  })
+})
+
+describe('find in files', () => {
+  it("asks git for a fixed string, any case, untracked files in, unless told otherwise", () => {
+    const args = grepArgs('a.b', {})
+    expect(args).toEqual(expect.arrayContaining(['grep', '-n', '-z', '-I', '--untracked', '-i', '-F', '-e', 'a.b']))
+    expect(args.slice(-2)).toEqual(['-e', 'a.b'])
+    const strict = grepArgs('a.b', { caseSensitive: true, word: true, regex: true })
+    expect(strict).not.toContain('-i')
+    expect(strict).toEqual(expect.arrayContaining(['-w', '-E']))
+    expect(strict).not.toContain('-F')
+  })
+
+  it("passes a query that starts with a dash as the pattern, not an option", () => {
+    expect(grepArgs('-n', {}).slice(-2)).toEqual(['-e', '-n'])
+  })
+
+  it('reads a line of git grep -n -z', () => {
+    expect(parseGrepLine('src/a b.ts\x0012\x00  const x = 1')).toEqual({ file: 'src/a b.ts', line: 12, text: '  const x = 1' })
+    expect(parseGrepLine('a.ts\x003\x00with\x00nul')).toEqual({ file: 'a.ts', line: 3, text: 'with\x00nul' })
+    expect(parseGrepLine('')).toBeNull()
+    expect(parseGrepLine('Binary file x matches')).toBeNull()
+  })
+
+  it('cuts a very long line short', () => {
+    const m = parseGrepLine(`min.js\x001\x00${'x'.repeat(5000)}`)!
+    expect(m.text.length).toBe(401)
+    expect(m.text.endsWith('…')).toBe(true)
+  })
+
+  it('finds where the query matches in a line', () => {
+    expect(matchRanges('State state STATE', 'state', {})).toEqual([
+      [0, 5],
+      [6, 11],
+      [12, 17],
+    ])
+    expect(matchRanges('State state', 'state', { caseSensitive: true })).toEqual([[6, 11]])
+    expect(matchRanges('a.b axb', 'a.b', {})).toEqual([[0, 3]])
+    expect(matchRanges('a.b axb', 'a.b', { regex: true })).toEqual([
+      [0, 3],
+      [4, 7],
+    ])
+    expect(matchRanges('state states restate', 'state', { word: true })).toEqual([[0, 5]])
+    expect(matchRanges('anything', '(', { regex: true })).toEqual([])
+  })
+
+  it('groups the lines by file, in the order found', () => {
+    const groups = groupMatches([
+      { file: 'b.ts', line: 1, text: 'x' },
+      { file: 'a.ts', line: 4, text: 'x' },
+      { file: 'b.ts', line: 9, text: 'x' },
+    ])
+    expect(groups.map(g => [g.file, g.matches.map(m => m.line)])).toEqual([
+      ['b.ts', [1, 9]],
+      ['a.ts', [4]],
+    ])
   })
 })

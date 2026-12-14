@@ -33,7 +33,7 @@ import type {
   UpdateStatus,
 } from '@shared/types'
 import { type ChangesScope, recordedSession, type SessionFolder, sessionFolders } from '@shared/changes'
-import type { FileRoot, FilesTarget } from '@shared/files'
+import type { FileRoot, FilesTarget, GrepOptions } from '@shared/files'
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { NOT_SIGNED_IN, overrides } from '@shared/account'
@@ -43,7 +43,7 @@ import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
 import { ChangesWatch, fileDiff } from './changes'
-import { FileRoots, listFiles, OpenFilesWatch, readFile, writeFile } from './files'
+import { FileRoots, GrepRunner, listFiles, OpenFilesWatch, readFile, writeFile } from './files'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
@@ -175,6 +175,21 @@ function fileWatchOf(contents: WebContents): OpenFilesWatch {
     watch = made
   }
   return watch
+}
+
+const greps = new Map<WebContents, GrepRunner>()
+function grepOf(contents: WebContents): GrepRunner {
+  let runner = greps.get(contents)
+  if (!runner) {
+    const made = new GrepRunner()
+    greps.set(contents, made)
+    contents.once('destroyed', () => {
+      made.stop()
+      greps.delete(contents)
+    })
+    runner = made
+  }
+  return runner
 }
 
 /**
@@ -854,6 +869,10 @@ function registerIpc(): void {
   })
   ipcMain.handle('files:read', async (_e, dir: string, file: string) => readFile(await fileRoots.resolve(dir, file)))
   ipcMain.handle('files:write', async (_e, dir: string, file: string, text: string) => writeFile(await fileRoots.resolve(dir, file), String(text)))
+  ipcMain.handle('files:grep', (e, dir: string, query: string, opts: GrepOptions) => {
+    if (!fileRoots.has(dir)) throw new Error('That folder is not open here.')
+    return grepOf(e.sender).run(dir, String(query), opts ?? {})
+  })
   ipcMain.handle('files:watch', async (e, files: { dir: string; file: string }[]) => {
     const checked = await Promise.all(files.map(f => fileRoots.resolve(f.dir, f.file).then(full => ({ ...f, full }), () => null)))
     fileWatchOf(e.sender).set(checked.filter(f => f !== null))

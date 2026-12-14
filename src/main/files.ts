@@ -1,6 +1,7 @@
 // The disk behind the Files view (src/renderer/src/components/FilesView.tsx): the files of a folder
-// as git lists them, a file read for the editor or saved from it, and a watch on the files a window
-// has open, so one the agent rewrites is read again there.
+// as git lists them, a file read for the editor or saved from it, a watch on the files a window has
+// open, so one the agent rewrites is read again there, and the search through them (Ctrl+Shift+F,
+// `git grep`, which respects .gitignore and comes with git, so there is no ripgrep to ship).
 //
 // A window may only reach the folders main gave it as roots (a session's folders, a board's code
 // repos: `FileRoots`), and only files inside them: a path that climbs out, or a symlink that leads
@@ -11,9 +12,23 @@
 // nothing. A change is sent as it is; the window reads the file again and decides what it means
 // (nothing, when it is what it saved itself).
 
+import { type ChildProcess, spawn } from 'node:child_process'
 import { type FSWatcher, promises as fs, watch } from 'node:fs'
 import path from 'node:path'
-import { type FileContent, type FileRoot, isImageFile, looksLikeText, MAX_EDIT_BYTES, MAX_IMAGE_BYTES } from '@shared/files'
+import {
+  type FileContent,
+  type FileRoot,
+  grepArgs,
+  type GrepMatch,
+  type GrepOptions,
+  type GrepResult,
+  isImageFile,
+  looksLikeText,
+  MAX_EDIT_BYTES,
+  MAX_GREP_MATCHES,
+  MAX_IMAGE_BYTES,
+  parseGrepLine,
+} from '@shared/files'
 import { git } from './git'
 
 /** The folders windows were given to open files in: only those are read and written. */
@@ -156,5 +171,64 @@ export class OpenFilesWatch {
         this.send(which.dir, which.file)
       }, this.debounceMs),
     )
+  }
+}
+
+/**
+ * A window's search: one `git grep` at a time, which a newer query stops at once (a search typed
+ * letter by letter starts one per letter), and which stops itself once it has found the most the
+ * window lists.
+ */
+export class GrepRunner {
+  private proc?: ChildProcess
+  private generation = 0
+
+  /** The lines matching a query in a folder; null when a newer search (or `stop`) overtook it. */
+  run(dir: string, query: string, opts: GrepOptions): Promise<GrepResult | null> {
+    this.stop()
+    const generation = this.generation
+    if (!query) return Promise.resolve({ matches: [], more: false })
+    return new Promise((resolve, reject) => {
+      const proc = spawn('git', grepArgs(query, opts), { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true })
+      this.proc = proc
+      const matches: GrepMatch[] = []
+      let more = false
+      let rest = ''
+      let errors = ''
+      proc.stdout.setEncoding('utf8')
+      proc.stdout.on('data', (chunk: string) => {
+        if (more) return
+        const lines = (rest + chunk).split('\n')
+        rest = lines.pop() ?? ''
+        for (const line of lines) {
+          const match = parseGrepLine(line)
+          if (!match) continue
+          if (matches.length >= MAX_GREP_MATCHES) {
+            more = true
+            proc.kill()
+            return
+          }
+          matches.push(match)
+        }
+      })
+      proc.stderr.setEncoding('utf8')
+      proc.stderr.on('data', (chunk: string) => (errors += chunk))
+      proc.on('error', reject)
+      proc.on('close', code => {
+        if (this.proc === proc) this.proc = undefined
+        if (generation !== this.generation) return resolve(null)
+        const last = !more && rest ? parseGrepLine(rest) : null
+        if (last && matches.length < MAX_GREP_MATCHES) matches.push(last)
+        // 1: nothing matched. Killed for having found enough: what it found.
+        if (more || code === 0 || code === 1) return resolve({ matches, more })
+        reject(new Error(errors.trim().replace(/^fatal: /, '') || `git grep failed (${code}).`))
+      })
+    })
+  }
+
+  stop(): void {
+    this.generation++
+    this.proc?.kill()
+    this.proc = undefined
   }
 }

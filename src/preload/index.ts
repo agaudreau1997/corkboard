@@ -94,6 +94,7 @@ const api: CorkboardApi = {
     list: dir => invoke('files:list', dir),
     read: (dir, file) => invoke('files:read', dir, file),
     write: (dir, file, text) => invoke('files:write', dir, file, text),
+    grep: (dir, query, opts) => invoke('files:grep', dir, query, opts),
     watch: files => invoke('files:watch', files),
     unsaved: count => ipcRenderer.send('files:unsaved', count),
   },

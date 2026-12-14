@@ -1,5 +1,5 @@
 // Ctrl+P: a file of the folder in front, found by its name over the window, the way VS Code's quick
-// open finds one. The folder is that of the Files view in front (`ownerInFront`): the session's, or
+// open finds one (Ctrl+Shift+F, its twin for the files' text, is FindInFiles.tsx). The folder is that of the Files view in front (`ownerInFront`): the session's, or
 // its project's code repo; a view over several repos lists the one it has picked, and a switch
 // here picks another. The files are `git ls-files` there, matched fuzzily (`matchFiles`).
 //
@@ -11,33 +11,37 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { baseName, type FileRoot, matchFiles } from '@shared/files'
 import { canMention, mentionInPrompt, openFile, parseOwner, rootsOf, setRoot, togglePicker } from '../files'
 import { api, errorText, useStore } from '../state'
+import { FindInFiles } from './FindInFiles'
 import { Icon } from './Icon'
 import { Lightbox } from './Lightbox'
 
 /** Each folder's files as last listed, for the picker to open on at once while it lists them again. */
 const listed = new Map<string, string[]>()
 
-/** The picker, while it is open, and an image file opened from it, in the lightbox. */
+/** The pickers, while one is open (Ctrl+P's, or Ctrl+Shift+F's search), and an image file opened from them. */
 export function FilePicker() {
-  const picker = useStore(s => (s.picker?.kind === 'files' ? s.picker : null))
+  const picker = useStore(s => s.picker)
   const image = useStore(s => s.fileImage)
   return (
     <>
-      {picker && <Picker key={picker.owner} owner={picker.owner} />}
+      {picker?.kind === 'files' && <Picker key={picker.owner} owner={picker.owner} />}
+      {picker?.kind === 'grep' && <FindInFiles key={picker.owner} owner={picker.owner} seed={picker.seed} />}
       {image && <Lightbox images={[image]} start={0} onClose={() => useStore.setState({ fileImage: null })} />}
     </>
   )
 }
 
 /**
- * The pickers' keys, in a window with sessions or boards: Ctrl+P for a file. A terminal keeps its
- * keys (Ctrl+P is a shell's previous line), as it does Ctrl+K, and a dialog keeps the window.
+ * The pickers' keys, in a window with sessions or boards: Ctrl+P for a file, Ctrl+Shift+F to search
+ * the files' text. A terminal keeps its keys (Ctrl+P is a shell's previous line), as it does Ctrl+K,
+ * and a dialog keeps the window.
  */
 export function usePickerKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return
-      const kind = !e.shiftKey && e.key.toLowerCase() === 'p' ? 'files' : null
+      const letter = e.key.toLowerCase()
+      const kind = !e.shiftKey && letter === 'p' ? 'files' : e.shiftKey && letter === 'f' ? 'grep' : null
       if (!kind) return
       if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.xterm-host')) return
       e.preventDefault()
@@ -48,10 +52,40 @@ export function usePickerKeys() {
   }, [])
 }
 
-function Picker({ owner }: { owner: string }) {
+/** The folders a picker can look in, and the one it does: the view's own pick, else the first. */
+export function usePickerRoot(owner: string): { roots: FileRoot[] | null; root: FileRoot | undefined } {
   const [roots, setRoots] = useState<FileRoot[] | null>(null)
   const picked = useStore(s => s.fileViews[owner]?.root)
-  const root = roots?.find(r => r.dir === picked) ?? roots?.[0]
+  useEffect(() => {
+    void rootsOf(owner).then(setRoots, () => setRoots([]))
+  }, [owner])
+  return { roots, root: roots?.find(r => r.dir === picked) ?? roots?.[0] }
+}
+
+/** The switch between the repos of a view over several, under a picker's field. */
+export function RootSwitch({ owner, roots, root }: { owner: string; roots: FileRoot[] | null; root: FileRoot | undefined }) {
+  if (!roots || roots.length < 2) return null
+  return (
+    <div className="picker-roots segmented" role="tablist" aria-label="Repo">
+      {roots.map(r => (
+        <button
+          key={r.dir}
+          role="tab"
+          aria-selected={r === root}
+          className={r === root ? 'on' : ''}
+          title={r.dir}
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => setRoot(owner, r.dir)}
+        >
+          {r.name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function Picker({ owner }: { owner: string }) {
+  const { roots, root } = usePickerRoot(owner)
   const [files, setFiles] = useState<{ dir: string; list: string[]; error?: string }>()
   const [query, setQuery] = useState('')
   const [at, setAt] = useState(0)
@@ -62,9 +96,6 @@ function Picker({ owner }: { owner: string }) {
     return 'session' in o ? s.terminals.find(t => t.id === o.session)?.title : undefined
   })
 
-  useEffect(() => {
-    void rootsOf(owner).then(setRoots, () => setRoots([]))
-  }, [owner])
   useEffect(() => {
     if (!root) return
     const dir = root.dir
@@ -135,23 +166,7 @@ function Picker({ owner }: { owner: string }) {
           />
           <kbd>Esc</kbd>
         </div>
-        {roots && roots.length > 1 && (
-          <div className="picker-roots segmented" role="tablist" aria-label="Repo">
-            {roots.map(r => (
-              <button
-                key={r.dir}
-                role="tab"
-                aria-selected={r === root}
-                className={r === root ? 'on' : ''}
-                title={r.dir}
-                onMouseDown={e => e.preventDefault()}
-                onClick={() => setRoot(owner, r.dir)}
-              >
-                {r.name}
-              </button>
-            ))}
-          </div>
-        )}
+        <RootSwitch owner={owner} roots={roots} root={root} />
         <div className="search-results" id="file-results" role="listbox" aria-label="Files" ref={list}>
           {matches.map((m, i) => {
             const cut = m.path.lastIndexOf('/') + 1

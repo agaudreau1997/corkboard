@@ -267,7 +267,7 @@ export type State = UiPrefs & {
   /** The view each session shows (its header's switch); its first until one is picked. */
   sessionViews: Record<string, SessionViewId>
   /** Ctrl+P's file picker (`files`) or Ctrl+Shift+F's search (`grep`), over the window, for an owner. */
-  picker: { kind: 'files' | 'grep'; owner: string } | null
+  picker: { kind: 'files' | 'grep'; owner: string; seed?: string } | null
   /** An image file opened from a Files view, shown in the lightbox (a data URL). */
   fileImage: string | null
 }

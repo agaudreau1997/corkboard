@@ -3,11 +3,12 @@
 // worktree, for a worktree session); a project has one in its Files tab, over its board's code repo.
 // A folder with several repos (a session given more than one, a board with several) has a switch.
 //
-// Files come in by Ctrl+P (FilePicker.tsx), and are tabs along the view's top, an unsaved one
-// marked. The editor saves on Ctrl+S, keeps unsaved edits while another file, view or tab is shown,
-// and asks before a close would lose them. A file the agent changes on disk is followed: taken in
-// at once while nothing is unsaved, else a bar asks which to keep and can show the two side by side
-// (src/renderer/src/files.ts does the work; this draws it).
+// Files come in by Ctrl+P (FilePicker.tsx) or from a search of their text, Ctrl+Shift+F
+// (FindInFiles.tsx), and are tabs along the view's top, an unsaved one marked. The editor saves on
+// Ctrl+S, keeps unsaved edits while another file, view or tab is shown, and asks before a close
+// would lose them. A file the agent changes on disk is followed: taken in at once while nothing is
+// unsaved, else a bar asks which to keep and can show the two side by side (src/renderer/src/files.ts
+// does the work; this draws it).
 
 import { useEffect, useRef, useState } from 'react'
 import { baseName, type FileContent, type FileRoot } from '@shared/files'
@@ -21,6 +22,7 @@ import {
   keepMine,
   loadBuffer,
   loadMonaco,
+  onReveal,
   mentionInPrompt,
   parseOwner,
   projectOwner,
@@ -132,6 +134,9 @@ export function FilesView({ owner }: { owner: string }) {
         <button className="ghost small" title="Opens a file of this folder by its name (Ctrl+P)" onClick={() => togglePicker('files')}>
           Open file… <kbd>Ctrl+P</kbd>
         </button>
+        <button className="ghost small" title="Searches the text of this folder's files (Ctrl+Shift+F)" onClick={() => togglePicker('grep')}>
+          Find in files… <kbd>Ctrl+Shift+F</kbd>
+        </button>
       </div>
       {active ? (
         <EditorPane key={owner} owner={owner} file={active} path={nameOf(active)} />
@@ -187,6 +192,17 @@ function EditorPane({ owner, file, path }: { owner: string; file: FileRef; path:
         run: () => void (shown.current && saveBuffer(shown.current)),
       })
       made.addAction({ id: 'corkboard.open', label: 'Open a file…', keybindings: [KeyMod.CtrlCmd | KeyCode.KeyP], run: () => togglePicker('files') })
+      made.addAction({
+        id: 'corkboard.find',
+        label: 'Find in files…',
+        keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyF],
+        run: ed => {
+          // A selection on one line is what is looked for, as in VS Code.
+          const sel = ed.getSelection()
+          const text = sel && !sel.isEmpty() && sel.startLineNumber === sel.endLineNumber ? ed.getModel()?.getValueInRange(sel) : undefined
+          togglePicker('grep', text)
+        },
+      })
       if (canMention(owner)) {
         made.addAction({
           id: 'corkboard.mention',
@@ -225,6 +241,15 @@ function EditorPane({ owner, file, path }: { owner: string; file: FileRef; path:
     }
   }, [key])
 
+  // A line asked for in the file already shown (a search result in it): the editor goes there.
+  useEffect(
+    () =>
+      onReveal(ref => {
+        if (editor.current && shown.current && fileKey(ref) === fileKey(shown.current.ref)) attach(editor.current, shown.current)
+      }),
+    [],
+  )
+
   // The buffer in the editor.
   useEffect(() => {
     const buffer = current?.buffer ?? null
@@ -249,8 +274,8 @@ function EditorPane({ owner, file, path }: { owner: string; file: FileRef; path:
       )}
       {current?.error && <div className="files-empty">{current.error}</div>}
       {current?.content && <div className="files-empty">{contentNote(current.content)}</div>}
-      {!current && <div className="files-empty">Opening {baseName(file.file)}…</div>}
-      <div className="files-monaco" ref={host} hidden={!buffer || (conflict && diffing)} data-file={file.file} />
+      {/* Kept laid out while a file loads, so the editor never measures itself at no size. */}
+      <div className="files-monaco" ref={host} hidden={!!current?.content || !!current?.error || (conflict && diffing)} data-file={file.file} />
       {buffer && conflict && diffing && <ConflictDiff buffer={buffer} />}
     </div>
   )
@@ -264,11 +289,14 @@ function attach(editor: Editor, buffer: Buffer) {
     if (state) editor.restoreViewState(state)
   }
   const line = takeReveal(buffer.ref)
-  if (line) {
-    editor.setPosition({ lineNumber: line, column: 1 })
-    editor.revealLineInCenter(line)
-  }
-  requestAnimationFrame(() => editor.focus())
+  if (line) editor.setPosition({ lineNumber: line, column: 1 })
+  // Scrolled once the editor has its size: a view just shown measures none until it is laid out.
+  requestAnimationFrame(() => {
+    if (editor.getModel() !== buffer.model) return
+    editor.layout()
+    if (line) editor.revealLineInCenter(line)
+    editor.focus()
+  })
 }
 
 function contentNote(content: FileContent): string {

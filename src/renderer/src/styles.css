@@ -4370,6 +4370,119 @@ select.quiet {
   align-self: flex-start;
 }
 
+/* Ctrl+Shift+F (FindInFiles.tsx): wider and taller than the pickers, the lines found by file. */
+.grep-picker {
+  width: min(860px, 100%);
+  height: calc(100vh - 90px);
+}
+
+.grep-toggles {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+
+.grep-toggle {
+  min-width: 26px;
+  padding: 1px 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+
+.grep-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.grep-toggle.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.grep-picker .search-results.stale {
+  opacity: 0.6;
+}
+
+.grep-file + .grep-file {
+  margin-top: 6px;
+}
+
+.grep-file-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.grep-file-head svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  color: var(--muted);
+}
+
+.grep-file-name {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.grep-file-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.grep-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-3);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.grep-line {
+  gap: 12px;
+  padding: 3px 10px 3px 18px;
+  font: 12px var(--mono);
+}
+
+.grep-no {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  color: var(--muted);
+}
+
+.grep-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+
+.grep-text mark {
+  border-radius: 2px;
+  background: var(--select-line);
+  color: var(--text);
+}
+
+.grep-more {
+  color: var(--accent);
+}
+
 /* ---- a session's Conversation view (ConversationView.tsx) -------------------------------- */
 
 /* On the terminal's background, lit faintly from above in the accent: the same place as the

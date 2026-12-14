@@ -1083,6 +1083,7 @@ async function checkChangesView(cardId) {
  */
 async function checkFilesView(tackleBar) {
   const file = path.join(codeRepo, 'rover.txt')
+  const deep = path.join(codeRepo, 'deep.md')
   writeFileSync(file, 'wheels: 6\n')
   const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
   const picker = page.locator('.file-picker')
@@ -1140,11 +1141,41 @@ async function checkFilesView(tackleBar) {
       "Take theirs puts the disk's text in the editor, saved",
     )
     check(readFileSync(file, 'utf8') === 'wheels: 4\n', 'and leaves the file as it is on disk')
+    // Ctrl+Shift+F: the files' text searched, and a line found opened where it is.
+    writeFileSync(deep, `${Array.from({ length: 90 }, (_, i) => (i === 69 ? 'the buried rover key' : `line ${i + 1}`)).join('\n')}\n`)
+    const grep = page.locator('.grep-picker')
+    await page.keyboard.press('Control+Shift+F')
+    await grep.waitFor()
+    await grep.getByRole('combobox').fill('buried ROVER')
+    check(!!(await until(async () => (await grep.locator('.grep-line').count()) === 1)), 'Ctrl+Shift+F finds a line by its text, in any case')
+    check(
+      (await grep.locator('.grep-file-name').textContent()) === 'deep.md' &&
+        (await grep.locator('.grep-line .grep-no').textContent()) === '70' &&
+        (await grep.locator('.grep-line mark').textContent()) === 'buried rover',
+      `under its file, with its number and the match lit (${await grep.locator('.search-results').textContent()})`,
+    )
+    await grep.getByRole('button', { name: 'Match case (Alt+C)' }).click()
+    check(!!(await until(async () => (await grep.locator('.search-none').textContent().catch(() => ''))?.includes('Nothing found'))), 'Match case finds it no more')
+    await page.keyboard.press('Alt+c')
+    check(!!(await until(async () => (await grep.locator('.grep-line').count()) === 1)), 'Alt+C turns it off again')
+    await shot('07e-find-in-files')
+    await page.keyboard.press('Enter')
+    check(
+      !!(await until(async () => (await page.locator('.session-view .files-tab.on').textContent())?.includes('deep.md') && (await editorText('.session-view')).includes('the buried rover key'))),
+      `Enter opens the file in the Files view, at that line (${await page.locator('.session-view .files-tab.on').textContent().catch(() => '')}: ${(await editorText('.session-view').catch(() => '')).slice(0, 80)})`,
+    )
+    await shot('07f-found-line')
+    await page.keyboard.press('Control+Shift+F')
+    await grep.waitFor()
+    check((await grep.getByRole('combobox').inputValue()) === 'buried ROVER', 'the search opens again on the last query')
+    await until(async () => (await grep.locator('.grep-line').count()) === 1)
+    await page.keyboard.press('Control+Enter')
     // Ctrl+Enter names the file in the session's prompt: its Conversation box.
     await openByName('rover', 'Control+Enter')
     await views.getByRole('tab', { name: 'Conversation' }).click()
     const box = page.locator('.session-view').getByRole('textbox', { name: /^Message to / })
     check(!!(await until(async () => (await box.inputValue()).includes('@rover.txt'))), `Ctrl+Enter puts @rover.txt in the session's message (${await box.inputValue().catch(() => '')})`)
+    check((await box.inputValue()).includes('@deep.md#L70'), `and a line found, as @deep.md#L70 (${await box.inputValue()})`)
     // The box is off until the agent runs: the Conversation check empties it once it is on.
     // From the board, Ctrl+P opens the file in the project's Files tab, beside its board's tab.
     await tackleBar.locator('.tab').first().click()
@@ -1165,6 +1196,7 @@ async function checkFilesView(tackleBar) {
     check(!!(await until(async () => (await filesTab.count()) === 0 && (await page.locator('.files-page').count()) === 0)), 'closing the Files tab brings the board back')
   } finally {
     rmSync(file, { force: true })
+    rmSync(deep, { force: true })
     await page.locator(`.agent-tab`).first().click()
     await views.getByRole('tab', { name: 'Terminal' }).click()
   }

@@ -1,7 +1,7 @@
 // The bridge the preload script exposes as `window.corkboard`.
 
 import type { ChangesScope, FileDiff, SessionChanges } from './changes'
-import type { FileContent, FileRoot, FilesTarget } from './files'
+import type { FileContent, FileRoot, FilesTarget, GrepOptions, GrepResult } from './files'
 import type {
   AgentInfo,
   AppConfig,
@@ -216,6 +216,11 @@ export type CorkboardApi = {
     list(dir: string): Promise<string[]>
     read(dir: string, file: string): Promise<FileContent>
     write(dir: string, file: string, text: string): Promise<void>
+    /**
+     * Searches the text of a folder's files (`git grep`); a newer search of the window stops this
+     * one, which then answers null.
+     */
+    grep(dir: string, query: string, opts: GrepOptions): Promise<GrepResult | null>
     /** Watches exactly these open files of the window; a change comes as `on.fileChanged`. */
     watch(files: { dir: string; file: string }[]): Promise<void>
     /** How many open files of the window have unsaved edits: a quit asks first while any do. */
