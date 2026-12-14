@@ -1053,8 +1053,9 @@ async function checkChangesView(cardId) {
       !!(await until(async () => (await side('original')) === 'onetwothree' && (await side('modified')) === 'oneTWOthree', 15000)),
       `the diff of the file picked, in a diff editor: HEAD's text beside the working tree's (${await side('original')} | ${await side('modified')})`,
     )
+    // The marks come once Monaco has worked the diff out, a moment after the text.
     check(
-      (await diff.locator('.editor.original .line-delete').count()) >= 1 && (await diff.locator('.editor.modified .line-insert').count()) >= 1,
+      !!(await until(async () => (await diff.locator('.editor.original .line-delete').count()) >= 1 && (await diff.locator('.editor.modified .line-insert').count()) >= 1)),
       'the line changed marked on both sides',
     )
     check((await diff.locator('.monaco-diff-editor.side-by-side').count()) === 1, 'side by side to begin with')
@@ -1069,7 +1070,7 @@ async function checkChangesView(cardId) {
     await page.keyboard.type('four')
     check(!!(await until(async () => ((await diff.locator('.ch-diff-hint').textContent()) ?? '').includes('Not saved'))), 'an edit there is not saved yet, and says so')
     await shot('07g-changes-diff')
-    await page.keyboard.press('Control+s')
+    await page.keyboard.press('ControlOrMeta+s')
     check(!!(await until(() => readFileSync(path.join(codeRepo, 'drill.txt'), 'utf8') === 'one\nTWO\nthree\nfour')), `Ctrl+S there saves the file (${JSON.stringify(readFileSync(path.join(codeRepo, 'drill.txt'), 'utf8'))})`)
     check(!!(await until(async () => (await side('modified')) === 'oneTWOthreefour' && (await fileRow('drill.txt').locator('.ch-nums').textContent()) === '+2 −1')), 'and the view follows: its diff and its count')
     writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\nTWO\nthree\n')
@@ -1137,7 +1138,7 @@ async function checkFilesView(tackleBar) {
     await page.keyboard.press('Control+End')
     await page.keyboard.type('tyres: 4')
     check(!!(await until(() => page.locator('.session-view .files-tab.on.unsaved').count().then(n => n === 1))), 'an edit marks the file as not saved')
-    await page.keyboard.press('Control+s')
+    await page.keyboard.press('ControlOrMeta+s')
     check(
       !!(await until(async () => readFileSync(file, 'utf8') === 'wheels: 6\ntyres: 4' && (await page.locator('.session-view .files-tab.unsaved').count()) === 0)),
       `Ctrl+S saves it to disk, and the mark goes (${JSON.stringify(readFileSync(file, 'utf8'))})`,
@@ -2283,7 +2284,7 @@ try {
     check(ends.view <= ends.bar + 0.5 && ends.bar < ends.window, `the ${view.toLowerCase()} ends above it too (${JSON.stringify(ends)})`)
   }
   await page.locator('.segmented').getByRole('tab', { name: 'Board' }).click()
-  await page.locator('.column[data-list="done"] .card').first().click({ modifiers: ['Control'] })
+  await page.locator('.column[data-list="done"] .card').first().click({ modifiers: ['ControlOrMeta'] })
   await page.locator('.selection-bar').waitFor()
   const selEnd = await boardEnds(page)
   check(selEnd.selection <= selEnd.bar && selEnd.selection > 0, `and the selection bar floats above it (${JSON.stringify(selEnd)})`)
@@ -2344,6 +2345,7 @@ try {
   check(existsSync(path.join(codeRepo, 'notes.txt')), 'the uncommitted file coming along')
   await repoPanel.locator('.repo-branch').click()
   await branchPicker.locator('input').fill('mai')
+  await until(async () => ((await branchPicker.locator('.search-result').first().textContent().catch(() => '')) ?? '').startsWith('main'))
   await page.keyboard.press('Enter')
   check(!!(await until(async () => (await repoPanel.locator('.repo-branch').textContent()) === 'main')) && branchNow() === 'main', 'typing part of a name and Enter switches back to main')
   // A commit with a file in it, not pushed yet: the code repo's others are empty.
@@ -2835,11 +2837,18 @@ try {
   await bodySelect(0)
   const bodyMenu = await editMenuOn(page.locator('.card-modal .body-input .cm-content'))
   check(['Cut', 'Copy', 'Paste', 'Select all'].every(l => bodyMenu?.includes(l)), `a right-click in the description offers the edit menu (${JSON.stringify(bodyMenu)})`)
-  await bodySelect(0)
+  // The right-click put the page's selection where it clicked, and the editor can read it in after
+  // a selection set at once: set it until it stays at the top.
+  await until(async () => {
+    await bodySelect(0)
+    await sleep(50)
+    return bodyInput.evaluate(el => el.cmView.state.selection.main.head === 0)
+  })
   await imageEvent('.card-modal .body-input .cm-content', 'paste', false)
   const pastedImage = await until(() => imageLinks()[0])
   check(new RegExp(`^${openId}/[0-9a-f]{16}\\.png$`).test(pastedImage ?? ''), `a pasted image is written into the description at the cursor: ${pastedImage}`)
-  check(!!pastedImage && (await bodyText()).startsWith(`![](${pastedImage})\n`), 'at the top, where the cursor was, on a line of its own')
+  const pastedBody = await bodyText()
+  check(!!pastedImage && pastedBody.startsWith(`![](${pastedImage})\n`), `at the top, where the cursor was, on a line of its own (${JSON.stringify(pastedBody.slice(0, 120))})`)
   check(!!pastedImage && existsSync(path.join(root, MAIN.path, 'cards', pastedImage)), `and saved beside the card, in cards/${openId}/`)
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
   const bigSize = await imageEvent('.card-modal .markdown', 'drop', true)
@@ -3026,7 +3035,15 @@ try {
   // COMMITTED has a commit in the scratch code repo.
   await closeCard()
   await page.locator('.filter').fill(COMMITTED)
-  await page.locator('.card', { hasText: COMMITTED }).first().click()
+  // The board draws its cards again for the filter, and a click on one being replaced opens
+  // nothing: click until the card is open.
+  const committedOpen = async () => (await page.locator('.card-modal .card-id', { hasText: COMMITTED }).count()) === 1
+  await until(async () => {
+    if (await committedOpen()) return true
+    await page.locator(`.card[data-card="${COMMITTED}"]`).first().click({ timeout: 2000 }).catch(() => {})
+    await sleep(300)
+    return committedOpen()
+  }, 15000)
   await showCommits()
   check((await until(async () => (await page.locator('.card-modal .commits li').count()) === 1)) === true, `${COMMITTED} lists its Card: commit`)
   check((await page.locator(`.card[data-card="${COMMITTED}"] .badge.commit`).count()) === 1, 'the card face shows the commit badge')
@@ -3054,7 +3071,13 @@ try {
     const t = (await page.locator('.xterm-host:visible .xterm-rows').textContent()) ?? ''
     return t.includes('FAKE CLAUDE') ? t : ''
   }, 15000)
-  check(trustText.includes('prompt=none') && trustText.replace(/\s/g, '').includes(root.replace(/\s/g, '')), `running a bare claude in it (${trustText.trim().slice(0, 200)})`)
+  // The terminal shows the folder in long names; a Windows runner's temp folder is an 8.3 short
+  // name (RUNNER~1), which only the native realpath expands, and Windows paths ignore case.
+  const fold = s => (process.platform === 'win32' ? s.toLowerCase() : s).replace(/\s/g, '')
+  check(
+    trustText.includes('prompt=none') && fold(trustText).includes(fold(realpathSync.native(root))),
+    `running a bare claude in it (${trustText.trim().slice(0, 200)})`,
+  )
   check(sessionCalls().length === 0, 'and starts no session')
   await until(async () => (await trustTab.getAttribute('class'))?.includes('exited'))
   await trustTab.click({ button: 'middle' })
@@ -3634,7 +3657,9 @@ try {
   await shot('09b-guide-offer')
   await offer.getByRole('button', { name: 'Add one' }).click()
   check(!!(await until(() => existsSync(guideFile))) && readFileSync(guideFile, 'utf8').includes('set its `updated:`'), 'Add one writes the CLAUDE.md with the card format')
-  check(readFileSync(path.join(root, 'AGENTS.md'), 'utf8').includes('[CLAUDE.md](CLAUDE.md)'), 'and an AGENTS.md that points other agents to it')
+  // Written after the CLAUDE.md.
+  const agentsFile = path.join(root, 'AGENTS.md')
+  check(!!(await until(() => existsSync(agentsFile) && readFileSync(agentsFile, 'utf8').includes('[CLAUDE.md](CLAUDE.md)'))), 'and an AGENTS.md that points other agents to it')
   check(!!(await until(async () => (await offer.count()) === 0)), 'and the offer goes away')
   const rootLogHas = text => execFileSync('git', ['log', '--format=%B'], { cwd: root, stdio: 'pipe' }).toString().includes(text)
   check(!!(await until(() => rootLogHas('Add CLAUDE.md'), 12000)), 'the app commits the CLAUDE.md it added')
@@ -4707,7 +4732,11 @@ try {
     `${SPARE.title}'s folder moved under ${MAIN.title}'s (${spareInside})`,
   )
   check(cardFiles(path.join(root, spareInside, 'cards')).length === SPARE.files, `with its ${SPARE.files} cards`)
-  check(JSON.stringify(mainChildren().at(-1)) === JSON.stringify({ board: SPARE.path }), `at the end of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`)
+  // The parent's board.json is written after the folder is renamed, which is slow on Windows.
+  check(
+    !!(await until(() => JSON.stringify(mainChildren().at(-1)) === JSON.stringify({ board: SPARE.path }))),
+    `at the end of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`,
+  )
   check(
     !!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === `${mainProject}:${spareInside}`)),
     'its tab follows it to its new key',
@@ -4739,7 +4768,7 @@ try {
     await until(() => existsSync(path.join(root, SPARE.path, 'board.json')) && !existsSync(path.join(root, spareInside))),
     'Move out to the top level takes it back to the top of the repo',
   )
-  check(!mainChildren().some(e => e.board === SPARE.path), `and out of ${MAIN.title}'s flow`)
+  check(!!(await until(() => !mainChildren().some(e => e.board === SPARE.path))), `and out of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`)
   check(!!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === spareKey)), 'its tab back on its first key')
   check((await page.locator('.column.collapsed[data-list="wants"]').count()) === 1, 'the collapsed list still collapsed')
   await page.locator('.column.collapsed[data-list="wants"]').click()
@@ -5347,6 +5376,11 @@ try {
   await page.locator('.session-view').waitFor()
   const searchShell = await page.locator('.session-row.active').getAttribute('data-session')
   await toBoards()
+  const focusAfter = await page.evaluate(() => {
+    const el = document.activeElement
+    return el?.closest('.session-view') ? `${el.tagName}.${el.className} in the session view` : (el?.tagName ?? 'none')
+  })
+  check(!focusAfter.includes('session view'), `back on the board, the terminal behind it has let go of the keyboard (${focusAfter})`)
   await page.keyboard.press('Control+K')
   // Its title, and its project's name to narrow them down.
   await searchFor(`shell ${WORK.project.split(' ')[0]}`)
@@ -5657,6 +5691,9 @@ try {
   failures++
   await shot('99-failure').catch(() => {})
 } finally {
+  // A failure can leave a file unsaved, and the quit would then wait on a native question no one
+  // is there to answer, until CI's timeout: it is answered with Quit without saving.
+  await app.evaluate(({ dialog }) => (dialog.showMessageBoxSync = () => 0)).catch(() => {})
   await app.close()
 }
 if (quitCard) {
@@ -5711,6 +5748,7 @@ if (rememberedOrder) {
     failures++
     await pageAgain.screenshot({ path: path.join(shots, '99-restart-failure.png') }).catch(() => {})
   } finally {
+    await again.evaluate(({ dialog }) => (dialog.showMessageBoxSync = () => 0)).catch(() => {})
     await again.close()
   }
 }

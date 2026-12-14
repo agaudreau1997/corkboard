@@ -60,9 +60,16 @@ export function SessionStage() {
   const view = shown ? viewOf(shown, picked) : 'terminal'
   const onView = (v: SessionViewId) => shown && pickView(shown.id, v)
   useFollowChanges(shown)
+  // Put behind the board, the stage lets go of the keyboard: a terminal hidden with the focus
+  // (macOS keeps it) would take the keys typed on the board, Ctrl+K among them, as xterm stops them.
+  const stage = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const focused = document.activeElement
+    if (!shown && focused instanceof HTMLElement && stage.current?.contains(focused)) focused.blur()
+  }, [shown])
 
   return (
-    <section className="session-view" hidden={!shown} aria-label={shown ? `Session: ${foldName(shown.title)}` : undefined}>
+    <section className="session-view" ref={stage} hidden={!shown} aria-label={shown ? `Session: ${foldName(shown.title)}` : undefined}>
       {shown && <SessionHead info={shown} view={view} onView={onView} />}
       {shown && <SessionPage info={shown} view={view} onView={onView} />}
       <div className="terminal-body" ref={body} hidden={view !== 'terminal'}>

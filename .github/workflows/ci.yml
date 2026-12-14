@@ -60,6 +60,9 @@ jobs:
   # Builds the app and drives it on a made-up board repo (tests/e2e/fixture.mjs), with a stand-in
   # for `claude`.
   e2e:
+    # A full run takes a few minutes; a hang (a native dialog no one answers) fails in this time,
+    # not GitHub's six hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
