@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { BoardPane } from './components/BoardPane'
 import { CardDetail, modalField } from './components/CardDetail'
 import { ContextMenuHost } from './components/ContextMenu'
+import { FilePicker, usePickerKeys } from './components/FilePicker'
+import { ProjectFiles } from './components/FilesView'
 import { Modals } from './components/Modals'
 import { SearchEverywhere } from './components/SearchEverywhere'
 import { RAIL_WIDTH, Sidebar } from './components/Sidebar'
@@ -22,6 +24,8 @@ export function App() {
   useProjectTheme()
 
   useBoardKeys(true)
+  usePickerKeys()
+  const activeFiles = useStore(s => (s.mode === 'files' ? s.activeFiles : null))
 
   if (config === undefined) return <div className="splash">Loading…</div>
   if (!config.projects.length) {
@@ -63,6 +67,7 @@ export function App() {
         >
           {mode === 'boards' && (activeTab ? <BoardPane key={activeTab} path={activeTab} /> : <EmptyState />)}
           {mode === 'boards' && <CardDetail />}
+          {activeFiles && <ProjectFiles key={activeFiles} projectId={activeFiles} />}
           <SessionStage />
         </div>
         {/* Under the board and under a session alike: the project's code repos (the session's own
@@ -70,6 +75,7 @@ export function App() {
         <StatusBar />
       </main>
       <SearchEverywhere />
+      <FilePicker />
       <Modals />
       <ContextMenuHost />
       {toast && (
@@ -102,8 +108,12 @@ export function useBoardKeys(main: boolean) {
         // kill to the end of the line), and a dialog keeps the window to itself.
         if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
         e.preventDefault()
+        useStore.setState({ picker: null })
         actions.openSearch(!useStore.getState().searchOpen)
       } else if (e.key === 'Escape' && !useStore.getState().modal && !useStore.getState().contextMenu && !useStore.getState().searchOpen) {
+        // The code editor of a Files tab keeps Escape (its find, its suggestions): the card left
+        // open on the board behind stays.
+        if ((e.target as Element | null)?.closest?.('.files-view')) return
         // A field of the open card is left first, which saves it; the next Escape closes the card.
         const field = modalField()
         if (field) {

@@ -6,7 +6,11 @@
 // the last one. The rows follow the side panel's order of projects (`sessionRows`); each row's
 // sessions start right after its own board's tab, not under a longer project name of another row.
 //
-// The tab that is lit fills the main area, a board or a session, and only one is: Ctrl+` goes
+// A project's Files tab (its code repo's files in an editor, FilesView.tsx) sits right after its
+// board's tab, once opened (Ctrl+P with no session in front, or the tab's menu); a project with one
+// open has a row of its own, as one with a session does.
+//
+// The tab that is lit fills the main area, a board, a Files tab or a session, and only one is: Ctrl+` goes
 // between the board and the session shown last (`activeTab`, `activeTerminal`). Every running
 // session has a tab, in the order opened unless dragged along its row; closing one hides it while a
 // program runs in it (the side panel brings it back), and ends an idle shell (`closeTabAction`). At
@@ -20,6 +24,7 @@ import type { TabRow } from '@shared/agenttabs'
 import { foldName, nameTooltip } from '@shared/sessioncards'
 import { projectTab } from '@shared/tabs'
 import type { ProjectNode, PtyInfo } from '@shared/types'
+import { closeFilesTab, fileKey, projectOwner, showFilesTab } from '../files'
 import { actions, findNode, projectIdOf, sessionInFront, sessionRows, useStore, waitingSessions, type Tab } from '../state'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
@@ -86,6 +91,7 @@ function SessionsRow({ row, last }: { row: TabRow; last: boolean }) {
         ) : (
           <span className="tab-row-label">{name}</span>
         )}
+        {project && <FilesTab project={project} />}
       </div>
       <div className="tab-row-tabs">
         <div className="tab-strip" role="tablist" aria-label={project ? `${name}: sessions` : name} ref={strip}>
@@ -218,11 +224,52 @@ function SessionTab({ info, active }: { info: PtyInfo; active: boolean }) {
   )
 }
 
-/** A project tab's menu: its own window, closing it, then the project's own menu. */
+/**
+ * A project's Files tab, while it is open: its code repo's files in an editor. Closing it asks
+ * first about files with unsaved edits.
+ */
+function FilesTab({ project }: { project: ProjectNode }) {
+  const open = useStore(s => s.filesTabs.includes(project.id))
+  const lit = useStore(s => s.mode === 'files' && s.activeFiles === project.id)
+  const unsaved = useStore(s => {
+    const view = s.fileViews[projectOwner(project.id)]
+    return !!view && view.open.some(r => s.unsaved.includes(fileKey(r)))
+  })
+  if (!open) return null
+  return (
+    <div
+      role="tab"
+      aria-selected={lit}
+      className={`tab files-tab-button${lit ? ' active' : ''}${unsaved ? ' unsaved' : ''}`}
+      data-project={project.id}
+      title={`The files of ${project.name}'s code repo${unsaved ? '\nSome are not saved' : ''}`}
+      onClick={() => showFilesTab(project.id)}
+      onMouseDown={e => e.button === 1 && e.preventDefault()}
+      onAuxClick={e => e.button === 1 && void closeFilesTab(project.id)}
+      onContextMenu={e => openContextMenu(e, [{ label: 'Close the tab', onSelect: () => void closeFilesTab(project.id) }])}
+    >
+      <Icon name="file" />
+      <span className="tab-project">Files</span>
+      <button
+        className="tab-close"
+        aria-label="Close the Files tab"
+        onClick={e => {
+          e.stopPropagation()
+          void closeFilesTab(project.id)
+        }}
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
+/** A project tab's menu: its own window, its files, closing it, then the project's own menu. */
 function tabMenu(tab: Tab): MenuItem[] {
   const project = useStore.getState().projects.find(p => p.id === projectIdOf(tab.path))
   return [
     { label: 'Open in its own window', onSelect: () => actions.popOutProject(projectIdOf(tab.path)) },
+    { label: 'Files', hint: 'Ctrl+P', onSelect: () => showFilesTab(projectIdOf(tab.path)) },
     { label: 'Close the tab', onSelect: () => actions.closeTab(tab.path) },
     ...(project ? ['separator' as const, ...projectMenu(project, false)] : []),
   ]

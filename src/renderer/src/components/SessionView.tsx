@@ -7,8 +7,10 @@
 // window drawing it, and it is drawn here again from main's scrollback when it comes back.
 // An agent's session has more than one view of it, switched in its header: its Conversation (read
 // from its agent's transcript, ConversationView.tsx, for an agent that keeps one), its Changes (what
-// it changed in its folders, ChangesView.tsx) and its Terminal; a shell or a run has its terminal
-// alone. The Conversation is where such a session opens; the others open on their terminal.
+// it changed in its folders, ChangesView.tsx), its Files (its folder's files in an editor,
+// FilesView.tsx) and its Terminal; a shell or a run has its terminal alone. The Conversation is
+// where such a session opens; the others open on their terminal. The view picked is the store's
+// (`sessionViews`), so Ctrl+P can bring a session's Files up.
 
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -20,12 +22,15 @@ import { hasConversation } from '@shared/conversation'
 import { foldName, headChips, nameTooltip } from '@shared/sessioncards'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
 import { type ProjectNode, type ProjectTheme, type PtyInfo, type SessionRef, TERMINAL_SIZE, type TerminalStatus } from '@shared/types'
-import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, useStore } from '../state'
+import { sessionHasFiles, sessionOwner } from '../files'
+import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, type SessionViewId, useStore } from '../state'
 import { addScreen } from '../screens'
 import { repaint, useProjectTheme } from '../theme'
 import { ChangesView } from './ChangesView'
 import { openContextMenu, openMenuFrom, type MenuItem } from './ContextMenu'
 import { ConversationView } from './ConversationView'
+import { usePickerKeys } from './FilePicker'
+import { FilesView } from './FilesView'
 import { ProjectMark } from './ProjectMark'
 
 /** The main area's sessions: the one in front under its header, the others hidden behind it. */
@@ -51,9 +56,9 @@ export function SessionStage() {
     repaint('terminal-body', () => (el.style.background = shownBackground), sameTerminal && !shownPreviewing)
   }, [shownBackground, shown?.id])
   // The view each session was left on; its first view until another is picked.
-  const [views, setViews] = useState<Record<string, SessionViewId>>({})
-  const view = shown ? viewOf(shown, views[shown.id]) : 'terminal'
-  const onView = (v: SessionViewId) => shown && setViews(all => ({ ...all, [shown.id]: v }))
+  const picked = useStore(s => (shown ? s.sessionViews[shown.id] : undefined))
+  const view = shown ? viewOf(shown, picked) : 'terminal'
+  const onView = (v: SessionViewId) => shown && pickView(shown.id, v)
   useFollowChanges(shown)
 
   return (
@@ -69,8 +74,10 @@ export function SessionStage() {
   )
 }
 
-/** A view of a session, as its header's switch names it. */
-type SessionViewId = 'conversation' | 'changes' | 'terminal'
+/** Picks the view a session shows. */
+function pickView(id: string, view: SessionViewId) {
+  useStore.setState(s => ({ sessionViews: { ...s.sessionViews, [id]: view } }))
+}
 
 /**
  * The views a session's switch offers, in its order: each says which sessions have it. A view to
@@ -79,6 +86,7 @@ type SessionViewId = 'conversation' | 'changes' | 'terminal'
 const SESSION_VIEWS: { id: SessionViewId; label: string; has: (info: PtyInfo) => boolean }[] = [
   { id: 'conversation', label: 'Conversation', has: info => hasConversation(info, agentOf(info.agent)) },
   { id: 'changes', label: 'Changes', has: info => info.kind !== 'shell' && info.kind !== 'run' },
+  { id: 'files', label: 'Files', has: sessionHasFiles },
   { id: 'terminal', label: 'Terminal', has: () => true },
 ]
 
@@ -112,6 +120,7 @@ function useFollowChanges(shown: PtyInfo | undefined) {
 function SessionPage({ info, view, onView }: { info: PtyInfo; view: SessionViewId; onView: (v: SessionViewId) => void }) {
   if (view === 'conversation') return <ConversationView key={info.id} info={info} onTerminal={() => onView('terminal')} />
   if (view === 'changes') return <ChangesView key={info.id} info={info} />
+  if (view === 'files') return <FilesView key={info.id} owner={sessionOwner(info.id)} />
   return null
 }
 
@@ -298,8 +307,10 @@ export function TerminalPopout() {
   const project = useTerminalProject(info?.boardKey)
   const colors = terminalColors(useTerminalTheme(info?.boardKey))
   useProjectTheme(info?.boardKey ? projectIdOf(info.boardKey) : undefined)
-  const [picked, setPicked] = useState<SessionViewId>()
+  const picked = useStore(s => (info ? s.sessionViews[info.id] : undefined))
+  const setPicked = (v: SessionViewId) => info && pickView(info.id, v)
   useFollowChanges(info)
+  usePickerKeys()
   if (!info) return <div className="splash">Loading…</div>
   const view = viewOf(info, picked)
   const state = sessionState(status, exitCode, false)

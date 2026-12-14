@@ -252,7 +252,34 @@ export type State = UiPrefs & {
   runStopping: string[]
   /** Search everywhere (Ctrl+K) is open over the window. */
   searchOpen: boolean
+  /**
+   * The Files views' open files, by owner (`sessionOwner`, `projectOwner`): a session's, or a
+   * project's Files tab. Their text lives in the editor's buffers (src/renderer/src/files.ts).
+   */
+  fileViews: Record<string, FileView>
+  /** The open files with edits not saved, as `fileKey`s; and those that changed on disk meanwhile. */
+  unsaved: string[]
+  fileConflicts: string[]
+  /** The projects whose Files tab is open in the tab bar, in the order opened. */
+  filesTabs: string[]
+  /** The project whose Files tab fills the main area while `mode` is `files`. */
+  activeFiles: string | null
+  /** The view each session shows (its header's switch); its first until one is picked. */
+  sessionViews: Record<string, SessionViewId>
+  /** Ctrl+P's file picker (`files`) or Ctrl+Shift+F's search (`grep`), over the window, for an owner. */
+  picker: { kind: 'files' | 'grep'; owner: string } | null
+  /** An image file opened from a Files view, shown in the lightbox (a data URL). */
+  fileImage: string | null
 }
+
+/** A view of a session, as its header's switch names it. */
+export type SessionViewId = 'conversation' | 'changes' | 'files' | 'terminal'
+
+/** A file open in a Files view: the folder it was opened from (a root main gave) and its path there. */
+export type FileRef = { dir: string; file: string }
+
+/** A Files view: its folder (`root`, picked among its roots), its open files and the one shown. */
+export type FileView = { root?: string; open: FileRef[]; active: number }
 
 // Which window this is. The same page serves three: the main window; a session's own window
 // (`?popout=<id>`), which shows that terminal alone; and a project's own window
@@ -314,6 +341,14 @@ export const useStore = create<State>(() => ({
   cardMoves: {},
   changes: null,
   searchOpen: false,
+  fileViews: {},
+  unsaved: [],
+  fileConflicts: [],
+  filesTabs: [],
+  activeFiles: null,
+  sessionViews: {},
+  picker: null,
+  fileImage: null,
 }))
 
 const set = useStore.setState
@@ -405,11 +440,11 @@ export function sessionTabs(s: TabsOf): string[] {
 }
 
 /** The tab bar's rows of sessions (`tabRows`): a row per project, in the side panel's order. */
-export function sessionRows(s: TabsOf & Pick<State, 'projects' | 'config'>): TabRow[] {
+export function sessionRows(s: TabsOf & Pick<State, 'projects' | 'config'> & Partial<Pick<State, 'filesTabs'>>): TabRow[] {
   const known = new Map(s.terminals.map(t => [t.id, t]))
   const inBar = sessionTabs(s).flatMap(id => known.get(id) ?? [])
   const projects = inOrder(s.projects, p => p.id, s.config?.order?.projects).map(p => p.id)
-  return tabRows(inBar, projects)
+  return tabRows(inBar, projects, s.filesTabs)
 }
 
 /** The session's tab in front, whether or not a session fills the main area: the one that was, else the latest. */
@@ -534,6 +569,12 @@ export function errorText(error: unknown): string {
 }
 
 // ---- actions -----------------------------------------------------------------------------------
+
+/**
+ * What is asked before a session is ended from the window (its unsaved files, src/renderer/src/files.ts):
+ * false keeps it.
+ */
+export const endingChecks: ((id: string) => Promise<boolean>)[] = []
 
 export const actions = {
   async boot() {
@@ -893,8 +934,9 @@ export const actions = {
     const exited = s.exited[id] !== undefined
     const status = s.terminalStatus[id]
     const running = exited || (status && status !== 'shell') ? null : await api.pty.running(id)
-    if (closeTabAction({ exited, status, running }) === 'end') actions.closeTerminal(id)
-    else actions.hideSession(id)
+    if (closeTabAction({ exited, status, running }) !== 'end') return actions.hideSession(id)
+    for (const check of endingChecks) if (!(await check(id))) return
+    actions.closeTerminal(id)
   },
 
   /** Takes a session's tab out of the bar; the session runs on, listed in the side panel. */
@@ -1507,6 +1549,7 @@ export const actions = {
       }
     }
     if (busy && !(await actions.confirm(`Close “${title}”?`, busy, 'Close terminal'))) return
+    for (const check of endingChecks) if (!(await check(id))) return
     actions.closeTerminal(id)
   },
 

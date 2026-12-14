@@ -4138,6 +4138,238 @@ select.quiet {
   text-align: center;
 }
 
+/* ---- the Files view (FilesView.tsx) and Ctrl+P (FilePicker.tsx) ------------------------- */
+
+/* A session's Files view, or a project's Files tab: its open files along the top, the editor under
+   them. On the window's background, which the editor's theme takes too (src/shared/editortheme.ts). */
+.files-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.files-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.files-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+  flex: none;
+  min-height: 34px;
+}
+
+.files-bar .spacer {
+  flex: 1;
+}
+
+.files-bar > .ghost {
+  margin-bottom: 4px;
+}
+
+.files-bar kbd,
+.files-note kbd,
+.files-empty kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--muted);
+  font: 10.5px var(--mono);
+}
+
+.files-roots {
+  margin-bottom: 4px;
+}
+
+.files-roots button,
+.picker-roots button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+/* The open files: a tab each, its × a dot while it is not saved (the × again on hover). */
+.files-tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  align-self: flex-end;
+}
+
+.files-tabs::-webkit-scrollbar {
+  height: 4px;
+}
+
+.files-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 4px 5px 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.files-tab:hover {
+  background: var(--bg-3);
+}
+
+.files-tab.on {
+  background: var(--bg-2);
+  border-color: var(--line);
+  color: var(--text);
+  margin-bottom: -1px;
+}
+
+.files-tab.conflict .files-tab-name {
+  color: var(--red);
+}
+
+.files-tab-close {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.files-tab-close > span {
+  grid-area: 1 / 1;
+}
+
+.files-tab-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.files-tab-close .dot,
+.files-tab.unsaved .files-tab-close:not(:hover) .x {
+  visibility: hidden;
+}
+
+.files-tab.unsaved .files-tab-close:not(:hover) .dot {
+  visibility: visible;
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+.files-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.files-monaco {
+  flex: 1;
+  min-height: 0;
+}
+
+.files-monaco[hidden] {
+  display: none;
+}
+
+/* Over the editor: that the file isn't saved, or that it changed on disk under the edits. */
+.files-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: 12.5px;
+  flex: none;
+}
+
+.files-note .spacer {
+  flex: 1;
+}
+
+.files-note.conflict {
+  background: var(--danger-bg);
+  color: var(--text);
+}
+
+.files-note .ghost.on {
+  background: var(--hover);
+}
+
+.files-diff {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.files-diff-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  flex: none;
+}
+
+.files-empty {
+  padding: 40px 30px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.files-empty p {
+  margin: 0 0 14px;
+}
+
+/* A project's Files tab, after its board's tab. */
+.files-tab-button svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.files-tab-button.unsaved .tab-project::after {
+  content: ' ●';
+  font-size: 9px;
+  vertical-align: middle;
+}
+
+/* Ctrl+P: Search everywhere's panel, the letters matched in bold. */
+.file-picker .search-label b,
+.file-picker .search-where b {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.picker-roots {
+  margin: 0 12px 6px;
+  align-self: flex-start;
+}
+
 /* ---- a session's Conversation view (ConversationView.tsx) -------------------------------- */
 
 /* On the terminal's background, lit faintly from above in the accent: the same place as the

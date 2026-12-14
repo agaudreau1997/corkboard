@@ -89,6 +89,14 @@ const api: CorkboardApi = {
     watch: info => invoke('changes:watch', info),
     diff: (info, dir, scope, file, from) => invoke('changes:diff', info, dir, scope, file, from),
   },
+  files: {
+    roots: target => invoke('files:roots', target),
+    list: dir => invoke('files:list', dir),
+    read: (dir, file) => invoke('files:read', dir, file),
+    write: (dir, file, text) => invoke('files:write', dir, file, text),
+    watch: files => invoke('files:watch', files),
+    unsaved: count => ipcRenderer.send('files:unsaved', count),
+  },
   git: {
     cardCommits: boardPath => invoke('git:cardCommits', boardPath),
     commitFiles: (boardPath, sha, repo) => invoke('git:commitFiles', boardPath, sha, repo),
@@ -164,6 +172,7 @@ const api: CorkboardApi = {
     repoStatus: cb => subscribe('git:repoStatus', cb),
     transcript: cb => subscribe('transcript:update', cb),
     changes: cb => subscribe('changes:changed', cb),
+    fileChanged: cb => subscribe('files:changed', cb),
   },
 }
 

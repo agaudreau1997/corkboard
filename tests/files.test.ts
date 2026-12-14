@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+import { fuzzyScore, looksLikeText, matchFiles, mention } from '../src/shared/files'
+
+describe('fuzzyScore', () => {
+  it('matches letters in order, in any case, spaces left out', () => {
+    expect(fuzzyScore('ssv', 'SessionView.tsx')).not.toBeNull()
+    expect(fuzzyScore('session view', 'SessionView.tsx')).not.toBeNull()
+    expect(fuzzyScore('vss', 'SessionView.tsx')).toBeNull()
+    expect(fuzzyScore('', 'anything')).toEqual({ score: 0, at: [] })
+  })
+
+  it('says where each letter matched', () => {
+    expect(fuzzyScore('sv', 'SessionView')?.at).toEqual([0, 7])
+  })
+
+  it('finds the best places, not the first ones', () => {
+    // A greedy pass takes the first `a` and the first `b`; the word starts score more.
+    expect(fuzzyScore('ab', 'xa_xb_ab')?.at).toEqual([6, 7])
+  })
+
+  it('scores letters in a row and word starts above scattered ones', () => {
+    const run = fuzzyScore('state', 'src/state.ts')!.score
+    const scattered = fuzzyScore('state', 'src/s_t_a_t_e.ts')!.score
+    expect(run).toBeGreaterThan(scattered)
+  })
+})
+
+describe('matchFiles', () => {
+  const files = ['src/renderer/src/state.ts', 'src/main/store.ts', 'docs/using.md', 'src/shared/types.ts', 'tests/state.test.ts']
+
+  it('lists the first files for an empty query', () => {
+    expect(matchFiles(files, '', 2).map(m => m.path)).toEqual(files.slice(0, 2))
+  })
+
+  it("puts a match in the file's name before one across its folders", () => {
+    const found = matchFiles(['src/state/x.ts', 'src/renderer/src/state.ts'], 'state')
+    expect(found[0].path).toBe('src/renderer/src/state.ts')
+  })
+
+  it('then the shorter path', () => {
+    const found = matchFiles(files, 'state')
+    expect(found.map(m => m.path)).toEqual(['tests/state.test.ts', 'src/renderer/src/state.ts'])
+  })
+
+  it('matches across folders when the name alone does not', () => {
+    const found = matchFiles(files, 'docsusing')
+    expect(found.map(m => m.path)).toEqual(['docs/using.md'])
+    expect(found[0].at[0]).toBe(0)
+  })
+
+  it('stays quick on a big repo', () => {
+    const many = Array.from({ length: 30000 }, (_, i) => `packages/pkg${i % 50}/src/components/deeply/nested/Component${i}.tsx`)
+    const start = performance.now()
+    matchFiles(many, 'pkg1comp99')
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+})
+
+describe('mention', () => {
+  it('names a file of the session folder relative to it', () => {
+    expect(mention('/code/app', '/code/app', 'src/a.ts')).toBe('@src/a.ts')
+    expect(mention('/code/app/', '/code/app', 'src/a.ts')).toBe('@src/a.ts')
+  })
+
+  it('names a file of another folder by its whole path', () => {
+    expect(mention('/code/app', '/code/lib', 'b.ts')).toBe('@/code/lib/b.ts')
+    expect(mention(undefined, '/code/lib', 'b.ts')).toBe('@/code/lib/b.ts')
+  })
+
+  it('quotes a path with a space', () => {
+    expect(mention('/code', '/code', 'my notes.md')).toBe('@"my notes.md"')
+  })
+
+  it('adds a line or a range of lines', () => {
+    expect(mention('/c', '/c', 'a.ts', { from: 12 })).toBe('@a.ts#L12')
+    expect(mention('/c', '/c', 'a.ts', { from: 12, to: 12 })).toBe('@a.ts#L12')
+    expect(mention('/c', '/c', 'a.ts', { from: 12, to: 20 })).toBe('@a.ts#L12-20')
+  })
+
+  it('reads Windows paths', () => {
+    expect(mention('C:\\code\\app', 'C:\\code\\app', 'src/a.ts')).toBe('@src/a.ts')
+  })
+})
+
+describe('looksLikeText', () => {
+  it('takes a NUL for binary', () => {
+    expect(looksLikeText(new TextEncoder().encode('plain text\n'))).toBe(true)
+    expect(looksLikeText(new Uint8Array([0x89, 0x50, 0x00, 0x47]))).toBe(false)
+  })
+})

@@ -17,6 +17,7 @@ import { sessionProject } from '@shared/sessions'
 import { projectTab } from '@shared/tabs'
 import type { BoardNode, ProjectNode } from '@shared/types'
 import { actions, agentInstalled, api, findNode, flatten, projectIdOf, sessionsInOrder, useStore, type ViewMode } from '../state'
+import { showFilesTab, togglePicker } from '../files'
 import { Icon } from './Icon'
 import { sessionState } from './SessionView'
 import { APP_NAV, BOARD_NAV, PROJECT_NAV } from './SettingsWindow'
@@ -265,6 +266,12 @@ function actionItems(
         () => void actions.newTerminal(projectTab(useStore.getState().tabs, project.id)?.path ?? project.mainBoard),
         { where: `a shell in ${project.name}'s code folder`, words: ['shell'] },
       ),
+    )
+  }
+  if (project) {
+    out.push(
+      action('open-file', 'Open a file…', <Icon name="file" />, () => togglePicker('files'), { where: 'Ctrl+P', words: ['files', 'code', 'editor'] }),
+      action('files', 'Show the files', <Icon name="file" />, () => showFilesTab(project.id), { where: `${project.name}'s code repo`, words: ['editor', 'code', 'tab'] }),
     )
   }
   if (board) {

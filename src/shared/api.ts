@@ -1,6 +1,7 @@
 // The bridge the preload script exposes as `window.corkboard`.
 
 import type { ChangesScope, FileDiff, SessionChanges } from './changes'
+import type { FileContent, FileRoot, FilesTarget } from './files'
 import type {
   AgentInfo,
   AppConfig,
@@ -208,6 +209,18 @@ export type CorkboardApi = {
     /** One file's diff in one scope of a folder of the session; `from` is a rename's old path. */
     diff(info: PtyInfo, dir: string, scope: ChangesScope, file: string, from?: string): Promise<FileDiff>
   }
+  files: {
+    /** The folders a Files view opens: a session's, or a board's code repos; the others are refused. */
+    roots(target: FilesTarget): Promise<FileRoot[]>
+    /** The files of one of those folders, as `git ls-files` lists them (ignored ones left out). */
+    list(dir: string): Promise<string[]>
+    read(dir: string, file: string): Promise<FileContent>
+    write(dir: string, file: string, text: string): Promise<void>
+    /** Watches exactly these open files of the window; a change comes as `on.fileChanged`. */
+    watch(files: { dir: string; file: string }[]): Promise<void>
+    /** How many open files of the window have unsaved edits: a quit asks first while any do. */
+    unsaved(count: number): void
+  }
   pty: {
     create(opts: { title: string; boardPath?: string; cwd?: string }): Promise<PtyInfo>
     write(id: string, data: string): void
@@ -342,5 +355,7 @@ export type CorkboardApi = {
     transcript(cb: (update: TranscriptUpdate) => void): () => void
     /** The followed session's changes changed (a file saved, a commit, a checkout). */
     changes(cb: (id: string, changes: SessionChanges) => void): () => void
+    /** A file open in this window changed on disk (or went). */
+    fileChanged(cb: (dir: string, file: string) => void): () => void
   }
 }

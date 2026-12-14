@@ -99,6 +99,13 @@ describe("the bar's rows", () => {
     expect(tabRows([], ['side', 'moon'])).toEqual([])
   })
 
+  it('give a project with its Files tab open a row, sessions or not', () => {
+    expect(tabRows([session('a', 'moon:base')], ['side', 'moon', 'notes'], ['notes', 'gone'])).toEqual([
+      { project: 'moon', sessions: ['a'] },
+      { project: 'notes', sessions: [] },
+    ])
+  })
+
   it('end with the sessions of no project, or of one not known here, on a row of their own', () => {
     const bar = [session('update'), session('a', 'moon:base'), session('old', 'removed:board')]
     expect(tabRows(bar, ['moon'])).toEqual([

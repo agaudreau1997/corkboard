@@ -71,12 +71,13 @@ export function useProjectTheme(projectId?: string): void {
   }, [theme, previewing])
 }
 
-/** The project of what fills the main area: the session in front's, else the board tab's. */
+/** The project of what fills the main area: the session in front's, else the Files tab's or the board tab's. */
 function projectInFront(s: State): string | undefined {
   const session = sessionInFront(s)
   if (session) {
     const board = s.terminals.find(t => t.id === session)?.boardKey
     return board ? projectIdOf(board) : undefined
   }
+  if (s.mode === 'files' && s.activeFiles) return s.activeFiles
   return s.activeTab ? projectIdOf(s.activeTab) : undefined
 }

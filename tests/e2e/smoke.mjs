@@ -730,6 +730,8 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   if (recording) {
     const before = ptyInput()
     const sent = () => ptyInput().slice(before.length)
+    // What the Files check named in it (`@rover.txt`) goes first.
+    await box.fill('')
     await box.click()
     await page.keyboard.type('fix the tests')
     await page.keyboard.press('Shift+Enter')
@@ -1020,8 +1022,8 @@ async function checkChangesView(cardId) {
   const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
   const tabs = await views.getByRole('tab').allTextContents()
   check(
-    tabs.length === 3 && tabs[0] === 'Conversation' && /^Changes\d*$/.test(tabs[1]) && tabs[2] === 'Terminal',
-    `an agent's session switches between its Conversation, its Changes and its Terminal (${tabs})`,
+    tabs.length === 4 && tabs[0] === 'Conversation' && /^Changes\d*$/.test(tabs[1]) && tabs[2] === 'Files' && tabs[3] === 'Terminal',
+    `an agent's session switches between its Conversation, its Changes, its Files and its Terminal (${tabs})`,
   )
   // What the test left in the repo before: the switch counts it too.
   const before = gitHere('status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).length
@@ -1069,6 +1071,102 @@ async function checkChangesView(cardId) {
   } finally {
     gitHere('reset', '-q', '--hard', base)
     rmSync(path.join(codeRepo, 'notes.md'), { force: true })
+  }
+}
+
+/**
+ * The Files view and Ctrl+P, with the tackle's session in front (left on its Terminal): a file of
+ * the scratch code repo found by name and opened in the session's Files view, edited and saved,
+ * followed when it changes on disk, a conflict with unsaved edits answered, named in the session's
+ * prompt; then, from the board, opened in the project's Files tab. Leaves the session in front on
+ * its Terminal, as it found it.
+ */
+async function checkFilesView(tackleBar) {
+  const file = path.join(codeRepo, 'rover.txt')
+  writeFileSync(file, 'wheels: 6\n')
+  const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
+  const picker = page.locator('.file-picker')
+  const editorText = scope => page.locator(`${scope} .files-monaco .view-lines`).textContent().then(t => (t ?? '').replace(/\u00a0/g, ' '))
+  const openByName = async (name, keys = 'Enter', shotName) => {
+    await page.keyboard.press('Control+p')
+    await picker.waitFor()
+    await picker.getByRole('combobox').fill(name)
+    await until(async () => (await picker.locator('.search-result.selected').textContent())?.includes(name))
+    if (shotName) await shot(shotName)
+    await page.keyboard.press(keys)
+  }
+  try {
+    // The terminal keeps Ctrl+P (a shell's previous line): pressed there, no picker.
+    await page.locator('.xterm-host:visible').click()
+    await page.keyboard.press('Control+p')
+    await page.waitForTimeout(200)
+    check((await picker.count()) === 0, 'Ctrl+P in a terminal is left to the terminal')
+    // The shell took it as its previous line: Ctrl+C leaves that line, for the checks that type there.
+    await page.keyboard.press('Control+c')
+    await page.locator('.session-head .session-title').click()
+    await openByName('rover', 'Enter', '07a-file-picker')
+    check(
+      !!(await until(async () => (await views.getByRole('tab', { selected: true }).textContent()) === 'Files' && (await page.locator('.session-view .files-tab.on').textContent())?.includes('rover.txt'))),
+      "Ctrl+P finds a file of the session's folder by name, and Enter opens it in the session's Files view",
+    )
+    check(!!(await until(async () => (await editorText('.session-view')).includes('wheels: 6'), 15000)), `the editor shows the file (${await editorText('.session-view').catch(() => '')})`)
+    await page.locator('.session-view .files-monaco .view-lines').click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type('tyres: 4')
+    check(!!(await until(() => page.locator('.session-view .files-tab.on.unsaved').count().then(n => n === 1))), 'an edit marks the file as not saved')
+    await page.keyboard.press('Control+s')
+    check(
+      !!(await until(async () => readFileSync(file, 'utf8') === 'wheels: 6\ntyres: 4' && (await page.locator('.session-view .files-tab.unsaved').count()) === 0)),
+      `Ctrl+S saves it to disk, and the mark goes (${JSON.stringify(readFileSync(file, 'utf8'))})`,
+    )
+    await shot('07b-files-view')
+    // The agent rewrites the file: with nothing unsaved, the editor takes it.
+    writeFileSync(file, 'wheels: 8\ntyres: 4')
+    check(!!(await until(async () => (await editorText('.session-view')).includes('wheels: 8'))), 'a change on disk shows in the editor when nothing is unsaved')
+    // An edit, then a change on disk: the edits stay, and a bar asks.
+    await page.locator('.session-view .files-monaco .view-lines').click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type(' (spare)')
+    writeFileSync(file, 'wheels: 4\n')
+    const bar = page.locator('.session-view .files-note.conflict')
+    check(!!(await until(() => bar.isVisible())), 'a change on disk under unsaved edits asks which to keep')
+    check((await editorText('.session-view')).includes('(spare)'), 'and the edits stay meanwhile')
+    await bar.getByRole('button', { name: 'Show the diff' }).click()
+    check(!!(await until(() => page.locator('.session-view .files-diff .monaco-diff-editor').isVisible())), 'Show the diff puts the disk and the edits side by side')
+    await shot('07c-files-conflict')
+    await bar.getByRole('button', { name: 'Take theirs' }).click()
+    check(
+      !!(await until(async () => (await editorText('.session-view')).includes('wheels: 4') && (await bar.count()) === 0 && (await page.locator('.session-view .files-tab.unsaved').count()) === 0)),
+      "Take theirs puts the disk's text in the editor, saved",
+    )
+    check(readFileSync(file, 'utf8') === 'wheels: 4\n', 'and leaves the file as it is on disk')
+    // Ctrl+Enter names the file in the session's prompt: its Conversation box.
+    await openByName('rover', 'Control+Enter')
+    await views.getByRole('tab', { name: 'Conversation' }).click()
+    const box = page.locator('.session-view').getByRole('textbox', { name: /^Message to / })
+    check(!!(await until(async () => (await box.inputValue()).includes('@rover.txt'))), `Ctrl+Enter puts @rover.txt in the session's message (${await box.inputValue().catch(() => '')})`)
+    // The box is off until the agent runs: the Conversation check empties it once it is on.
+    // From the board, Ctrl+P opens the file in the project's Files tab, beside its board's tab.
+    await tackleBar.locator('.tab').first().click()
+    await until(() => page.locator('.session-view').isHidden())
+    await openByName('rover')
+    const filesTab = tackleBar.locator('.files-tab-button')
+    check(
+      !!(await until(async () => (await filesTab.getAttribute('class'))?.includes('active') && (await page.locator('.files-page').isVisible()))),
+      "with no session in front, Ctrl+P opens the file in the project's Files tab, which fills the main area",
+    )
+    check(!!(await until(async () => (await editorText('.files-page')).includes('wheels: 4'), 15000)), 'over the main checkout of the board\'s code repo')
+    check(
+      (await tackleBar.locator('.tab, .agent-tab').evaluateAll(els => els.map(el => (el.classList.contains('files-tab-button') ? 'files' : el.className.split(' ')[0])))).join(' ') === 'tab files agent-tab',
+      "the Files tab sits right after its project's board tab",
+    )
+    await shot('07d-files-tab')
+    await filesTab.getByRole('button', { name: 'Close the Files tab' }).click()
+    check(!!(await until(async () => (await filesTab.count()) === 0 && (await page.locator('.files-page').count()) === 0)), 'closing the Files tab brings the board back')
+  } finally {
+    rmSync(file, { force: true })
+    await page.locator(`.agent-tab`).first().click()
+    await views.getByRole('tab', { name: 'Terminal' }).click()
   }
 }
 
@@ -2915,6 +3013,7 @@ try {
   const workspaceBox = await page.locator('.workspace').boundingBox()
   check(Math.abs(sessionBox.height - workspaceBox.height) <= 1, 'the session takes the whole height of the main area')
   await checkChangesView(tackleId)
+  await checkFilesView(tackleBar)
   await tackleBar.locator('.tab').click()
   check(
     !!(await until(async () => (await page.locator('.card-modal').count()) === 1 && (await page.locator('.session-view').isHidden()))) &&

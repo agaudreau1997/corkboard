@@ -69,6 +69,7 @@ import {
 import { modeName, modelLine } from '@shared/sessionsettings'
 import { EventLog, type QueuedMessage, type SessionSettings, type Subagent, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
 import type { PtyInfo, TerminalStatus } from '@shared/types'
+import { draftOf, onDraft, setDraft } from '../drafts'
 import { imageFiles, prepareImage } from '../images'
 import { onScreen, screenFaint, screenRows } from '../screens'
 import { api, useStore } from '../state'
@@ -485,9 +486,6 @@ function useScreenSuggestion(
   return suggestion
 }
 
-/** A message typed and not sent yet, per session: kept while another view shows. */
-const drafts = new Map<string, string>()
-
 /** An image attached to a message: the file the agent is given, and its thumbnail. */
 type Attached = { path: string; url: string }
 
@@ -526,7 +524,7 @@ type ComposerProps = {
  */
 function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) {
   const agent = agentOf(info.agent)
-  const [text, setText] = useState(() => drafts.get(info.id) ?? '')
+  const [text, setText] = useState(() => draftOf(info.id))
   const [attached, setAttached] = useState<Attached[]>(() => attachedDrafts.get(info.id) ?? [])
   const [note, setNote] = useState<string>()
   const [held, setHeld] = useState(false)
@@ -553,6 +551,19 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
     }
   }
   const box = useRef<HTMLTextAreaElement>(null)
+  // A file named from the quick open (`@path`) lands in the box, the caret after it.
+  useEffect(
+    () =>
+      onDraft(info.id, value => {
+        setText(value)
+        setHeld(false)
+        requestAnimationFrame(() => {
+          box.current?.focus()
+          box.current?.setSelectionRange(value.length, value.length)
+        })
+      }),
+    [info.id],
+  )
   const runs = !ended && agentRuns(status)
   // The screen's mode, which a Shift+Tab reaches at once; else the transcript's, a turn behind.
   const mode = useScreenMode(info.id, agent.modeOnScreen, runs) ?? settings?.mode
@@ -561,8 +572,7 @@ function Composer({ info, status, ended, settings, onTerminal }: ComposerProps) 
   const edit = (value: string) => {
     setText(value)
     setHeld(false)
-    if (value) drafts.set(info.id, value)
-    else drafts.delete(info.id)
+    setDraft(info.id, value)
   }
   const key = (data: string) => runs && api.pty.write(info.id, data)
   const empty = !text.trim() && !attached.length

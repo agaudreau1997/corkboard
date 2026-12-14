@@ -33,6 +33,7 @@ import type {
   UpdateStatus,
 } from '@shared/types'
 import { type ChangesScope, recordedSession, type SessionFolder, sessionFolders } from '@shared/changes'
+import type { FileRoot, FilesTarget } from '@shared/files'
 import { autoUpdater } from 'electron-updater'
 import { IMAGE_SCHEME } from '@shared/images'
 import { NOT_SIGNED_IN, overrides } from '@shared/account'
@@ -42,6 +43,7 @@ import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
 import { ChangesWatch, fileDiff } from './changes'
+import { FileRoots, listFiles, OpenFilesWatch, readFile, writeFile } from './files'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
 import { serveImage } from './images'
 import { McpHost, mcpPort, mcpToken } from './mcp'
@@ -156,6 +158,35 @@ function changesSessionOf(info: PtyInfo): { cloud?: boolean; folders: SessionFol
     }
   }
   return { folders: sessionFolders(info, recordedSession(cards, info), repos) }
+}
+
+// The Files view's folders, and the files each window has open, watched for the agent's writes.
+const fileRoots = new FileRoots()
+const fileWatches = new Map<WebContents, OpenFilesWatch>()
+function fileWatchOf(contents: WebContents): OpenFilesWatch {
+  let watch = fileWatches.get(contents)
+  if (!watch) {
+    const made = new OpenFilesWatch((dir, file) => !contents.isDestroyed() && contents.send('files:changed', dir, file))
+    fileWatches.set(contents, made)
+    contents.once('destroyed', () => {
+      made.stop()
+      fileWatches.delete(contents)
+    })
+    watch = made
+  }
+  return watch
+}
+
+/**
+ * The folders a Files view opens: a session's own folder first, then the other repos it was given
+ * (none for a cloud session, whose files are not here); a board's code repos on this machine.
+ */
+function fileRootsOf(target: FilesTarget): FileRoot[] {
+  if ('board' in target) return reposOf(target.board).map(r => ({ dir: r.path, name: r.name }))
+  const info = ptys.info(target.session)?.info
+  if (!info || info.kind === 'cloud') return []
+  const folders = changesSessionOf(info)?.folders ?? [{ dir: info.worktree ?? info.cwd, name: path.basename(info.worktree ?? info.cwd) }]
+  return folders.filter(f => existsSync(f.dir)).map(f => ({ dir: f.dir, name: f.name }))
 }
 
 const repoWatch = {
@@ -815,6 +846,18 @@ function registerIpc(): void {
     if (!folder) throw new Error('That folder is not one of the session’s.')
     return fileDiff(folder.dir, scope, file, folder.base, from)
   })
+  ipcMain.on('files:unsaved', (e, count: number) => unsavedFiles.set(e.sender, Number(count) || 0))
+  ipcMain.handle('files:roots', (_e, target: FilesTarget) => fileRoots.allow(fileRootsOf(target)))
+  ipcMain.handle('files:list', (_e, dir: string) => {
+    if (!fileRoots.has(dir)) throw new Error('That folder is not open here.')
+    return listFiles(dir)
+  })
+  ipcMain.handle('files:read', async (_e, dir: string, file: string) => readFile(await fileRoots.resolve(dir, file)))
+  ipcMain.handle('files:write', async (_e, dir: string, file: string, text: string) => writeFile(await fileRoots.resolve(dir, file), String(text)))
+  ipcMain.handle('files:watch', async (e, files: { dir: string; file: string }[]) => {
+    const checked = await Promise.all(files.map(f => fileRoots.resolve(f.dir, f.file).then(full => ({ ...f, full }), () => null)))
+    fileWatchOf(e.sender).set(checked.filter(f => f !== null))
+  })
   ipcMain.handle('git:push', async (_e, key: string, name?: string) => {
     const status = await pushRepo(repoOf(key, name))
     repoWatch.refresh()
@@ -1337,8 +1380,40 @@ function prepareQuit(): Promise<void> {
 
 app.on('before-quit', event => {
   if (readyToQuit) return
+  // Asked before anything stops: a quit called off must leave the terminals running.
+  if (!discardUnsaved && [...unsavedFiles.values()].some(n => n > 0)) {
+    const answer = dialog.showMessageBoxSync({ ...UNSAVED_QUESTION, buttons: ['Quit without saving', 'Cancel'] })
+    if (answer !== 0) {
+      event.preventDefault()
+      return
+    }
+    discardUnsaved = true
+  }
   event.preventDefault()
   void prepareQuit().finally(() => app.quit())
 })
 
 app.on('window-all-closed', () => app.quit())
+
+// A window with unsaved files in its Files views says so as it unloads (src/renderer/src/files.ts),
+// and tells main how many it has: closing the window asks before their edits are lost, and so does
+// quitting, once for every window and before anything stops.
+const unsavedFiles = new Map<WebContents, number>()
+let discardUnsaved = false
+const UNSAVED_QUESTION = {
+  type: 'warning' as const,
+  defaultId: 1,
+  cancelId: 1,
+  message: 'Some open files have changes not saved.',
+  detail: 'Their edits are lost if you go on.',
+}
+app.on('web-contents-created', (_e, contents) => {
+  contents.once('destroyed', () => unsavedFiles.delete(contents))
+  contents.on('will-prevent-unload', event => {
+    if (discardUnsaved) return event.preventDefault()
+    const owner = BrowserWindow.fromWebContents(contents)
+    const options = { ...UNSAVED_QUESTION, buttons: ['Close without saving', 'Cancel'] }
+    const answer = owner ? dialog.showMessageBoxSync(owner, options) : dialog.showMessageBoxSync(options)
+    if (answer === 0) event.preventDefault()
+  })
+})

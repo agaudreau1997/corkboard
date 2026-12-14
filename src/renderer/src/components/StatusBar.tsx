@@ -21,14 +21,16 @@ import { type CSSProperties, useEffect } from 'react'
 import { repoHue } from '@shared/syncstate'
 import type { BoardRun, CodeRepo, RepoStatus } from '@shared/types'
 import { actions, projectIdOf, runKey, sameRun, sessionInFront, useStore } from '../state'
+import { filesBoardOf } from '../files'
 import { useSyncNotice } from '../syncnotice'
 import { Icon } from './Icon'
 
 export function StatusBar() {
-  // The board in front: the lit project tab's, or the session in front's own. A session of no
-  // project has none.
+  // The board in front: the lit project tab's (or the Files tab's board), or the session in front's
+  // own. A session of no project has none.
   const path = useStore(s => {
     if (s.mode === 'boards') return s.activeTab
+    if (s.mode === 'files') return (s.activeFiles && filesBoardOf(s, s.activeFiles)) || null
     const front = sessionInFront(s)
     return (front && s.terminals.find(t => t.id === front)?.boardKey) || null
   })

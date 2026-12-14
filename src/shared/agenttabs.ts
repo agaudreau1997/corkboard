@@ -20,8 +20,11 @@ import { sessionsByProject } from './sessions'
 import { inOrder } from './sideorder'
 import type { PtyInfo, TerminalStatus } from './types'
 
-/** What fills the main area: a board (`boards`), or a session (`agents`). */
-export type Mode = 'boards' | 'agents'
+/**
+ * What fills the main area: a board (`boards`), a session (`agents`), or a project's Files tab
+ * (`files`), which a start never comes back to.
+ */
+export type Mode = 'boards' | 'agents' | 'files'
 
 /** The mode a saved layout names: an older build saved none, and shows the boards. */
 export function savedMode(value: unknown): Mode {
@@ -43,11 +46,12 @@ export type TabRow = { project: string | null; sessions: string[] }
  * The tab bar's rows of sessions: one per project with a session in the bar, in `projects`' order
  * (the side panel's, so the bar reads as the panel does), then one for the sessions of no project
  * known here. `sessions` are those with a tab, in the bar's order (`agentTabs`), which each row
- * keeps. A project with no session has no row.
+ * keeps. A project with no session has no row, unless it is one of `withRow` (its Files tab is
+ * open, and goes beside its board's tab).
  */
-export function tabRows(sessions: Pick<PtyInfo, 'id' | 'boardKey'>[], projects: string[]): TabRow[] {
+export function tabRows(sessions: Pick<PtyInfo, 'id' | 'boardKey'>[], projects: string[], withRow: string[] = []): TabRow[] {
   return [...sessionsByProject(sessions, projects)]
-    .filter(([, list]) => list.length)
+    .filter(([project, list]) => list.length || (project !== null && withRow.includes(project)))
     .map(([project, list]) => ({ project, sessions: list.map(s => s.id) }))
 }
 

@@ -4,6 +4,8 @@ import '@xyflow/react/dist/style.css'
 import './styles.css'
 import { App } from './App'
 import { ContextMenuHost } from './components/ContextMenu'
+import { FilePicker } from './components/FilePicker'
+import { Modals } from './components/Modals'
 import { ProjectWindow } from './components/ProjectWindow'
 import { TerminalPopout } from './components/SessionView'
 import { actions, POPOUT, PROJECT, type ViewMode } from './state'
@@ -22,6 +24,8 @@ if (POPOUT) {
   root.render(
     <>
       <TerminalPopout />
+      <FilePicker />
+      <Modals />
       <ContextMenuHost />
     </>,
   )
