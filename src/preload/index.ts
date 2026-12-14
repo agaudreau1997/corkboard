@@ -16,7 +16,6 @@ const api: CorkboardApi = {
     pickFolder: title => invoke('config:pickFolder', title),
     pickFile: title => invoke('config:pickFile', title),
     setNotify: notify => invoke('config:setNotify', notify),
-    setDiscussIn: where => invoke('config:setDiscussIn', where),
     tryNotify: command => invoke('config:tryNotify', command),
     setOrder: patch => invoke('config:setOrder', patch),
     setWorkClaudeDir: dir => invoke('config:setWorkClaudeDir', dir),
@@ -69,7 +68,6 @@ const api: CorkboardApi = {
   claude: {
     info: () => invoke('claude:info'),
     update: boardPath => invoke('claude:update', boardPath),
-    desktopAvailable: () => invoke('claude:desktopAvailable'),
     accounts: () => invoke('claude:accounts'),
     signIn: dir => invoke('claude:signIn', dir),
   },
@@ -142,7 +140,6 @@ const api: CorkboardApi = {
     start: req => invoke('tackle:start', req),
     prompt: req => invoke('tackle:prompt', req),
     resume: (boardPath, ref) => invoke('tackle:resume', boardPath, ref),
-    openInDesktop: ref => invoke('tackle:openInDesktop', ref),
     untrusted: req => invoke('tackle:untrusted', req),
     resumeUntrusted: (boardPath, ref) => invoke('tackle:resumeUntrusted', boardPath, ref),
     trust: (boardPath, dir, sessionId) => invoke('tackle:trust', boardPath, dir, sessionId),

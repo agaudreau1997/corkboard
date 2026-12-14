@@ -91,6 +91,7 @@ export type RepoDef = {
 export type SessionRef = {
   /** Claude Code session id (a UUID we mint for local runs; cloud runs record the one it prints). */
   id?: string
+  /** `desktop`: a session an older build opened in the Claude desktop app, kept on its cards. */
   kind: 'local' | 'local-worktree' | 'cloud' | 'desktop'
   started: string
   /** Where the session runs, needed to resume it (a worktree has its own folder). */
@@ -106,7 +107,7 @@ export type SessionRef = {
   dirs?: string[]
   /** The name it was started under (`claude -n`), shown on the card. */
   name?: string
-  /** The Claude desktop app's own id for the session (`local_…`), once found in its index. */
+  /** The Claude desktop app's own id for a `desktop` session (`local_…`), from an older build. */
   desktopId?: string
   /**
    * A discussion (talk the card through, no implementing) or an untangle (fix what still names a
@@ -282,7 +283,7 @@ export type BoardDelta = {
   map?: BoardMap
 }
 
-export type TackleMode = 'desktop' | 'local' | 'local-worktree' | 'cloud'
+export type TackleMode = 'local' | 'local-worktree' | 'cloud'
 
 export type TackleRequest = {
   boardPath: string
@@ -374,11 +375,6 @@ export type AppConfig = {
   boardRoot?: string
   /** How this machine says a terminal tab changed state (none: desktop notifications only). */
   notify?: NotifyConfig
-  /**
-   * Where the card drawer's Discuss opens on this machine. Absent means a terminal, so only
-   * `desktop` is ever saved; without the desktop app it falls back to a terminal.
-   */
-  discussIn?: DiscussIn
   /** This machine's order of the side panel's projects and boards, dragged by their handles. */
   order?: SidebarOrder
   /**
@@ -397,8 +393,6 @@ export type AppConfig = {
 
 /** An agent CLI as this machine has it: whether its program is on the PATH, and its version. */
 export type AgentInfo = { id: string; name: string; installed: boolean; version?: string }
-
-export type DiscussIn = 'terminal' | 'desktop'
 
 /**
  * The side panel's order (`src/shared/sideorder.ts`): project ids, and board keys of any project

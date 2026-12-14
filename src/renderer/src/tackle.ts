@@ -1,7 +1,7 @@
 import { NOT_SIGNED_IN } from '@shared/account'
 import { isDivider, listSort, orderList, sortCards } from '@shared/cardfile'
 import { findCycle, tackleGroups, unmetPrerequisites } from '@shared/tackleorder'
-import type { AppConfig, Card, SessionRef, TackleMode, TackleRequest } from '@shared/types'
+import type { Card, SessionRef, TackleMode, TackleRequest } from '@shared/types'
 import { agentOf } from '@shared/agents'
 import { actions, api, boardAgent, errorText, isWork, type TackleAsk, useStore } from './state'
 
@@ -94,7 +94,6 @@ export function tackleAsk(
   const places: Record<TackleMode, string> = {
     local: 'in a terminal',
     'local-worktree': each ? 'in terminals, in parallel' : 'in a terminal, in a worktree',
-    desktop: 'in Claude desktop',
     cloud: 'in Claude Cloud',
   }
   const chained = groups.some(g => g.length > 1)
@@ -102,10 +101,9 @@ export function tackleAsk(
     'local-worktree': each
       ? `Each session runs in its own git worktree (.claude/worktrees/${isWork(boardPath) ? '<Jira key>' : 'card-<id>'}), in a terminal tab.`
       : undefined,
-    desktop: each ? 'Each session is a new Code session in the desktop app, its prompt filled in.' : undefined,
     cloud: CLOUD_NOTE + ' The cards get the session link once it prints one.',
   }
-  const start = n === 1 ? 'Start the session' : mode === 'cloud' ? `Start ${n} cloud sessions` : mode === 'desktop' ? `Open ${n} sessions` : `Start ${n} sessions`
+  const start = n === 1 ? 'Start the session' : mode === 'cloud' ? `Start ${n} cloud sessions` : `Start ${n} sessions`
   return {
     title: `Tackle ${count} cards`,
     sub: `${agent}, ${places[mode]}${each ? ', one session per card' : n === 1 ? ', one session' : ''}`,
@@ -137,7 +135,7 @@ async function startTrusted(req: TackleRequest): Promise<boolean> {
 
 /** Opens a recorded session again, a local one once its folders' trust has been looked at. */
 export async function resumeSession(boardPath: string, ref: SessionRef): Promise<void> {
-  const local = ref.kind === 'local' || ref.kind === 'local-worktree'
+  const local = ref.kind !== 'cloud'
   if (local && !(await trustFirst(boardPath, () => api.tackle.resumeUntrusted(boardPath, ref), ref.id))) return
   try {
     await api.tackle.resume(boardPath, ref)
@@ -191,7 +189,6 @@ export async function tackleCards(
     try {
       await api.tackle.start(req)
       actions.clearSelection(boardPath)
-      if (mode === 'desktop') actions.toast('Opened in Claude desktop; each card links to its session once its prompt is sent.')
     } catch (error) {
       await sessionFailed(error)
     }
@@ -218,30 +215,18 @@ export async function tackleCards(
   try {
     if (!(await startTrusted(req))) return
     actions.clearSelection(boardPath)
-    if (mode === 'desktop') {
-      actions.toast('Opened in Claude desktop; the card links to the session once its prompt is sent.')
-    }
   } catch (error) {
     await sessionFailed(error)
   }
 }
 
 /**
- * Where a card's Discuss button opens: the app settings' choice, and a terminal while the
- * Claude desktop app isn't there. A selector, so a component follows both as they change.
- */
-export function discussMode(s: { desktop: boolean; config?: AppConfig }): 'desktop' | 'local' {
-  return s.desktop && s.config?.discussIn === 'desktop' ? 'desktop' : 'local'
-}
-
-/**
- * Opens a conversation about cards (one card, or a list or board to triage): nothing is implemented
- * unless asked in it, and the cards stay in their lists.
+ * Opens a conversation about cards (one card, or a list or board to triage) in a terminal: nothing
+ * is implemented unless asked in it, and the cards stay in their lists.
  */
 export async function discussCards(
   boardPath: string,
   cardIds: string[],
-  mode: 'desktop' | 'local',
   scope: { listTitle?: string; boardTitle?: string; agent?: string } = {},
 ): Promise<void> {
   const board = useStore.getState().boards[boardPath]
@@ -255,8 +240,7 @@ export async function discussCards(
     return
   }
   try {
-    if (!(await startTrusted({ boardPath, cardIds: ids, mode, split: 'together', ...scope, purpose: 'discuss' }))) return
-    if (mode === 'desktop') actions.toast('Opened a discussion in Claude desktop: nothing gets implemented unless you ask.')
+    await startTrusted({ boardPath, cardIds: ids, mode: 'local', split: 'together', ...scope, purpose: 'discuss' })
   } catch (error) {
     await sessionFailed(error)
   }
@@ -279,7 +263,7 @@ export async function untangleCards(boardPath: string, cardIds: string[]): Promi
  * Triages a whole board in one conversation: the cards of each list in board order, then the
  * map-only ideas. Archived lists and cards are left out. The board loads first when it is not open.
  */
-export async function discussBoard(boardPath: string, mode: 'desktop' | 'local', agent?: string): Promise<void> {
+export async function discussBoard(boardPath: string, agent?: string): Promise<void> {
   if (!useStore.getState().boards[boardPath]) await actions.loadBoard(boardPath)
   const board = useStore.getState().boards[boardPath]
   if (!board) return
@@ -289,5 +273,5 @@ export async function discussBoard(boardPath: string, mode: 'desktop' | 'local',
     ...lists.flatMap(list => orderList(live.filter(c => c.list === list.id), listSort(board.meta, list))),
     ...sortCards(live.filter(c => c.list === null)),
   ].map(c => c.id)
-  await discussCards(boardPath, ids, mode, { boardTitle: board.meta.title, agent })
+  await discussCards(boardPath, ids, { boardTitle: board.meta.title, agent })
 }

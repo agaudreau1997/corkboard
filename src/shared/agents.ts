@@ -98,8 +98,6 @@ export type AgentDefinition = {
   headless?: (prompt: string) => string[]
   /** It takes the companion mod. */
   mod?: boolean
-  /** It has a desktop app the `claude://` links open. */
-  desktop?: boolean
   /** The argv of a cloud session (a new one from a prompt, or one opened again by id or URL), without the program. */
   cloud?: (promptOrTarget: string) => string[]
   /** The instructions file it reads by itself in a folder. */
@@ -170,7 +168,6 @@ export const CLAUDE_CODE: AgentDefinition = {
   trust: true,
   headless: prompt => ['-p', prompt],
   mod: true,
-  desktop: true,
   cloud: target => ['--cloud', target],
   instructions: 'CLAUDE.md',
   update: ['update'],
@@ -344,7 +341,6 @@ export function agentCapabilities(agent: AgentDefinition): AgentCapability[] {
     { key: 'account', label: agent.account ? 'A work account' : 'One account', on: !!agent.account },
     { key: 'headless', label: agent.headless ? 'Theme suggestions' : 'No theme suggestions', on: !!agent.headless },
     { key: 'cloud', label: agent.cloud ? 'Cloud sessions' : 'No cloud sessions', on: !!agent.cloud },
-    { key: 'desktop', label: agent.desktop ? 'Claude desktop' : 'No desktop app', on: !!agent.desktop },
     { key: 'transcript', label: agent.transcript ? 'Rich view' : 'No rich view', on: !!agent.transcript },
   ]
 }

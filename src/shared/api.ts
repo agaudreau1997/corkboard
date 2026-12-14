@@ -13,7 +13,6 @@ import type {
   CardPatch,
   ClaudeInfo,
   CodeCommit,
-  DiscussIn,
   LoadedBoard,
   NewProject,
   NotifyConfig,
@@ -61,8 +60,6 @@ export type CorkboardApi = {
     pickFile(title: string): Promise<string | null>
     /** Desktop notifications and the program run when a terminal tab changes state; null: the defaults. */
     setNotify(notify: NotifyConfig | null): Promise<void>
-    /** Where the card drawer's Discuss opens on this machine (terminal: the default, not saved). */
-    setDiscussIn(where: DiscussIn): Promise<void>
     /** Runs a program as the notifications would, with a `test` event; answers the error, or null. */
     tryNotify(command: string): Promise<string | null>
     /** The work Claude account's config folder (this machine's); null or empty: none. */
@@ -163,8 +160,6 @@ export type CorkboardApi = {
     info(): Promise<ClaudeInfo>
     /** Runs `claude update` in a terminal tab. */
     update(boardPath?: string): Promise<PtyInfo>
-    /** Whether claude:// links open the Claude desktop app here. */
-    desktopAvailable(): Promise<boolean>
     /** Who the usual account and the work folder are signed in as (`claude auth status`), and what outranks them. */
     accounts(): Promise<ClaudeAccounts>
     /** Runs `claude auth login` for a config folder (the work account's) in a terminal tab. */
@@ -298,10 +293,8 @@ export type CorkboardApi = {
     start(req: TackleRequest): Promise<PtyInfo[]>
     /** The prompt `start` would hand Claude, for copying; nothing is started or recorded. */
     prompt(req: TackleRequest): Promise<string>
-    /** Opens a recorded session again; null when the desktop app took it. */
-    resume(boardPath: string, ref: SessionRef): Promise<PtyInfo | null>
-    /** Opens a terminal session in the Claude desktop app. */
-    openInDesktop(ref: SessionRef): Promise<void>
+    /** Opens a recorded session again, in a terminal tab. */
+    resume(boardPath: string, ref: SessionRef): Promise<PtyInfo>
     /**
      * The folders `start` would hand its sessions with `--add-dir` that their Claude account doesn't
      * trust yet: Claude Code asks about each before the session runs.

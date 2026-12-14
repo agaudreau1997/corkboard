@@ -111,7 +111,7 @@ function SettingsButton() {
       className="icon-button settings-button"
       title={label}
       aria-label={label}
-      onClick={() => void actions.openSettings('general')}
+      onClick={() => void actions.openSettings('agents')}
     >
       <Icon name="gear" />
     </button>

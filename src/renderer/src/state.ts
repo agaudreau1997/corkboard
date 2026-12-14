@@ -36,7 +36,6 @@ import type {
   Card,
   ClaudeInfo,
   CodeCommit,
-  DiscussIn,
   FlowEntry,
   ListDef,
   ListSort,
@@ -87,7 +86,6 @@ export const api: CorkboardApi = (window as unknown as { corkboard: CorkboardApi
  * project's, and the board's.
  */
 export type SettingsSection =
-  | 'general'
   | 'agents'
   | 'notifications'
   | 'project'
@@ -226,8 +224,6 @@ export type State = UiPrefs & {
   claude: ClaudeInfo | null
   /** Corkboard's own version and its updates. */
   update: UpdateStatus | null
-  /** Whether claude:// links reach the Claude desktop app on this machine. */
-  desktop: boolean
   /** The agent CLIs and which of them this machine has (none until asked). */
   agents: AgentInfo[]
   /** `above`: the menu opens upwards from the point, as from the selection's bar at the board's foot. */
@@ -332,7 +328,6 @@ export const useStore = create<State>(() => ({
   lastCommit: null,
   claude: null,
   update: null,
-  desktop: false,
   agents: [],
   contextMenu: null,
   focusLinks: 0,
@@ -647,7 +642,6 @@ export const actions = {
     api.on.changes((id, data) => set(s => (s.changes?.id === id ? { changes: { id, data } } : s)))
     void actions.refreshClaude()
     void api.updates.status().then(update => set({ update }))
-    void api.claude.desktopAvailable().then(desktop => set({ desktop }))
     void actions.refreshAgents()
     const config = await api.config.get()
     set({ config })
@@ -714,11 +708,6 @@ export const actions = {
 
   async setProjectAgent(projectId: string, id: string | null) {
     await api.config.setProjectAgent(projectId, id)
-    set({ config: await api.config.get() })
-  },
-
-  async setDiscussIn(where: DiscussIn) {
-    await api.config.setDiscussIn(where)
     set({ config: await api.config.get() })
   },
 
@@ -1696,7 +1685,6 @@ export const actions = {
     api.on.repoStatus((path, statuses) => set(s => (s.repo?.path === path ? { repo: { ...s.repo, statuses } } : s)))
     api.on.changes((id, data) => set(s => (s.changes?.id === id ? { changes: { id, data } } : s)))
     void actions.refreshClaude()
-    void api.claude.desktopAvailable().then(desktop => set({ desktop }))
     void actions.refreshAgents()
     void api.pty.list().then(terminals => set({ terminals }))
     set({ config: await api.config.get(), tabs: [{ path: board, view }], activeTab: board })

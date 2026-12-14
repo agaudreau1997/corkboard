@@ -16,7 +16,6 @@ import type {
   CardPatch,
   ClaudeAccounts,
   ClaudeInfo,
-  DiscussIn,
   NewProject,
   NotifyConfig,
   BoardShow,
@@ -41,7 +40,7 @@ import { type AgentDefinition, agentBin, agentOf, chosenAgent, type SessionMcp }
 import type { LayoutChange } from '@shared/layout'
 import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
-import { desktopAvailable, openUrl } from './desktop'
+import { openUrl } from './openurl'
 import { ChangesWatch, scopeTexts } from './changes'
 import { FileRoots, GrepRunner, listFiles, OpenFilesWatch, readFile, writeFile } from './files'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
@@ -56,7 +55,7 @@ import { PtyManager } from './pty'
 import { shellProbe } from './shell'
 import { moveCardBetween, moveListBetween } from './store'
 import { suggestTheme } from './suggest'
-import { addDirsFor, CLAUDE, openInDesktop, promptFor, resume, resumeAddDirs, stopDesktopWatches, tackle } from './tackle'
+import { addDirsFor, CLAUDE, promptFor, resume, resumeAddDirs, stopSessionWatches, tackle } from './tackle'
 import { transcriptDirs, TranscriptTails } from './transcripts'
 import { saveAttachment } from './attachments'
 import { trustTarget, untrustedDirs } from './trust'
@@ -337,10 +336,9 @@ async function readSavedConfig(): Promise<AppConfig> {
     projects: list,
     codeRepos,
     ...(saved.notify ? { notify: saved.notify } : {}),
-    ...(saved.discussIn === 'desktop' ? { discussIn: saved.discussIn } : {}),
     ...(saved.order ? { order: saved.order } : {}),
-    // A key retired since (`oneTabPerProject`: a project has one tab now) is read past, and
-    // dropped at the next write.
+    // A key retired since (`oneTabPerProject`: a project has one tab now; `discussIn`: Discuss
+    // opens in a terminal only) is read past, and dropped at the next write.
     ...(saved.workClaudeDir ? { workClaudeDir: saved.workClaudeDir } : {}),
     ...(typeof saved.defaultAgent === 'string' ? { defaultAgent: saved.defaultAgent } : {}),
     ...(saved.projectAgents && typeof saved.projectAgents === 'object' ? { projectAgents: saved.projectAgents } : {}),
@@ -698,12 +696,6 @@ function registerIpc(): void {
       return Object.keys(next).length ? { ...rest, notify: next } : rest
     })
   })
-  ipcMain.handle('config:setDiscussIn', async (_e, where: DiscussIn) => {
-    await writeConfig(c => {
-      const { discussIn: _, ...rest } = c
-      return where === 'desktop' ? { ...rest, discussIn: where } : rest
-    })
-  })
   ipcMain.handle('config:setDefaultAgent', async (_e, id: string | null) => {
     await writeConfig(c => {
       const { defaultAgent: _, ...rest } = c
@@ -914,7 +906,6 @@ function registerIpc(): void {
   }
   ipcMain.handle('claude:update', (_e, key?: string) => updateAgent(agentOf('claude'), key))
   ipcMain.handle('agents:update', (_e, id: string, key?: string) => updateAgent(agentOf(id), key))
-  ipcMain.handle('claude:desktopAvailable', () => desktopAvailable())
   ipcMain.handle('claude:accounts', () => claudeAccounts())
   // `claude auth login` for a config folder, in a terminal tab: the sign-in opens a browser and may
   // ask for a code, which the tab takes.
@@ -1030,9 +1021,8 @@ function registerIpc(): void {
     const { project, rel } = projectOf(req.boardPath)
     const workDir = await workClaudeDir()
     const agent = await agentFor(project, req.agent)
-    // A desktop session runs under whoever is signed in to the desktop app, whatever this says.
-    if (req.mode !== 'desktop') await ensureSignedIn(accountEnv(!!project.store.settings.work, workDir, agent))
-    return tackle({ ...req, boardPath: rel, agent: agent.id }, project.store, ptys, open, req.boardPath, await mcpReady, companionMod, workDir)
+    await ensureSignedIn(accountEnv(!!project.store.settings.work, workDir, agent))
+    return tackle({ ...req, boardPath: rel, agent: agent.id }, project.store, ptys, req.boardPath, await mcpReady, companionMod, workDir)
   })
   ipcMain.handle('tackle:prompt', async (_e, req: TackleRequest) => {
     const { project, rel } = projectOf(req.boardPath)
@@ -1044,8 +1034,8 @@ function registerIpc(): void {
     const work = !!project.store.settings.work
     const agent = agentOf(ref.agent)
     if (ref.kind === 'cloud') await ensureSignedIn(accountEnv(work, workDir, agent))
-    else if (ref.kind !== 'desktop' && ref.id) await ensureSignedIn(resumeEnv(work, workDir, ref.id, agent))
-    return resume(project.store, ptys, rel, ref, open, key, await mcpReady, companionMod, workDir)
+    else if (ref.id) await ensureSignedIn(resumeEnv(work, workDir, ref.id, agent))
+    return resume(project.store, ptys, rel, ref, key, await mcpReady, companionMod, workDir)
   })
   // The `--add-dir` folders a session would start with that its account doesn't trust yet, which
   // Claude Code would ask about before it starts (trust.ts).
@@ -1081,7 +1071,6 @@ function registerIpc(): void {
       boardKey: key,
     })
   })
-  ipcMain.handle('tackle:openInDesktop', (_e, ref: SessionRef) => openInDesktop(ref, open))
 
   ipcMain.on('shell:openExternal', (_e, url: string) => {
     if (/^https?:\/\//.test(url)) void openUrl(url, open)
@@ -1379,7 +1368,7 @@ function prepareQuit(): Promise<void> {
     try {
       ptys.killAll()
       transcripts.stopAll()
-      stopDesktopWatches()
+      stopSessionWatches()
       repoWatch.stop()
       updates?.stop()
       void mcp?.stop()

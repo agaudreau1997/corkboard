@@ -11,8 +11,8 @@
 //
 // A session the app started in a terminal or a worktree has the app's MCP server (`mcp` in the
 // context): it is told to change cards with the server's tools, which check the change and stamp
-// `updated` from the app's clock, and never to edit a card file. Every other session (Claude
-// desktop, the cloud, a prompt copied into a session of one's own) gets the file rules.
+// `updated` from the app's clock, and never to edit a card file. Every other session (the cloud, a
+// prompt copied into a session of one's own, in Claude desktop or anywhere) gets the file rules.
 //
 // A board whose cards span several code repos (`repos` in the context) has its prompts name each
 // repo the session works in, where it is (a worktree of it, for a worktree session) and what it
@@ -42,12 +42,6 @@ export type PromptContext = {
   listTitle?: string
   /** Title of the board, when the cards are a whole board. */
   boardTitle?: string
-  /**
-   * The folder a session the Claude desktop app starts should be in: the app can start it with no
-   * folder or in the last folder it used instead, so the prompt asks the session to check before
-   * anything else, and to move there.
-   */
-  workDir?: string
   /** The session has the app's MCP server, whose tools change the cards instead of the files. */
   mcp?: boolean
   /** The id the session is started with, which the tools about its own cards take. */
@@ -188,7 +182,6 @@ export function discussPrompt(cards: Card[], ctx: PromptContext): string {
   }
   const repos = repoLines(ctx, 'discuss')
   if (repos) parts.push(repos)
-  if (ctx.workDir) parts.push(folderCheck(ctx.workDir))
 
   const rules = [
     'This is a discussion, not a tackle. Do not implement anything: no code changes, no new files, no commits in the code repo, unless I explicitly ask you to in this conversation.',
@@ -250,7 +243,6 @@ export function tacklePrompt(cards: Card[], ctx: PromptContext): string {
   }
   const repos = repoLines(ctx, 'tackle')
   if (repos) parts.push(repos)
-  if (ctx.workDir) parts.push(folderCheck(ctx.workDir))
   if (!one) rules.push('Work through them one at a time.')
   if (cards.some(c => waitsOn(c, cards))) {
     rules.push("Some of them wait on others (\"Do it after\"): if a card can't be finished, don't start the cards that wait on it; leave them in their list and tell me why.")
@@ -381,12 +373,6 @@ function cardName(card: Card, ctx: PromptContext): string {
 function cardHeading(card: Card, ctx: PromptContext): string {
   if (!ctx.work) return `${card.id}: ${card.title}`
   return card.jira ? `${card.jira}: ${card.title}` : card.title
-}
-
-// A session the desktop app started anywhere else can move itself (the app gives its sessions a
-// change_directory tool); told only to stop, it waited for a person to say "move".
-function folderCheck(dir: string): string {
-  return `Work in ${dir}. The Claude desktop app can start this session elsewhere (with no folder when its branch was left blank, or in the last folder it used): if your working directory is not ${dir}, move the session there first, with the desktop app's change_directory tool. If you can't, stop and tell me before doing anything else.`
 }
 
 // A pointer to a file that isn't there sends the session looking for it.

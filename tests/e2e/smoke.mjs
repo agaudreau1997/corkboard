@@ -1341,15 +1341,12 @@ const launchApp = () => electron.launch({
     // The settings' Browse… for the notification program answers the stand-in.
     CORKBOARD_PICK_FILE: fakeNotify,
     CORKBOARD_NOTIFY_LOG: noticeLog,
-    // claude:// links are written to a file, and the desktop app's session index is a scratch one.
+    // The web pages a click would open are written to a file.
     CORKBOARD_OPEN_URL_LOG: urlLog,
-    CORKBOARD_DESKTOP_SESSIONS_DIR: path.join(scratch, 'desktop-sessions'),
-    CORKBOARD_CLAUDE_PROJECTS_DIR: path.join(scratch, 'claude-projects'),
     // Where the rich view looks for a session's transcript, which the stand-in `claude` writes.
     CORKBOARD_TRANSCRIPTS_DIR: transcriptsDir,
     CORKBOARD_ATTACH_DIR: attachDir,
     CORKBOARD_CLAUDE_JSON: claudeJson,
-    CORKBOARD_DESKTOP_POLL_MS: '300',
     // Never looks for Corkboard updates, even as a packaged app.
     CORKBOARD_UPDATES: '0',
     ...gitIdentity,
@@ -3240,59 +3237,33 @@ try {
   check(forgotten, 'forgetting the session takes it off the card')
   check((await page.locator('.card-modal .sessions li').count()) === 0, 'and off the card modal')
 
-  // ---- Claude desktop: a claude://code/new link, then the session found in its index ----
-  await tackleIn('In Claude desktop')
-  const newLink = await until(() => openedUrls().find(u => u.startsWith('claude://code/new?')))
-  check(!!newLink, 'Claude desktop opened a claude://code/new link')
-  const linkParams = new URL(newLink).searchParams
-  check(linkParams.get('q')?.startsWith(`Tackle card ${tackleId}`) ?? false, 'the link carries the prompt')
-  check(linkParams.getAll('folder').join() === codeRepo, 'in the code repo, its only folder')
-  check(linkParams.get('q')?.includes(`if your working directory is not ${codeRepo}, move the session there first`) ?? false, 'the prompt asks the session to check its folder and move there')
-  check(await until(() => readFileSync(cardFileOf(tackleId), 'utf8').includes('kind: desktop')), 'the desktop session is recorded')
-  check(await until(async () => (await page.locator('.card-modal .sessions li', { hasText: 'waiting' }).count()) === 1), 'waiting until its prompt is sent')
-  // The desktop app indexes the session and writes its transcript once the prompt is sent. The link
-  // can't pick a branch, and a draft sent with its branch blank starts in a scratch workspace.
-  const desktopIndex = path.join(scratch, 'desktop-sessions', 'account', 'org')
-  const desktopScratch = path.join(scratch, 'desktop-scratch', 'scratch-e2e')
-  mkdirSync(desktopIndex, { recursive: true })
-  writeFileSync(
-    path.join(desktopIndex, 'local_e2e-1.json'),
-    JSON.stringify({ sessionId: 'local_e2e-1', cliSessionId: 'cli-e2e-1', cwd: desktopScratch, createdAt: Date.now() }),
-  )
-  const transcriptDir = path.join(scratch, 'claude-projects', desktopScratch.replace(/[^A-Za-z0-9]/g, '-'))
-  mkdirSync(transcriptDir, { recursive: true })
-  writeFileSync(
-    path.join(transcriptDir, 'cli-e2e-1.jsonl'),
-    JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: linkParams.get('q') }] } }) + '\n',
-  )
-  check(await until(() => readFileSync(cardFileOf(tackleId), 'utf8').includes('desktopId: local_e2e-1')), 'the card links the session the desktop app opened, outside the code repo too')
-  await page.locator('.card-modal .sessions').getByRole('button', { name: 'Open', exact: true }).click()
-  check(!!(await until(() => openedUrls().includes('claude://code/continue?session=local_e2e-1'))), 'Open reopens it in the desktop app')
-
-  // A terminal session opens in the desktop app too (it imports the CLI session).
+  // ---- no Claude desktop: the tackle menu, the session's header and its card offer none ----
+  await page.locator('.card-modal').getByRole('button', { name: 'Tackle in…' }).click()
+  const tacklePlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
+  check(tacklePlaces.length > 0 && !tacklePlaces.some(t => t.includes('desktop')), `the tackle menu offers no Claude desktop (${tacklePlaces.join(' / ')})`)
+  await page.keyboard.press('Escape')
   const callsBeforeTerminal = sessionCalls().length
   await page.locator('.card-modal').getByRole('button', { name: 'Tackle', exact: true }).click()
   await until(() => readFileSync(cardFileOf(tackleId), 'utf8').includes('kind: local'))
   await until(() => sessionCalls().length > callsBeforeTerminal, 15000)
-  // Over the session in front, its own Claude desktop imports it too.
-  await page.locator('.session-head').getByRole('button', { name: 'Claude desktop' }).click()
-  check(!!(await until(() => openedUrls().some(u => u.startsWith('claude://resume?session=')))), "the session header's Claude desktop opens it in the desktop app")
+  await page.locator('.session-head').waitFor()
+  check((await page.locator('.session-head').getByRole('button', { name: 'Claude desktop' }).count()) === 0, "the session's header has no Claude desktop button")
   await backToBoard()
-  await page.locator('.card-modal .sessions li', { hasText: 'Terminal' }).getByRole('button', { name: 'Desktop' }).click()
-  const imported = await until(() => openedUrls().filter(u => u.startsWith('claude://resume?session=')).at(-1))
-  check(!!imported && /session=[0-9a-f-]{36}$/.test(imported), `a terminal session opens in the desktop app (${imported})`)
+  await page.locator('.card-modal .sessions li', { hasText: 'Terminal' }).first().waitFor()
+  check((await page.locator('.card-modal .sessions').getByRole('button', { name: 'Desktop' }).count()) === 0, "and its row on the card has no Desktop button")
+  check(!openedUrls().some(u => u.startsWith('claude://')), 'no claude:// link was ever opened')
 
-  // ---- Discuss: a card from its menu (terminal), a list from its menu (desktop) ----
+  // ---- Discuss: a card from its menu, a list from its menu, a board from its own ----
   const todoCard = page.locator('.column[data-list="todo"] .card').first()
   const talkId = await todoCard.getAttribute('data-card')
   const callsBeforeTalk = sessionCalls().length
   const drawerTalkTip = await page.locator('.card-modal').getByRole('button', { name: 'Discuss', exact: true }).getAttribute('title')
-  check(!!drawerTalkTip?.includes('in a terminal'), "the card's Discuss opens in a terminal by default, desktop app or not")
+  check(!!drawerTalkTip?.includes('in a terminal'), "the card's Discuss opens in a terminal")
   await closeCard()
   await todoCard.click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /^Discuss/ }).hover()
   const talkPlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
-  check(talkPlaces.join(' / ') === 'In a terminal / In Claude desktop', `the card menu's Discuss offers both, the default first (${talkPlaces.join(' / ')})`)
+  check(talkPlaces.join(' / ') === 'In a terminal', `the card menu's Discuss offers a terminal alone (${talkPlaces.join(' / ')})`)
   await page.locator('.ctx-menu').getByRole('menuitem', { name: 'In a terminal' }).click()
   const talk = await until(() => sessionCalls().slice(callsBeforeTalk)[0], 15000)
   const talkPrompt = talk?.split('\0').at(-2) ?? ''
@@ -3303,11 +3274,14 @@ try {
   check(talkFile.includes('purpose: discuss') && talkFile.includes('list: todo'), 'the discussion is recorded and the card stays in its list')
   check((await page.locator(`.card[data-card="${talkId}"] .badge.discuss`).count()) === 1, 'the card shows a discussion badge')
 
+  const callsBeforeTriage = sessionCalls().length
   await page.locator('.column[data-list="todo"] .column-head').click({ button: 'right' })
   await page.locator('.ctx-menu').getByRole('menuitem', { name: /Discuss \/ triage/ }).hover()
-  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'In Claude desktop' }).click()
-  const triageLink = await until(() => openedUrls().find(u => u.startsWith('claude://code/new?') && new URL(u).searchParams.get('q').startsWith("Let's triage")))
-  check(!!triageLink, 'Discuss / triage on a list opens one desktop session for the whole list')
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'In a terminal' }).click()
+  const triage = await until(() => sessionCalls().slice(callsBeforeTriage)[0], 15000)
+  check((triage?.split('\0').at(-2) ?? '').startsWith("Let's triage"), 'Discuss / triage on a list opens one session for the whole list')
+  check(sessionCalls().length === callsBeforeTriage + 1, 'one session, not one per card')
+  await backToBoard()
 
   // The board in front is the main one: its menu is the project's *Main board*.
   const boardTitle = MAIN.title
@@ -3368,7 +3342,7 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
   await (await discussMenu()).getByRole('menuitem', { name: /^With Antigravity/ }).hover()
   const agyPlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
-  check(agyPlaces.join(' / ') === 'In a terminal', `Antigravity discusses in a terminal only: Claude desktop is Claude Code's (${agyPlaces.join(' / ')})`)
+  check(agyPlaces.join(' / ') === 'In a terminal', `Antigravity discusses in a terminal (${agyPlaces.join(' / ')})`)
   await page.locator('.ctx-menu').last().getByRole('menuitem', { name: 'In a terminal' }).click()
   const agyTalk = await until(() => agentCalls('agy')[0], 15000)
   // agy makes the first of its folders by path its primary one and its working directory: the
@@ -3809,13 +3783,10 @@ try {
   check((await page.locator('.sidebar-foot').getByRole('button', { name: /Corkboard settings/ }).count()) === 0, "the side panel's foot has no settings link: the gear is the one way in")
   await page.locator('.sidebar-head').getByRole('button', { name: "Corkboard settings: this machine's, for every project" }).click()
   const settings = page.getByRole('dialog')
-  check((await settingsHeading()) === 'General' && (await settings.locator('.set-nav [data-section="general"]').getAttribute('aria-current')) === 'page', "the gear in the side panel's header opens the settings on Corkboard's General")
+  check((await settingsHeading()) === 'Agents' && (await settings.locator('.set-nav [data-section="agents"]').getAttribute('aria-current')) === 'page', "the gear in the side panel's header opens the settings on Corkboard's Agents")
   const navGroups = await settings.locator('.set-grp').allTextContents()
   check(navGroups.length === 3 && navGroups[0] === 'Corkboard' && navGroups[1].startsWith('Project · ') && navGroups[2].startsWith('Board · '), `its nav has the three scopes, the project and board in front named (${navGroups.join(' / ')})`)
-  const discussSetting = settings.getByRole('combobox', { name: /Discuss opens in/ })
-  check((await discussSetting.inputValue()) === 'terminal', 'Discuss opens in a terminal to begin with')
-  check((await settings.locator('.sr', { has: page.locator('select[aria-label="Discuss opens in"]') }).locator('.where.machine').count()) === 1, "and the row says it is kept on this machine")
-  await discussSetting.selectOption('desktop')
+  check((await settings.getByRole('combobox', { name: /Discuss opens in/ }).count()) === 0, 'and has no choice of where Discuss opens: a terminal, always')
   // Edits wait in each section while another is shown, and Save writes them all.
   await settingsSection('notifications')
   check(await settings.getByRole('checkbox', { name: 'Desktop notifications' }).isChecked(), 'desktop notifications are on to begin with')
@@ -3840,21 +3811,12 @@ try {
   const savedConfig = JSON.parse(readFileSync(path.join(scratch, 'profile', 'config.json'), 'utf8'))
   const savedNotify = savedConfig.notify
   check(savedNotify?.command === fakeNotify && savedNotify.desktop === undefined, 'Save keeps it in the app config, desktop notifications left on')
-  check(savedConfig.discussIn === 'desktop', 'and where Discuss opens')
   check(savedConfig.workClaudeDir === workClaudeDir, 'and the work account\'s folder')
 
-  // With Claude desktop picked, the card's Discuss opens there, and its menu offers it first.
-  const deskTalkCard = page.locator('.column[data-list="todo"] .card').first()
-  const deskTalkId = await deskTalkCard.getAttribute('data-card')
-  await deskTalkCard.click()
-  const deskTalkButton = page.locator('.card-modal').getByRole('button', { name: 'Discuss', exact: true })
-  check(!!(await deskTalkButton.getAttribute('title'))?.includes('in Claude desktop'), "the card's Discuss now says Claude desktop")
-  await deskTalkButton.click()
-  const deskTalk = await until(() => openedUrls().find(u => u.startsWith('claude://code/new?') && new URL(u).searchParams.get('q').startsWith(`Let's discuss card ${deskTalkId}`)))
-  check(!!deskTalk, `and opens a desktop session about ${deskTalkId}`)
+  // The card's Discuss menu, and Escape closing it, then the card.
+  await page.locator('.column[data-list="todo"] .card').first().click()
   await page.locator('.card-modal').getByRole('button', { name: 'Discuss in…' }).click()
-  const deskPlaces = await page.locator('.ctx-menu').last().getByRole('menuitem').allTextContents()
-  check(deskPlaces[0] === 'In Claude desktop', `the card's Discuss menu lists Claude desktop first now (${deskPlaces.join(' / ')})`)
+  await page.locator('.ctx-menu').last().waitFor()
   await page.keyboard.press('Escape')
   check((await page.locator('.ctx-menu').count()) === 0 && (await page.locator('.card-modal').count()) === 1, 'Escape closes the menu and leaves the card open')
   await page.keyboard.press('Escape')
@@ -5397,7 +5359,7 @@ try {
   check(!!(await until(async () => (await page.getByRole('dialog', { name: 'Search everywhere' }).count()) === 1)), "the rail's search button opens search everywhere")
   await page.keyboard.press('Escape')
   await page.locator('.rail .sidebar-head').getByRole('button', { name: /Corkboard settings/ }).click()
-  check((await settingsHeading()) === 'General', 'and the gear opens the settings with the panel folded')
+  check((await settingsHeading()) === 'Agents', 'and the gear opens the settings with the panel folded')
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
   await until(async () => (await appDialogs().count()) === 0)
   await page.locator('.sidebar-head').getByRole('button', { name: 'Expand the side panel' }).click()

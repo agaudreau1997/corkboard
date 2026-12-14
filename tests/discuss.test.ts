@@ -87,13 +87,6 @@ describe('discuss prompts', () => {
     expect(prompt).toContain('Do not implement anything')
   })
 
-  it('in Claude desktop: names the folder, one card or a list', () => {
-    const one = discussPrompt([card('G-1', 'Turrets')], { ...ctx, workDir: '/code' })
-    const list = discussPrompt([card('G-1', 'a'), card('G-2', 'b')], { ...ctx, listTitle: 'To do', workDir: '/code' })
-    for (const prompt of [one, list]) expect(prompt).toContain('if your working directory is not /code, move the session there first')
-    expect(discussPrompt([card('G-1', 'Turrets')], ctx)).not.toContain('Work in')
-  })
-
   it('a list names no list per card', () => {
     const prompt = discussPrompt([card('G-1', 'a'), card('G-2', 'b')], { ...ctx, listTitle: 'To do' })
     expect(prompt).not.toContain('List:')
@@ -162,7 +155,7 @@ describe('starting a discussion', () => {
     await store.createCard(p, { title: 'Traps', list: 'todo' })
     const { ptys, runs } = fakePtys()
 
-    await tackle({ boardPath: p, cardIds: ['G-1', 'G-2'], mode: 'local', split: 'each', purpose: 'discuss', listTitle: 'To do' }, store, ptys, async () => {})
+    await tackle({ boardPath: p, cardIds: ['G-1', 'G-2'], mode: 'local', split: 'each', purpose: 'discuss', listTitle: 'To do' }, store, ptys)
     expect(runs.length).toBe(1)
     expect(runs[0].at(-1)).toContain("Let's triage these 2 cards")
     for (const id of ['G-1', 'G-2']) {
@@ -172,7 +165,7 @@ describe('starting a discussion', () => {
     }
 
     // A tackle of the same card does move it to the doing list.
-    const [opened] = await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local' }, store, ptys, async () => {}, `game:${p}`)
+    const [opened] = await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local' }, store, ptys, `game:${p}`)
     expect(store.board(p).cards.find(x => x.id === 'G-1')!.list).toBe('doing')
     // Its terminal knows the board it works for, so it wears that project's colours.
     expect(opened.boardKey).toBe(`game:${p}`)
@@ -184,24 +177,23 @@ describe('starting a discussion', () => {
     const p = await store.createBoard('', 'Game', 'G')
     await store.createCard(p, { title: 'Turrets', list: 'todo' })
     const { ptys, runs } = fakePtys()
-    const open = async () => {}
     for (const mode of ['local', 'local-worktree'] as const) {
-      await tackle({ boardPath: p, cardIds: ['G-1'], mode }, store, ptys, open, undefined, '/profile/mcp.json')
+      await tackle({ boardPath: p, cardIds: ['G-1'], mode }, store, ptys, undefined, '/profile/mcp.json')
       const argv = runs.at(-1)!
       expect(argv[argv.indexOf('--mcp-config') + 1]).toBe('/profile/mcp.json')
       expect(argv.at(-1)).toContain('corkboard tools')
       // The prompt names the id the session is started with, for adopt_card and release_card.
       expect(argv.at(-1)).toContain(`This session's id is \`${argv[argv.indexOf('--session-id') + 1]}\``)
     }
-    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', purpose: 'discuss' }, store, ptys, open, undefined, '/profile/mcp.json')
+    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local', purpose: 'discuss' }, store, ptys, undefined, '/profile/mcp.json')
     expect(runs.at(-1)).toContain('--mcp-config')
     expect(runs.at(-1)!.at(-1)).toContain('change the card with the corkboard tools')
     // The cloud can't reach this machine: no config, and the prompt has no tools in it.
-    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'cloud' }, store, ptys, open, undefined, '/profile/mcp.json')
+    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'cloud' }, store, ptys, undefined, '/profile/mcp.json')
     expect(runs.at(-1)).not.toContain('--mcp-config')
     expect(runs.at(-1)!.at(-1)).not.toContain('corkboard tools')
     // With no server running, a terminal session gets the file rules.
-    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local' }, store, ptys, open)
+    await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local' }, store, ptys)
     expect(runs.at(-1)).not.toContain('--mcp-config')
     expect(runs.at(-1)!.at(-1)).not.toContain('corkboard tools')
   })
@@ -212,7 +204,7 @@ describe('starting a discussion', () => {
     const p = await store.createBoard('', 'Game', 'G')
     await store.createCard(p, { title: 'Turrets', list: 'todo' })
     const { ptys } = fakePtys()
-    await expect(tackle({ boardPath: p, cardIds: ['G-1'], mode: 'cloud', purpose: 'discuss' }, store, ptys, async () => {})).rejects.toThrow()
+    await expect(tackle({ boardPath: p, cardIds: ['G-1'], mode: 'cloud', purpose: 'discuss' }, store, ptys)).rejects.toThrow()
   })
 })
 
@@ -286,11 +278,10 @@ describe('starting an untangle', () => {
     await store.createCard(p, { title: 'Traps', list: 'todo' })
     const made = await store.createCard(p, { title: 'Turrets', list: 'todo' })
     const { ptys, runs } = fakePtys()
-    const open = async () => {}
-    await expect(tackle({ boardPath: p, cardIds: [made.id], mode: 'local', purpose: 'untangle' }, store, ptys, open)).rejects.toThrow('renumbered')
+    await expect(tackle({ boardPath: p, cardIds: [made.id], mode: 'local', purpose: 'untangle' }, store, ptys)).rejects.toThrow('renumbered')
 
     await store.updateCard(p, made.id, { renumbered: [{ from: 'G-1', at: '2026-11-01T10:00:00.000Z' }] })
-    await tackle({ boardPath: p, cardIds: [made.id], mode: 'local', purpose: 'untangle' }, store, ptys, open, undefined, '/profile/mcp.json')
+    await tackle({ boardPath: p, cardIds: [made.id], mode: 'local', purpose: 'untangle' }, store, ptys, undefined, '/profile/mcp.json')
     expect(runs.at(-1)).toContain('--mcp-config')
     const prompt = runs.at(-1)!.at(-1)!
     expect(prompt).toContain('1. G-1 is now G-2')
@@ -298,8 +289,8 @@ describe('starting an untangle', () => {
     const after = store.board(p).cards.find(c => c.id === made.id)!
     expect(after.list).toBe('todo')
     expect(after.sessions).toMatchObject([{ kind: 'local', purpose: 'untangle', name: 'Untangle G-2 Turrets' }])
-    for (const mode of ['desktop', 'cloud', 'local-worktree'] as const) {
-      await expect(tackle({ boardPath: p, cardIds: [made.id], mode, purpose: 'untangle' }, store, ptys, open)).rejects.toThrow('terminal')
+    for (const mode of ['cloud', 'local-worktree'] as const) {
+      await expect(tackle({ boardPath: p, cardIds: [made.id], mode, purpose: 'untangle' }, store, ptys)).rejects.toThrow('terminal')
     }
   })
 })

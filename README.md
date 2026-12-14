@@ -20,7 +20,7 @@
 
 **Notes and task lists you own.** Corkboard is a desktop board for whatever you keep lists of: lists as columns and cards you drag between them, a mind map of the same cards to think in, a table to sort them. Boards nest like folders, and every project can wear its own colours. Each card is a Markdown file in a git repo that the app commits and syncs between your machines by itself, so your notes stay plain text: readable in any editor, versioned, never locked in an app. None of this needs Claude.
 
-**A pipeline from card to commit.** When a card is work for code, one click hands it to a Claude Code session, with the card's title, description and linked cards as its prompt: in a terminal inside the app, in its own git worktree, in the Claude desktop app, or in the cloud. A whole list or a selection goes as one session, or as one per card in parallel. The session moves the card along by editing its file, the card keeps the session so you can resume it, and the commits that name the card show on it. Before anything is built, *Discuss* talks a card or a whole list through with Claude and writes the outcome back into the cards.
+**A pipeline from card to commit.** When a card is work for code, one click hands it to a Claude Code session, with the card's title, description and linked cards as its prompt: in a terminal inside the app, in its own git worktree, or in the cloud (or copy its prompt into a session of your own). A whole list or a selection goes as one session, or as one per card in parallel. The session moves the card along by editing its file, the card keeps the session so you can resume it, and the commits that name the card show on it. Before anything is built, *Discuss* talks a card or a whole list through with Claude and writes the outcome back into the cards.
 
 ## Highlights
 
@@ -36,7 +36,7 @@ Drag cards and lists, select several and move them together, double-click to ren
 
 ![A card open over its board: description, related cards, commits and Claude sessions](docs/images/drawer.png)
 
-A card opens over its board and shows its description in Markdown, its links to cards on any board, the commits in the code repo whose `Card:` trailer names it (click one for the files it touched), and every Claude session started for it, ready to resume in a terminal or open in the desktop app.
+A card opens over its board and shows its description in Markdown, its links to cards on any board, the commits in the code repo whose `Card:` trailer names it (click one for the files it touched), and every Claude session started for it, ready to resume in a terminal.
 
 ### Sessions that show whose turn it is
 
@@ -80,7 +80,7 @@ The Windows exes are unsigned, so SmartScreen warns on first run (*More info →
 1. **Add a project.** The first launch asks for one. Pick an empty folder: it becomes a board repo, with a README, a `CLAUDE.md` that tells Claude sessions the card format, and the project's main board, whose title and card key the dialog asks for. (Or pick a clone of a board repo you already have.) Give the repo a remote and the app syncs it.
 2. **Fill the board.** A click on the project opens its main board: add lists and cards (*New board…* in the project's menu makes more boards). Double-click a card to rename it, click it to open it.
 3. **Point it at your code.** The board's *Board settings* take the code repo its cards are about.
-4. **Tackle a card.** Open it and press *Terminal* (or *Worktree*, *Claude desktop*, *Cloud*). The card moves to *Doing* and a session starts in front of the board with the card as its prompt; its commits show on the card, and the session moves the card to *Done* once the work is verified.
+4. **Tackle a card.** Open it and press *Terminal* (or *Worktree*, *Cloud*). The card moves to *Doing* and a session starts in front of the board with the card as its prompt; its commits show on the card, and the session moves the card to *Done* once the work is verified.
 
 ## Documentation
 

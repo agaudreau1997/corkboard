@@ -20,13 +20,6 @@ import { sessionRepos } from '@shared/repos'
 import { foldIds } from '@shared/sessioncards'
 import { findCycle, tackleGroups } from '@shared/tackleorder'
 import type { Card, PtyInfo, SessionRef, TackleRequest } from '@shared/types'
-import {
-  continueUrl,
-  findDesktopSession,
-  importUrl,
-  newSessionUrl,
-  openUrl,
-} from './desktop'
 import { accountEnv, resumeEnv } from './accounts'
 import { headOf } from './changes'
 import { addWorktree } from './git'
@@ -38,8 +31,6 @@ import type { BoardStore } from './store'
 export const CLAUDE = agentBin(CLAUDE_CODE, process.env)
 const CLOUD_URL = /https:\/\/claude\.ai\/code\/[A-Za-z0-9_\-/]+/
 
-export type OpenExternal = (url: string) => Promise<void>
-
 /**
  * Starts sessions for `req`'s cards; `boardKey` is the board's key in the window, for its
  * terminals, `mcp` the MCP server, when it runs, `pluginDir` the
@@ -50,7 +41,6 @@ export async function tackle(
   req: TackleRequest,
   store: BoardStore,
   ptys: PtyManager,
-  open: OpenExternal,
   boardKey?: string,
   mcpServer?: SessionMcp | string,
   pluginDir?: string,
@@ -66,10 +56,9 @@ export async function tackle(
   const purpose: Purpose = req.purpose ?? 'tackle'
   const discuss = purpose !== 'tackle'
   if (purpose === 'discuss' && (req.mode === 'cloud' || req.mode === 'local-worktree')) {
-    throw new Error('A discussion runs in Claude desktop or a terminal.')
+    throw new Error('A discussion runs in a terminal.')
   }
   if (req.mode === 'cloud' && !agent.cloud) throw new Error(`${agent.name} has no cloud sessions.`)
-  if (req.mode === 'desktop' && !agent.desktop) throw new Error(`${agent.name} has no desktop app.`)
   if (purpose === 'untangle') {
     if (req.mode !== 'local') throw new Error('An untangle runs in a terminal.')
     if (!cards.some(c => c.renumbered?.length)) throw new Error('None of these cards was renumbered by a sync.')
@@ -88,8 +77,8 @@ export async function tackle(
     const ids = group.map(c => c.id)
     const cloud = req.mode === 'cloud'
     // Only a session in a terminal or a worktree can be handed the server or the mod: the cloud
-    // can't reach this machine, and a claude:// link carries neither an MCP config nor an argv.
-    const here = req.mode === 'local' || req.mode === 'local-worktree'
+    // can't reach this machine.
+    const here = !cloud
     const mcp = here && agent.mcp ? sessionMcp(mcpServer) : undefined
     const mod = here && agent.mod ? pluginDir : undefined
     // Minted before the prompt, which names it for the tools about the session's own cards. An
@@ -136,18 +125,6 @@ export async function tackle(
     const startDir = worktreeDir && !agent.worktree ? worktreeDir : cwd
     let ref: SessionRef
     let command: string[]
-
-    if (req.mode === 'desktop') {
-      // A new session in the Claude desktop app, in the code repo. One folder only: given the board
-      // repo as a second, the app ignored both and opened the last folder it used. The session
-      // reaches the cards by the paths in the prompt. The link can't pick a branch, and a draft
-      // sent without one starts with no folder: the prompt has the session move itself.
-      const { url, marker } = newSessionUrl(prompt, cwd)
-      await recordSession(store, req.boardPath, group, { kind: 'desktop', started, cwd, cards: ids, name, ...recorded })
-      await openUrl(url, open)
-      watchForDesktopSession(store, req.boardPath, ids, started, marker)
-      continue
-    }
 
     if (cloud) {
       ref = { kind: 'cloud', started, cwd, cards: ids, name }
@@ -218,7 +195,7 @@ export function boardDirFor(store: BoardStore, boardPath: string, purpose?: Purp
 
 /**
  * The folders a tackle's local sessions would be handed with `--add-dir`, for the trust check
- * (trust.ts): none for a cloud or desktop session. A worktree session is handed worktrees that
+ * (trust.ts): none for a cloud session. A worktree session is handed worktrees that
  * don't exist yet, inside the repos named here, whose trust they share.
  */
 export function addDirsFor(req: TackleRequest, store: BoardStore): string[] {
@@ -239,7 +216,7 @@ export function addDirsFor(req: TackleRequest, store: BoardStore): string[] {
  * still here.
  */
 export function resumeAddDirs(store: BoardStore, boardPath: string, ref: SessionRef): string[] {
-  if (ref.kind !== 'local' && ref.kind !== 'local-worktree') return []
+  if (ref.kind === 'cloud') return []
   return [boardDirFor(store, boardPath, ref.purpose), ...(ref.dirs?.filter(d => existsSync(d)) ?? [])]
 }
 
@@ -280,7 +257,6 @@ function buildPrompt(
     work: !!store.settings.work,
     listTitle: req.listTitle,
     boardTitle: req.boardTitle,
-    workDir: req.mode === 'desktop' ? (repos?.[0]?.path ?? sessionDir(store, req.boardPath)) : undefined,
     mcp,
     sessionId,
     findCard: id => store.findCard(id)?.card,
@@ -410,8 +386,9 @@ function envFor(
 }
 
 /**
- * Opens a recorded session again: a desktop one in the desktop app, the others in a terminal.
- * Answers the terminal it opened, or null when the desktop app took it. A local session gets the
+ * Opens a recorded session again, in a terminal: one an older build opened in the Claude desktop
+ * app too, by the Claude Code session id it found for it (the desktop app's sessions are Claude
+ * Code's, their transcripts where the CLI keeps its own). A local session gets the
  * MCP server again (its prompt may have told it to use the tools), the companion mod, and the
  * same environment a new session gets, so a resumed session needs no way of its own to work out
  * which cards it holds. It runs under the account whose config folder holds its transcript, which
@@ -422,23 +399,17 @@ export async function resume(
   ptys: PtyManager,
   boardPath: string,
   ref: SessionRef,
-  open: OpenExternal,
   boardKey?: string,
   mcpServer?: SessionMcp | string,
   pluginDir?: string,
   workClaudeDir?: string,
-): Promise<PtyInfo | null> {
+): Promise<PtyInfo> {
   const agent: AgentDefinition = agentOf(ref.agent)
   const bin = agentBin(agent, process.env)
-  if (ref.kind === 'desktop') {
-    if (ref.desktopId) await openUrl(continueUrl(ref.desktopId), open)
-    else if (ref.id) await openUrl(importUrl(ref.id), open)
-    else throw new Error('The desktop app has not shown this session yet: send its prompt there first.')
-    return null
-  }
   const cwd = ref.cwd && existsSync(ref.cwd) ? ref.cwd : sessionDir(store, boardPath)
   const cards = ref.cards ?? []
-  const tab = { title: foldIds(cards) || 'session', cwd, cardIds: ref.cards, kind: ref.kind, resumed: true, boardKey, ...(ref.agent ? { agent: agent.id } : {}) }
+  const kind = ref.kind === 'desktop' ? 'local' : ref.kind
+  const tab = { title: foldIds(cards) || 'session', cwd, cardIds: ref.cards, kind, resumed: true, boardKey, ...(ref.agent ? { agent: agent.id } : {}) }
   if (ref.kind === 'cloud') {
     const target = ref.id ?? ref.url
     if (!target) throw new Error('This cloud session never printed its id or URL.')
@@ -448,7 +419,7 @@ export async function resume(
     return ptys.create({ ...tab, env, command: [bin, ...agent.cloud(target)] })
   }
   if (!agent.resume) throw new Error(`${agent.name} sessions can't be resumed.`)
-  if (!ref.id) throw new Error('No session id recorded.')
+  if (!ref.id) throw new Error(ref.kind === 'desktop' ? 'The Claude desktop app never told this card its session id.' : 'No session id recorded.')
   const worktree = ref.kind === 'local-worktree' ? ref.cwd : undefined
   const dirs = resumeAddDirs(store, boardPath, ref)
   // The mod's environment names the code repos alone, as a new session's does.
@@ -464,51 +435,7 @@ export async function resume(
   return ptys.create({ ...tab, worktree, env, command, sessionId: ref.id })
 }
 
-/** Opens a terminal session in the Claude desktop app (it imports the CLI session by id). */
-export async function openInDesktop(ref: SessionRef, open: OpenExternal): Promise<void> {
-  if (!ref.id) throw new Error('No session id recorded.')
-  await openUrl(ref.desktopId ? continueUrl(ref.desktopId) : importUrl(ref.id), open)
-}
-
 const watchers = new Set<NodeJS.Timeout>()
-const DESKTOP_WATCH_MS = 30 * 60_000
-
-/**
- * The desktop app writes its index entry and transcript once the prompt is sent; poll for them
- * and put the session's ids on the cards, so the card can open it again later.
- */
-function watchForDesktopSession(
-  store: BoardStore,
-  boardPath: string,
-  ids: string[],
-  started: string,
-  marker: string,
-): void {
-  const since = Date.parse(started)
-  const timer = setInterval(async () => {
-    if (Date.now() - since > DESKTOP_WATCH_MS) return stopWatch(timer)
-    const known = new Set(
-      store
-        .allBoards()
-        .flatMap(b => b.cards.flatMap(c => c.sessions.map(s => s.desktopId)))
-        .filter((x): x is string => !!x),
-    )
-    const found = await findDesktopSession({ since, marker, skip: known }).catch(() => undefined)
-    if (!found) return
-    stopWatch(timer)
-    const board = store.board(boardPath)
-    for (const id of ids) {
-      const card = board.cards.find(c => c.id === id)
-      if (!card) continue
-      const sessions = card.sessions.map(s =>
-        s.kind === 'desktop' && s.started === started ? { ...s, id: found.cliSessionId, desktopId: found.desktopId } : s,
-      )
-      await store.updateCard(boardPath, id, { sessions })
-    }
-  }, Number(process.env.CORKBOARD_DESKTOP_POLL_MS ?? 3000))
-  timer.unref?.()
-  watchers.add(timer)
-}
 
 const FOUND_WATCH_MS = 10 * 60_000
 
@@ -552,7 +479,7 @@ function stopWatch(timer: NodeJS.Timeout): void {
   watchers.delete(timer)
 }
 
-export function stopDesktopWatches(): void {
+export function stopSessionWatches(): void {
   for (const timer of watchers) clearInterval(timer)
   watchers.clear()
 }

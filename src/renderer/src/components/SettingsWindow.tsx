@@ -26,7 +26,6 @@ import type {
   BoardRun,
   ClaudeAccounts,
   CodeRepoFrom,
-  DiscussIn,
   ListDef,
   LoadedBoard,
   ProjectNode,
@@ -110,7 +109,6 @@ function useAppDraft() {
   const [saved] = useState(() => {
     const config = useStore.getState().config
     return {
-      discussIn: (config?.discussIn ?? 'terminal') as DiscussIn,
       agent: config?.defaultAgent ?? 'claude',
       workDir: config?.workClaudeDir ?? '',
       desktop: config?.notify?.desktop !== false,
@@ -127,7 +125,6 @@ function useAppDraft() {
   const save = async () => {
     if (!touched) return
     await actions.setNotify({ desktop: draft.desktop, command: draft.command, permission: draft.permission })
-    if (draft.discussIn !== saved.discussIn) await actions.setDiscussIn(draft.discussIn)
     if (draft.agent !== saved.agent) await actions.setDefaultAgent(draft.agent === 'claude' ? null : draft.agent)
     if (draft.workDir.trim() !== saved.workDir) await actions.setWorkClaudeDir(draft.workDir)
   }
@@ -305,7 +302,6 @@ function OverridesWarning({ names }: { names: string[] }) {
 export type NavItem = { section: SettingsSection; label: string; icon: IconName }
 
 export const APP_NAV: NavItem[] = [
-  { section: 'general', label: 'General', icon: 'gear' },
   { section: 'agents', label: 'Agents', icon: 'prompt' },
   { section: 'notifications', label: 'Notifications', icon: 'bell' },
 ]
@@ -336,7 +332,7 @@ export function SettingsWindow({ section: opened, project: projectId, board: boa
     (hasProject && PROJECT_NAV.some(n => n.section === s)) ||
     (hasBoard && BOARD_NAV.some(n => n.section === s))
   const [chosen, setSection] = useState<SettingsSection>(opened)
-  const section = usable(chosen) ? chosen : 'general'
+  const section = usable(chosen) ? chosen : 'agents'
   const [suggesting, setSuggesting] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -454,8 +450,6 @@ function pageOf(section: SettingsSection, p: PageProps): { title: string; sub?: 
   const name = p.project.project?.name ?? ''
   const boardTitle = p.board.board?.meta.title ?? ''
   switch (section) {
-    case 'general':
-      return { title: 'General', sub: "Corkboard's own, for every project: kept on this machine, never synced.", body: <AppGeneral app={p.app} /> }
     case 'agents':
       return {
         title: 'Agents',
@@ -505,31 +499,6 @@ function pageOf(section: SettingsSection, p: PageProps): { title: string; sub?: 
 }
 
 /* ---- Corkboard ----------------------------------------------------------------------------- */
-
-function AppGeneral({ app }: { app: AppDraft }) {
-  const desktopApp = useStore(s => s.desktop)
-  return (
-    <Group title="Discussions">
-      <Row
-        name="Discuss opens in"
-        kept="machine"
-        help={
-          <>
-            Where the card's <em>Discuss</em> starts its conversation; the right-click menus offer both, this one first.{' '}
-            {desktopApp
-              ? 'Claude desktop falls back to a terminal on a machine without it.'
-              : "The Claude desktop app isn't found on this machine, so Discuss opens in a terminal whichever is picked."}
-          </>
-        }
-      >
-        <select aria-label="Discuss opens in" value={app.draft.discussIn} onChange={e => app.set({ discussIn: e.target.value as DiscussIn })}>
-          <option value="terminal">Terminal</option>
-          <option value="desktop">Claude desktop</option>
-        </select>
-      </Row>
-    </Group>
-  )
-}
 
 /** Whether this machine has an agent: what the last look found, Claude Code until it is asked. */
 function useInstalled(): (agent: AgentDefinition) => { installed: boolean; version?: string; known: boolean } {
@@ -650,7 +619,7 @@ function Agents({ app, saveAll }: { app: AppDraft; saveAll: () => Promise<boolea
           help={
             <>
               A config folder of its own (<code>CLAUDE_CONFIG_DIR</code>): every session of a work-mode project runs under it,
-              its shell tabs too. Claude desktop runs under whoever is signed in to it.
+              its shell tabs too.
               {saved.workDir && draft.workDir.trim() === saved.workDir && (
                 <span className="account-line" data-account="work">
                   Work account: {accounts?.work ? describeAccount(accounts.work) : 'checking…'}

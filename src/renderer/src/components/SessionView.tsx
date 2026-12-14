@@ -21,9 +21,9 @@ import { changeCount } from '@shared/changes'
 import { hasConversation } from '@shared/conversation'
 import { foldName, headChips, nameTooltip } from '@shared/sessioncards'
 import { DEFAULT_COLORS, themeTokens } from '@shared/theme'
-import { type ProjectNode, type ProjectTheme, type PtyInfo, type SessionRef, TERMINAL_SIZE, type TerminalStatus } from '@shared/types'
+import { type ProjectNode, type ProjectTheme, type PtyInfo, TERMINAL_SIZE, type TerminalStatus } from '@shared/types'
 import { sessionHasFiles, sessionOwner } from '../files'
-import { actions, api, attachTerminalSink, errorText, projectIdOf, sessionInFront, type SessionViewId, useStore } from '../state'
+import { actions, api, attachTerminalSink, projectIdOf, sessionInFront, type SessionViewId, useStore } from '../state'
 import { addScreen } from '../screens'
 import { repaint, useProjectTheme } from '../theme'
 import { ChangesView } from './ChangesView'
@@ -143,16 +143,14 @@ function ViewSwitch({ info, view, onView }: { info: PtyInfo; view: SessionViewId
 
 /**
  * Over the session in front: what it is and how it stands, the cards it works on, and its own
- * window, Claude desktop and its menu. Clicking the project's tab goes back to the board.
+ * window and its menu. Clicking the project's tab goes back to the board.
  */
 function SessionHead({ info, view, onView }: { info: PtyInfo; view: SessionViewId; onView: (v: SessionViewId) => void }) {
   const status = useStore(s => s.terminalStatus[info.id])
   const exitCode = useStore(s => s.exited[info.id])
   const project = useTerminalProject(info.boardKey)
-  const desktop = useStore(s => s.desktop)
   const state = sessionState(status, exitCode, false)
   const kind = sessionKind(info)
-  const ref = desktopRef(info)
   return (
     <header className="session-head" onContextMenu={e => openContextMenu(e, sessionMenu(info))}>
       <i className={`term-status ${state.kind}`} role="img" aria-label={state.label} />
@@ -169,11 +167,6 @@ function SessionHead({ info, view, onView }: { info: PtyInfo; view: SessionViewI
       {info.boardKey && <SessionChips boardKey={info.boardKey} ids={info.cardIds ?? []} project={project} />}
       <div className="spacer" />
       <ViewSwitch info={info} view={view} onView={onView} />
-      {ref && desktop && agentOf(info.agent).desktop && (
-        <button className="ghost small" title="Opens this session in the Claude desktop app" onClick={() => openInDesktop(ref)}>
-          Claude desktop
-        </button>
-      )}
       <button className="ghost small" title="Moves the session into a window of its own" onClick={() => actions.popOutTerminal(info.id)}>
         Own window
       </button>
@@ -248,7 +241,6 @@ export function AgentMark({ info }: { info: PtyInfo }) {
 export function sessionMenu(info: PtyInfo): MenuItem[] {
   const s = useStore.getState()
   const away = s.poppedOut.includes(info.id)
-  const ref = desktopRef(info)
   const cards = info.boardKey ? (info.cardIds ?? []) : []
   const open = (id: string) => () => void openSessionCard(info.boardKey!, id)
   const working = s.terminalStatus[info.id] === 'working' || s.terminalStatus[info.id] === 'permission'
@@ -256,7 +248,6 @@ export function sessionMenu(info: PtyInfo): MenuItem[] {
     away
       ? { label: 'Back in the window', onSelect: () => actions.dockTerminal(info.id) }
       : { label: 'Open in its own window', onSelect: () => actions.popOutTerminal(info.id) },
-    ...(ref && s.desktop && agentOf(info.agent).desktop ? [{ label: 'Open in Claude desktop', onSelect: () => openInDesktop(ref) }] : []),
     ...(cards.length === 1
       ? [{ label: 'Open its card', hint: cards[0], onSelect: open(cards[0]) }]
       : cards.length
@@ -276,22 +267,6 @@ export function sessionMenu(info: PtyInfo): MenuItem[] {
 /** Shows a card a session works on, on the board it was opened for (in its project's window). */
 async function openSessionCard(boardKey: string, id: string) {
   await actions.showCard(boardKey, id)
-}
-
-/**
- * What the Claude desktop app opens a terminal session by: the session as its card recorded it
- * (with the desktop app's own id once found), else its id alone. None for a session that has no
- * id, or isn't a local one (a cloud session, a run, a shell).
- */
-function desktopRef(info: PtyInfo): SessionRef | undefined {
-  if (!info.sessionId || (info.kind !== 'local' && info.kind !== 'local-worktree')) return undefined
-  const boards = Object.values(useStore.getState().boards)
-  const recorded = boards.flatMap(b => b.cards.flatMap(c => c.sessions)).find(r => r.id === info.sessionId)
-  return recorded ?? { id: info.sessionId, kind: info.kind, started: '' }
-}
-
-function openInDesktop(ref: SessionRef) {
-  api.tackle.openInDesktop(ref).catch(error => actions.toast(errorText(error), 'error'))
 }
 
 /**

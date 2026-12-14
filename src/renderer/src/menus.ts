@@ -8,7 +8,7 @@ import type { BoardNode, Card, ListDef, LoadedBoard, TackleMode } from '@shared/
 import { ticketLink } from '@shared/project'
 import { type AgentDefinition, AGENTS } from '@shared/agents'
 import type { MenuItem } from './components/ContextMenu'
-import { discussCards, discussMode, tackleCards, untangleCards } from './tackle'
+import { discussCards, tackleCards, untangleCards } from './tackle'
 import { actions, agentInstalled, api, boardAgent, type CardAt, findNode, flatten, isWork, projectIdOf, useStore } from './state'
 
 /**
@@ -222,7 +222,7 @@ async function copyPrompt(board: LoadedBoard, id: string, purpose: 'tackle' | 'd
 
 /** Where cards can be talked through: one card, or a list or selection to triage together. */
 export function discussItems(board: LoadedBoard, ids: string[], listTitle?: string): MenuItem[] {
-  return discussPlaces(board.path, (mode, agent) => () => void discussCards(board.path, ids, mode, { listTitle, agent }))
+  return discussPlaces(board.path, agent => () => void discussCards(board.path, ids, { listTitle, agent }))
 }
 
 /** Every two cards of a selection linked to each other, or unlinked; each greyed when it would change nothing. */
@@ -268,27 +268,16 @@ function withAgents(boardPath: string, places: (agent: AgentDefinition) => MenuI
   ]
 }
 
-/**
- * The places a discussion can open, the one the app settings pick first (the card's Discuss): Claude
- * desktop only for an agent that has it.
- */
-export function discussPlaces(boardPath: string, go: (mode: 'desktop' | 'local', agent: string) => () => void): MenuItem[] {
-  const state = useStore.getState()
-  return withAgents(boardPath, agent => {
-    const terminal: MenuItem = { label: 'In a terminal', onSelect: go('local', agent.id) }
-    if (!state.desktop || !agent.desktop) return [terminal]
-    const desktop: MenuItem = { label: 'In Claude desktop', onSelect: go('desktop', agent.id) }
-    return discussMode(state) === 'desktop' ? [desktop, terminal] : [terminal, desktop]
-  })
+/** Where a discussion can open, by each agent: a terminal (Claude desktop takes a copied prompt). */
+export function discussPlaces(boardPath: string, go: (agent: string) => () => void): MenuItem[] {
+  return withAgents(boardPath, agent => [{ label: 'In a terminal', onSelect: go(agent.id) }])
 }
 
 /** Where one card can be tackled, by each agent. */
 export function cardTackleItems(board: LoadedBoard, id: string): MenuItem[] {
-  const desktop = useStore.getState().desktop
   return withAgents(board.path, agent => {
     const go = (mode: TackleMode) => () => void tackleCards(board.path, [id], mode, { agent: agent.id })
     return [
-      ...(desktop && agent.desktop ? [{ label: 'In Claude desktop', hint: 'a new Code session', onSelect: go('desktop') }] : []),
       { label: 'In a terminal', hint: 'here, in the code repo', onSelect: go('local') },
       { label: 'In a terminal, in a worktree', onSelect: go('local-worktree') },
       ...(agent.cloud ? [{ label: 'In Claude Cloud', onSelect: go('cloud') }] : []),
@@ -298,18 +287,10 @@ export function cardTackleItems(board: LoadedBoard, id: string): MenuItem[] {
 
 /** Where several cards (a list, a selection) can be tackled, by each agent: together or one session each. */
 export function tackleAllItems(board: LoadedBoard, ids: string[], listTitle?: string): MenuItem[] {
-  const desktop = useStore.getState().desktop
   return withAgents(board.path, agent => {
     const go = (mode: TackleMode, split: 'together' | 'each') => () =>
       void tackleCards(board.path, ids, mode, { split, listTitle, agent: agent.id })
     return [
-      ...(desktop && agent.desktop
-        ? [
-            { label: 'In Claude desktop, one session', hint: 'in order', onSelect: go('desktop', 'together') },
-            { label: 'In Claude desktop, one session per card', onSelect: go('desktop', 'each') },
-            'separator' as const,
-          ]
-        : []),
       { label: 'In a terminal, one session', hint: 'in order', onSelect: go('local', 'together') },
       { label: 'In terminals, in parallel', hint: 'a worktree each', onSelect: go('local-worktree', 'each') },
       ...(agent.cloud

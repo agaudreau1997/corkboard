@@ -18,7 +18,7 @@ A work project's sessions can run under a Claude account of their own while ever
 
 A session is only known to the folder it started in: a resume looks for its transcript in both folders and opens it under the one that holds it, so a session from before the setting (or before the project's work mode) still opens.
 
-The Claude desktop app can't be told which account to use: a tackle or a discussion opened there runs under whoever is signed in to it.
+The Claude desktop app can't be told which account to use: a prompt copied into it runs under whoever is signed in to it.
 
 A new folder starts empty: no global `CLAUDE.md` (and any rule kept there, such as keeping card ids out of work repos), no plugins, no permissions, no user MCP servers. Set it up once:
 

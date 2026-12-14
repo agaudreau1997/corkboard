@@ -14,7 +14,7 @@ import type { Card, CodeCommit, LoadedBoard, SessionRef } from '@shared/types'
 import { dueDay, pickDue } from '@shared/due'
 import { cardGallery, imageUrl, insertAt } from '@shared/images'
 import { imageFiles, saveImage, saveImages } from '../images'
-import { discussCards, discussMode, resumeSession, sessionFailed, tackleCards } from '../tackle'
+import { discussCards, resumeSession, tackleCards } from '../tackle'
 import { normalizeKey, ticketLink } from '@shared/project'
 import { isDivider, listSort, orderList } from '@shared/cardfile'
 import { agentOf, chosenAgent } from '@shared/agents'
@@ -59,9 +59,7 @@ function menuUnder(e: React.MouseEvent<HTMLElement>, items: MenuItem[]) {
 
 function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
   const allCommits = useStore(s => s.commits[board.path])
-  // The project's agent: Claude desktop only for one that has it.
   const agent = useStore(s => chosenAgent(s.config, projectIdOf(board.path)))
-  const discussIn = useStore(s => (agent.desktop ? discussMode(s) : 'local'))
   const commits = useMemo(() => commitsFor(allCommits, card), [allCommits, card.id, card.jira])
   const work = useStore(s => !!s.projects.find(p => p.id === projectIdOf(board.path))?.work)
   const ticket = useStore(s => ticketLink(s.projects.find(p => p.id === projectIdOf(board.path)), card.jira))
@@ -233,8 +231,8 @@ function CardModal({ board, card }: { board: LoadedBoard; card: Card }) {
               </span>
               <span className="split">
                 <button
-                  title={`Talk the card through ${discussIn === 'desktop' ? 'in Claude desktop' : 'in a terminal'}: questions, scope, details for the card; nothing is implemented unless you ask`}
-                  onClick={() => void discussCards(board.path, [card.id], discussIn)}
+                  title="Talk the card through in a terminal: questions, scope, details for the card; nothing is implemented unless you ask"
+                  onClick={() => void discussCards(board.path, [card.id])}
                 >
                   Discuss
                 </button>
@@ -968,7 +966,6 @@ function SessionRow({
   session: SessionRef
   onForget: () => void
 }) {
-  const desktop = useStore(s => s.desktop)
   // The terminal tab still running it, if one is: *Show* brings that up rather than resuming.
   const running = useStore(s =>
     session.id ? s.terminals.find(t => t.sessionId === session.id && s.exited[t.id] === undefined)?.id : undefined,
@@ -981,10 +978,15 @@ function SessionRow({
         : session.kind === 'local-worktree'
           ? 'Worktree'
           : 'Terminal'
-  const fail = (e: unknown) => void sessionFailed(e)
   const agent = agentOf(session.agent)
   // An agent whose session id is found once it has started has none until then.
   const resumable = !!agent.resume && !!(session.id || session.url)
+  const noResume =
+    session.kind === 'desktop'
+      ? 'The Claude desktop app never told this card its session id'
+      : agent.resume
+        ? `${agent.name} hasn't shown this session's id yet`
+        : `${agent.name} sessions can't be resumed from here`
   const others = (session.cards ?? []).length > 1 ? ` · with ${session.cards!.length - 1} more` : ''
   const detail = [session.name, session.id && `session ${session.id}`, session.cwd].filter(Boolean).join('\n')
   return (
@@ -1001,42 +1003,20 @@ function SessionRow({
           Open
         </button>
       )}
-      {session.kind === 'desktop' ? (
-        session.desktopId || session.id ? (
-          <button className="small" title="Open it in the Claude desktop app" onClick={() => void api.tackle.resume(boardPath, session).catch(fail)}>
-            Open
-          </button>
-        ) : (
-          <span className="muted small" title="The card links to it once its prompt has been sent in the desktop app">
-            waiting
+      {running ? (
+        <button className="small" title="Bring it to the front, where it is still running" onClick={() => actions.showSession(running)}>
+          Show
+        </button>
+      ) : resumable ? (
+        <button className="small" title="Resume it in a terminal tab" onClick={() => void resumeSession(boardPath, session)}>
+          Resume
+        </button>
+      ) : (
+        (!agent.resume || agent.sessionId === 'found' || session.kind === 'desktop') && (
+          <span className="muted small" title={noResume}>
+            No resume
           </span>
         )
-      ) : (
-        <>
-          {desktop && agent.desktop && session.id && session.kind !== 'cloud' && (
-            <button className="small" title="Open this session in the Claude desktop app" onClick={() => void api.tackle.openInDesktop(session).catch(fail)}>
-              Desktop
-            </button>
-          )}
-          {running ? (
-            <button className="small" title="Bring it to the front, where it is still running" onClick={() => actions.showSession(running)}>
-              Show
-            </button>
-          ) : resumable ? (
-            <button className="small" title="Resume it in a terminal tab" onClick={() => void resumeSession(boardPath, session)}>
-              Resume
-            </button>
-          ) : (
-            (!agent.resume || agent.sessionId === 'found') && (
-              <span
-                className="muted small"
-                title={agent.resume ? `${agent.name} hasn't shown this session's id yet` : `${agent.name} sessions can't be resumed from here`}
-              >
-                No resume
-              </span>
-            )
-          )}
-        </>
       )}
       <button
         className="icon-button small"
