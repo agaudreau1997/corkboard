@@ -818,9 +818,14 @@ code,
   flex: none;
 }
 
+/* Each row in its own project's colours (inline, from TabBar.tsx), so its background, text and
+   lit tab are that project's whichever project the window shows. */
 .tab-row {
   display: flex;
   flex: none;
+  background-color: var(--bg-2);
+  background-image: linear-gradient(180deg, var(--sheen), transparent);
+  color: var(--text);
   gap: 8px;
   padding: 6px 8px 0;
   min-width: 0;
@@ -911,6 +916,12 @@ code,
 .tab:hover,
 .agent-tab:hover {
   background: var(--bg-3);
+}
+
+/* A tab on the last row, among other projects': its own project's panel shade, so a themed
+   project's stands out in its colours. */
+.tab.own:not(.active, :hover) {
+  background: var(--bg-2);
 }
 
 .tab.active,

@@ -18,6 +18,10 @@
 // the next one. A tab dragged out onto the main area moves its project, or its session, into a
 // window of its own; a session's tab leaves the bar until that window closes, and a project's
 // board is then a click on its row's first button away (or on its row in the side panel).
+//
+// Each row wears its own project's colours, whichever project the window is painted in: the row
+// of the sessions of no project and the last row, of several projects, the app's own; on that one
+// each tab wears its project's (`useOwnColours`).
 
 import { useEffect, useMemo, useRef } from 'react'
 import type { TabRow } from '@shared/agenttabs'
@@ -25,6 +29,7 @@ import { foldName, nameTooltip } from '@shared/sessioncards'
 import { projectTab } from '@shared/tabs'
 import type { ProjectNode, PtyInfo } from '@shared/types'
 import { closeFilesTab, fileKey, projectOwner, showFilesTab } from '../files'
+import { useOwnColours } from '../theme'
 import { actions, findNode, projectIdOf, sessionInFront, sessionRows, useStore, waitingSessions, type Tab } from '../state'
 import { useWheelSideways } from '../wheelSideways'
 import { openContextMenu, type MenuItem } from './ContextMenu'
@@ -73,8 +78,9 @@ function SessionsRow({ row, last }: { row: TabRow; last: boolean }) {
   const strip = useRef<HTMLDivElement>(null)
   useWheelSideways(strip)
   const name = project?.name ?? 'Other sessions'
+  const colours = useOwnColours(project?.id)
   return (
-    <div className={`tab-row${project ? '' : ' other'}`} role="group" aria-label={name} data-project={project?.id}>
+    <div className={`tab-row${project ? '' : ' other'}`} role="group" aria-label={name} data-project={project?.id} style={colours}>
       <div className="tab-head" role={project ? 'tablist' : undefined} aria-label={project ? `${name}: board` : undefined} ref={head}>
         {tab ? (
           // A strip of one: it has nowhere to go along the bar, but still drags out to a window.
@@ -135,8 +141,9 @@ function ProjectsRow({ tabs }: { tabs: Tab[] }) {
   const front = useStore(s => (s.mode === 'boards' ? s.activeTab : null))
   const strip = useRef<HTMLDivElement>(null)
   useWheelSideways(strip)
+  const colours = useOwnColours(undefined)
   return (
-    <div className="tab-row projects">
+    <div className="tab-row projects" style={colours}>
       <div className="tab-strip" role="tablist" aria-label="Projects" ref={strip}>
         <TabStrip
           ids={tabs.map(t => t.path)}
@@ -147,7 +154,7 @@ function ProjectsRow({ tabs }: { tabs: Tab[] }) {
           onDropOut={path => actions.popOutProject(projectIdOf(path))}
         >
           {tabs.map(tab => (
-            <ProjectTab key={tab.path} tab={tab} active={tab.path === front} />
+            <ProjectTab key={tab.path} tab={tab} active={tab.path === front} own />
           ))}
         </TabStrip>
       </div>
@@ -278,22 +285,26 @@ function tabMenu(tab: Tab): MenuItem[] {
   ]
 }
 
-/** A project's tab: its board, the first button of its row when it has sessions. */
-function ProjectTab({ tab, active }: { tab: Tab; active: boolean }) {
+/**
+ * A project's tab: its board, the first button of its row when it has sessions. `own` paints it in
+ * its project's colours, on the last row, where it sits among other projects' tabs.
+ */
+function ProjectTab({ tab, active, own }: { tab: Tab; active: boolean; own?: boolean }) {
   const tree = useStore(s => s.tree)
   const project = useStore(s => s.projects.find(p => tab.path.startsWith(`${p.id}:`)))
   const drag = useTabDrag(tab.path)
+  const colours = useOwnColours(own ? projectIdOf(tab.path) : undefined)
   const node = findNode(tree, tab.path)
   // The main board goes by the project's name alone; another board follows it.
   const sub = tab.path === project?.mainBoard ? undefined : (node?.title ?? tab.path)
   return (
     <div
       ref={drag.ref}
-      style={drag.style}
+      style={own ? { ...colours, ...drag.style } : drag.style}
       {...drag.listeners}
       role="tab"
       aria-selected={active}
-      className={`tab${active ? ' active' : ''}`}
+      className={`tab${active ? ' active' : ''}${own ? ' own' : ''}`}
       data-project={projectIdOf(tab.path)}
       onClick={() => actions.showTab(tab.path)}
       onAuxClick={e => e.button === 1 && actions.closeTab(tab.path)}

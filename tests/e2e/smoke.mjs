@@ -4475,6 +4475,13 @@ try {
       (await page.locator('.tabbar .tab-row').evaluateAll(els => els.map(el => el.dataset.project ?? 'projects').join(' '))) === `${mainProject} projects`,
       "the rows of sessions come first, the other projects' tabs last",
     )
+    // Each row wears its own project's colours, not the window's: the Cork project's row its own,
+    // the last row (of several projects) the app's while the window is Cork-coloured.
+    const rowToken = (row, name) => row.evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name)
+    check(
+      (await rowToken(tabRow(mainProject), '--bg')) === '#1f1610' && (await rowToken(page.locator('.tabbar .tab-row.projects'), '--bg')) === '#15171c',
+      "a project's row of the tab bar wears its colours, the last row the app's own under a themed window",
+    )
     await shot('32-rows-two-projects')
     await page.locator('.tabbar .tab-row.projects .tab[data-project="side-project"]').click()
     check(
@@ -4495,6 +4502,15 @@ try {
         (await tabRow(mainProject).locator(`.agent-tab[data-session="${sideShell}"]`).count()) === 0 &&
         (await page.locator('.tabbar .tab-row.projects').count()) === 0,
       "its session's tab is on that row and no other, and with every project on a row the bar has no last row of tabs",
+    )
+    // With the unthemed project's session in front (the window in the app's colours), the Cork
+    // project's row keeps its own, and its lit row the app's.
+    check(
+      !!(await until(async () => (await rootToken('--bg')) === '')) &&
+        (await rowToken(tabRow(mainProject), '--bg')) === '#1f1610' &&
+        (await rowToken(tabRow('side-project'), '--bg')) === '#15171c' &&
+        (await rowToken(tabRow(mainProject), 'background-color')) !== (await rowToken(tabRow('side-project'), 'background-color')),
+      "each row of the tab bar shows its own project's colours, whichever project the window shows",
     )
     // Each row's sessions follow its own board's tab, not the widest one of the bar.
     const gaps = await page.locator('.tabbar .tab-row').evaluateAll(rows =>

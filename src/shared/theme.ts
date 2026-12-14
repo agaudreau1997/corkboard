@@ -276,6 +276,21 @@ export function themeTokens(theme: ProjectTheme | null | undefined): Record<stri
   return out
 }
 
+/** The properties besides TOKEN_NAMES that `themeTokens` may set, which `ownTokens` needs too. */
+export const SCHEME_PROPS: readonly string[] = ['color-scheme', '--sheen']
+
+/**
+ * Every property a theme may set: the theme's where it decides one, the app's own (`app`, the
+ * stylesheet's `:root`) elsewhere. On an element, it shows that theme whichever project's the
+ * window is painted in, where `themeTokens` alone would let the window's show through what the
+ * theme leaves unset. No theme: the app's own colours.
+ */
+export function ownTokens(theme: ProjectTheme | null | undefined, app: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const name of [...TOKEN_NAMES, ...SCHEME_PROPS]) if (app[name]) out[name] = app[name]
+  return { ...out, ...themeTokens(theme) }
+}
+
 /**
  * The light from above on the window's surfaces (`--sheen`): white, faint on a dark theme and
  * strong on a light one, where a faint white is lost. Not a colour a theme can pin (it has an

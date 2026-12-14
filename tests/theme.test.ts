@@ -6,6 +6,8 @@ import {
   isEmptyTheme,
   luminance,
   normalizeHex,
+  ownTokens,
+  SCHEME_PROPS,
   parseTheme,
   sheen,
   swatchColors,
@@ -197,5 +199,16 @@ describe('a theme’s tile in the settings', () => {
     const cork = THEME_PRESETS.find(p => p.name === 'Cork')!
     expect(themePreview(cork)).toMatchObject({ bg: '#1f1610', card: '#3a2a1e', accent: '#d9a46c' })
     expect(themePreview({ colors: { accent: '#ff0000' } })).toEqual({ ...themePreview(null), accent: '#ff0000' })
+  })
+
+  it("gives an element every token, the theme's over the app's own, for a tab row in its colours", () => {
+    const app: Record<string, string> = { ...stylesheetTokens(), 'color-scheme': 'dark', '--sheen': sheen(false) }
+    const plain = ownTokens(null, app)
+    expect(Object.keys(plain).sort()).toEqual([...TOKEN_NAMES, ...SCHEME_PROPS].sort())
+    const accent = ownTokens({ colors: { accent: '#ff0000' } }, app)
+    expect(accent['--accent']).toBe('#ff0000')
+    // What the theme leaves unset is the app's, not that of the window's project.
+    expect(accent['--bg']).toBe(app['--bg'])
+    expect(ownTokens(THEME_PRESETS.find(p => p.name === 'Paper'), app)['color-scheme']).toBe('light')
   })
 })
