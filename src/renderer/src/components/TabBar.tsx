@@ -26,6 +26,7 @@ import { projectTab } from '@shared/tabs'
 import type { ProjectNode, PtyInfo } from '@shared/types'
 import { closeFilesTab, fileKey, projectOwner, showFilesTab } from '../files'
 import { actions, findNode, projectIdOf, sessionInFront, sessionRows, useStore, waitingSessions, type Tab } from '../state'
+import { useWheelSideways } from '../wheelSideways'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { ProjectMark } from './ProjectMark'
@@ -70,6 +71,7 @@ function SessionsRow({ row, last }: { row: TabRow; last: boolean }) {
   const front = useStore(sessionInFront)
   const head = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
+  useWheelSideways(strip)
   const name = project?.name ?? 'Other sessions'
   return (
     <div className={`tab-row${project ? '' : ' other'}`} role="group" aria-label={name} data-project={project?.id}>
@@ -132,6 +134,7 @@ function SessionsRow({ row, last }: { row: TabRow; last: boolean }) {
 function ProjectsRow({ tabs }: { tabs: Tab[] }) {
   const front = useStore(s => (s.mode === 'boards' ? s.activeTab : null))
   const strip = useRef<HTMLDivElement>(null)
+  useWheelSideways(strip)
   return (
     <div className="tab-row projects">
       <div className="tab-strip" role="tablist" aria-label="Projects" ref={strip}>
@@ -163,7 +166,7 @@ function SessionTab({ info, active }: { info: PtyInfo; active: boolean }) {
   const kind = sessionKind(info)
   const menu: MenuItem[] = [{ label: 'Close the tab', onSelect: () => void actions.closeSessionTab(info.id) }, 'separator', ...sessionMenu(info)]
   // Brought to the front (started, picked in the side panel, next in line), its tab comes into
-  // sight: a row with more tabs than fit scrolls, and the lit one may be past either end. Only its
+  // sight: a row with more tabs than fit scrolls (sideways, the wheel too), and the lit one may be past either end. Only its
   // own strip is scrolled, sideways.
   const tab = useRef<HTMLDivElement | null>(null)
   useEffect(() => {

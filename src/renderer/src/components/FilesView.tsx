@@ -36,6 +36,7 @@ import {
 } from '../files'
 import type { Monaco } from '../monaco'
 import { errorText, type FileRef, useStore } from '../state'
+import { useWheelSideways } from '../wheelSideways'
 import { Icon } from './Icon'
 
 type Editor = ReturnType<Monaco['editor']['create']>
@@ -68,6 +69,8 @@ export function FilesView({ owner }: { owner: string }) {
   const view = useStore(s => s.fileViews[owner])
   const unsaved = useStore(s => s.unsaved)
   const conflicts = useStore(s => s.fileConflicts)
+  const tabs = useRef<HTMLDivElement>(null)
+  useWheelSideways(tabs)
   const root = roots?.find(r => r.dir === view?.root) ?? roots?.[0]
   const active = view?.open[Math.min(view.active, view.open.length - 1)]
   const nameOf = (ref: FileRef) => {
@@ -94,7 +97,7 @@ export function FilesView({ owner }: { owner: string }) {
             ))}
           </div>
         )}
-        <div className="files-tabs" role="tablist" aria-label="Open files">
+        <div className="files-tabs" role="tablist" aria-label="Open files" ref={tabs}>
           {view?.open.map((ref, i) => {
             const key = fileKey(ref)
             const on = ref === active

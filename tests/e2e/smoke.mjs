@@ -4204,6 +4204,17 @@ try {
       !!(await until(async () => (await frontTab()) === shellB && (await inSight(shellB)))),
       `a session brought to the front has its tab in sight, scrolled to in a row with more tabs than fit (${overflows ? 'this one has' : 'this one fits'})`,
     )
+    // The wheel, up and down, scrolls such a row sideways. Made narrow here, so it overflows at
+    // whatever width the window has.
+    await strip.evaluate(el => {
+      el.style.maxWidth = '120px'
+      el.scrollLeft = 0
+    })
+    const narrowBox = await strip.boundingBox()
+    await page.mouse.move(narrowBox.x + narrowBox.width / 2, narrowBox.y + narrowBox.height / 2)
+    await page.mouse.wheel(0, 100)
+    check(!!(await until(() => strip.evaluate(el => el.scrollLeft > 0))), `the wheel over a row with more tabs than fit scrolls it sideways (${await strip.evaluate(el => el.scrollLeft)})`)
+    await strip.evaluate(el => (el.style.maxWidth = ''))
 
     // Closing an idle shell's tab ends it.
     await sleep(1500)
