@@ -1047,24 +1047,46 @@ async function checkChangesView(cardId) {
     check((await fileRow('drill.txt').locator('.ch-nums').textContent()) === '+1 −1' && (await fileRow('notes.md').locator('.ch-status').textContent()) === 'U', 'each with its lines added and removed, the new one untracked')
     await fileRow('drill.txt').click()
     const diff = changes.locator('.ch-diff')
+    // Monaco's diff editor: each side's lines, as the view draws them (its spaces are no-break ones).
+    const side = which => diff.locator(`.monaco-diff-editor .editor.${which} .view-lines`).textContent().then(t => (t ?? '').replace(/\u00a0/g, ' '), () => '')
     check(
-      !!(await until(async () => (await diff.locator('.ln.d-del').count()) === 1 && (await diff.locator('.ln.d-add').count()) === 1)),
-      'the diff of the file picked: one line removed, one added',
+      !!(await until(async () => (await side('original')) === 'onetwothree' && (await side('modified')) === 'oneTWOthree', 15000)),
+      `the diff of the file picked, in a diff editor: HEAD's text beside the working tree's (${await side('original')} | ${await side('modified')})`,
     )
-    const added = diff.locator('.ln.d-add')
-    check((await added.locator('.tx').textContent()) === '+TWO' && (await added.locator('.no').nth(1).textContent()) === '2', 'with its line number in the new file')
+    check(
+      (await diff.locator('.editor.original .line-delete').count()) >= 1 && (await diff.locator('.editor.modified .line-insert').count()) >= 1,
+      'the line changed marked on both sides',
+    )
+    check((await diff.locator('.monaco-diff-editor.side-by-side').count()) === 1, 'side by side to begin with')
+    await diff.getByRole('tab', { name: 'Inline' }).click()
+    check(!!(await until(async () => (await diff.locator('.monaco-diff-editor.side-by-side').count()) === 0)), 'Inline puts the two in one column')
+    await diff.getByRole('tab', { name: 'Side by side' }).click()
+    check(!!(await until(async () => (await diff.locator('.monaco-diff-editor.side-by-side').count()) === 1)), 'and Side by side back beside each other')
+    // The uncommitted side is the file on disk: an edit there, then Ctrl+S, writes it.
+    check(((await diff.locator('.ch-diff-hint').textContent()) ?? '').includes('Editable'), 'the uncommitted side says it can be edited')
+    await diff.locator('.editor.modified .view-lines').click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type('four')
+    check(!!(await until(async () => ((await diff.locator('.ch-diff-hint').textContent()) ?? '').includes('Not saved'))), 'an edit there is not saved yet, and says so')
+    await shot('07g-changes-diff')
+    await page.keyboard.press('Control+s')
+    check(!!(await until(() => readFileSync(path.join(codeRepo, 'drill.txt'), 'utf8') === 'one\nTWO\nthree\nfour')), `Ctrl+S there saves the file (${JSON.stringify(readFileSync(path.join(codeRepo, 'drill.txt'), 'utf8'))})`)
+    check(!!(await until(async () => (await side('modified')) === 'oneTWOthreefour' && (await fileRow('drill.txt').locator('.ch-nums').textContent()) === '+2 −1')), 'and the view follows: its diff and its count')
+    writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\nTWO\nthree\n')
+    check(!!(await until(async () => (await side('modified')) === 'oneTWOthree')), 'a change on disk shows in the diff at once')
     await scopes.getByRole('tab', { name: short }).click()
     check(
       !!(await until(async () => (await changes.locator('.ch-commit').textContent())?.includes('Note the drill sounds') && (await changes.locator('.ch-file').count()) === 1)),
       'a commit since the base: its subject, and the file it added',
     )
-    check(!!(await until(async () => (await diff.locator('.ln.d-add .tx').allTextContents()).join() === '+one,+two,+three')), 'its diff, as it was committed')
+    check(!!(await until(async () => (await side('original')) === '' && (await side('modified')) === 'onetwothree')), 'its diff, as it was committed: nothing before it')
+    check(!!(await until(async () => !((await diff.locator('.ch-diff-hint').count()) > 0))), "a commit's diff is read only")
     await scopes.getByRole('tab', { name: /^Whole branch vs / }).click()
     check(
       !!(await until(async () => (await fileRow('drill.txt').locator('.ch-status').textContent()) === 'A' && (await fileRow('notes.md').count()) === 1)),
       'the whole branch: the working tree against the base, committed or not',
     )
-    check(!!(await until(async () => (await diff.locator('.ln.d-add .tx').allTextContents()).join() === '+one,+TWO,+three')), 'its diff runs from the base to the file as it is now')
+    check(!!(await until(async () => (await side('original')) === '' && (await side('modified')) === 'oneTWOthree')), 'its diff runs from the base to the file as it is now')
     check((await views.getByRole('tab', { name: /^Changes/ }).textContent()) === `Changes${before + 3}`, `the switch counts the changes (${await views.getByRole('tab', { name: /^Changes/ }).textContent()})`)
     await views.getByRole('tab', { name: 'Terminal' }).click()
     check(!!(await until(async () => (await changes.count()) === 0 && (await page.locator('.xterm-host:visible').count()) === 1)), 'Terminal brings the terminal back')

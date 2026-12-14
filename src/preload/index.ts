@@ -87,7 +87,7 @@ const api: CorkboardApi = {
   },
   changes: {
     watch: info => invoke('changes:watch', info),
-    diff: (info, dir, scope, file, from) => invoke('changes:diff', info, dir, scope, file, from),
+    texts: (info, dir, scope, file, from) => invoke('changes:texts', info, dir, scope, file, from),
   },
   files: {
     roots: target => invoke('files:roots', target),

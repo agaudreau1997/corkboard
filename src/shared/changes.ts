@@ -1,6 +1,6 @@
 // A session's code changes, as its Changes view shows them: what git says about the session's
 // folders, read in the main process (src/main/changes.ts) and parsed here, so the parsing is tested
-// without a window. Git alone, so it works whatever agent made the changes. Every reading is
+// without a window. A file's diff is drawn by Monaco's diff editor from its two whole texts. Git alone, so it works whatever agent made the changes. Every reading is
 // `-z`, where a path with a tab, a quote or a non-ASCII letter comes through as it is, unquoted.
 
 import type { Card, PtyInfo, SessionRef } from './types'
@@ -50,7 +50,10 @@ export type SessionChanges = { cloud?: boolean; folders: FolderChanges[] }
 /** Which changes a diff is of: uncommitted, the whole branch, or one commit (its sha). */
 export type ChangesScope = 'work' | 'branch' | string
 
-/** A line of a diff as the view draws it, with its numbers in the old and the new file. */
+/**
+ * A line of a diff as the Conversation view draws an edit (DiffLines.tsx), with its numbers in the
+ * old and the new file.
+ */
 export type DiffLine = {
   kind: 'hunk' | 'add' | 'del' | 'ctx' | 'note'
   text: string
@@ -58,12 +61,18 @@ export type DiffLine = {
   new?: number
 }
 
-export type FileDiff = { path: string; lines: DiffLine[]; binary?: boolean; truncated?: boolean }
+/**
+ * One file in one scope, whole, for the diff editor: at the scope's start (`original`: the base,
+ * HEAD, or the commit's parent) and at its end (`modified`: the working tree, or the commit). Null
+ * where the file isn't (added, or deleted). `workTree`: the end is the file on disk, which the
+ * view lets you edit. A binary file, or one too large to diff here, comes with no text.
+ */
+export type FileTexts = { original: string | null; modified: string | null; workTree?: boolean; binary?: boolean; large?: boolean }
 
 /** The commits a folder lists at most; the view says how many more there are. */
 export const MAX_COMMITS = 50
-/** The lines of one file's diff the view draws at most. */
-export const MAX_DIFF_LINES = 5000
+/** The biggest file the diff editor takes, either side. */
+export const MAX_DIFF_BYTES = 4 * 1024 * 1024
 
 /**
  * Reads `git diff --numstat -z` and `git diff --name-status -z` of the same range into its files.
@@ -120,55 +129,19 @@ export function untrackedFile(path: string, text: string | null): ChangedFile {
   return { status: '?', path, add: lineCount(text), del: 0 }
 }
 
-/** An untracked file's diff: every line added. Null text: binary, or too big to read. */
-export function untrackedDiff(path: string, text: string | null): FileDiff {
-  if (text === null || text.includes('\0')) return { path, lines: [], binary: true }
-  const count = lineCount(text)
-  const body = text.replace(/\n$/, '').split('\n')
-  const lines: DiffLine[] = count ? [{ kind: 'hunk', text: `@@ -0,0 +1,${count} @@` }] : []
-  body.slice(0, count).forEach((line, i) => lines.push({ kind: 'add', text: line, new: i + 1 }))
-  return cap({ path, lines })
-}
-
 function lineCount(text: string): number {
   return text ? text.replace(/\n$/, '').split('\n').length : 0
 }
 
 /**
- * A unified diff of one file as lines with their numbers: the headers before the first hunk are
- * left out, each hunk's header restarts the count, and `\ No newline at end of file` is a note.
+ * A file's two texts as the view takes them: none when either is binary (a NUL in it, as git
+ * decides) or too large (`large`: the working tree's file was too big to read at all).
  */
-export function parseDiff(path: string, text: string): FileDiff {
-  const lines: DiffLine[] = []
-  let old = 0
-  let now = 0
-  let inHunk = false
-  let binary = false
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '')
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
-    if (hunk) {
-      old = Number(hunk[1])
-      now = Number(hunk[2])
-      inHunk = true
-      lines.push({ kind: 'hunk', text: line })
-      continue
-    }
-    if (!inHunk) {
-      if (/^Binary files .* differ$/.test(line) || line.startsWith('GIT binary patch')) binary = true
-      continue
-    }
-    if (line.startsWith('+')) lines.push({ kind: 'add', text: line.slice(1), new: now++ })
-    else if (line.startsWith('-')) lines.push({ kind: 'del', text: line.slice(1), old: old++ })
-    else if (line.startsWith(' ')) lines.push({ kind: 'ctx', text: line.slice(1), old: old++, new: now++ })
-    else if (line.startsWith('\\')) lines.push({ kind: 'note', text: line.slice(2) })
-    else if (line.startsWith('diff --git')) inHunk = false
-  }
-  return cap(binary && !lines.length ? { path, lines, binary } : { path, lines })
-}
-
-function cap(diff: FileDiff): FileDiff {
-  return diff.lines.length > MAX_DIFF_LINES ? { ...diff, lines: diff.lines.slice(0, MAX_DIFF_LINES), truncated: true } : diff
+export function fileTexts(original: string | null, modified: string | null, workTree: boolean, large = false): FileTexts {
+  const both = [original, modified]
+  if (both.some(t => t !== null && t.includes('\0'))) return { original: null, modified: null, workTree, binary: true }
+  if (large || both.some(t => t !== null && t.length > MAX_DIFF_BYTES)) return { original: null, modified: null, workTree, large: true }
+  return { original, modified, workTree }
 }
 
 /** Reads `git log --format=%H%x1f%h%x1f%s%x1e` into commits, their files left to fill. */

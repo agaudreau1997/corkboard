@@ -306,10 +306,13 @@ function contentNote(content: FileContent): string {
   return ''
 }
 
-/** The question a file changed on disk under unsaved edits asks. */
-function ConflictBar({ buffer, diffing, onDiff }: { buffer: Buffer; diffing: boolean; onDiff: (on: boolean) => void }) {
+/**
+ * The question a file changed on disk under unsaved edits asks; the Changes view's diff asks it
+ * too, with no diff of its own to show (`onDiff` left out).
+ */
+export function ConflictBar({ buffer, diffing = false, onDiff }: { buffer: Buffer; diffing?: boolean; onDiff?: (on: boolean) => void }) {
   const gone = buffer.theirs === null
-  const done = () => onDiff(false)
+  const done = () => onDiff?.(false)
   return (
     <div className="files-note conflict" role="alert">
       <span>{gone ? 'This file was deleted on disk while you edited it.' : 'This file changed on disk while you edited it.'}</span>
@@ -336,9 +339,11 @@ function ConflictBar({ buffer, diffing, onDiff }: { buffer: Buffer; diffing: boo
           >
             Take theirs
           </button>
-          <button className={`ghost small${diffing ? ' on' : ''}`} onClick={() => onDiff(!diffing)}>
-            {diffing ? 'Hide the diff' : 'Show the diff'}
-          </button>
+          {onDiff && (
+            <button className={`ghost small${diffing ? ' on' : ''}`} onClick={() => onDiff(!diffing)}>
+              {diffing ? 'Hide the diff' : 'Show the diff'}
+            </button>
+          )}
         </>
       )}
     </div>

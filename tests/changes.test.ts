@@ -1,6 +1,6 @@
-// A session's Changes view: git's output parsed into files and diffs, a scratch repo read in each
-// scope (uncommitted, each commit since the base, the whole branch), the base found when the card
-// recorded none, and the watch that follows a file being edited.
+// A session's Changes view: git's output parsed into files, a scratch repo read in each scope
+// (uncommitted, each commit since the base, the whole branch) with a file's two texts in each, the
+// base found when the card recorded none, and the watch that follows a file being edited.
 
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,18 +9,17 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   changeCount,
+  fileTexts,
   filesOf,
   folderName,
-  parseDiff,
   parseNumstat,
   pickScope,
   recordedSession,
   sessionFolders,
   type SessionChanges,
-  untrackedDiff,
 } from '@shared/changes'
 import type { Card, PtyInfo } from '@shared/types'
-import { ChangesWatch, fileDiff, findBase, folderChanges } from '../src/main/changes'
+import { ChangesWatch, findBase, folderChanges, scopeTexts } from '../src/main/changes'
 
 describe('parsing git', () => {
   it('reads numstat and name-status into files, a rename with its old path and a binary file', () => {
@@ -35,48 +34,11 @@ describe('parsing git', () => {
     expect(parseNumstat('', '')).toEqual([])
   })
 
-  it('numbers a diff’s lines in the old file and the new, hunk by hunk', () => {
-    const text = [
-      'diff --git a/a.ts b/a.ts',
-      'index 1..2 100644',
-      '--- a/a.ts',
-      '+++ b/a.ts',
-      '@@ -1,3 +1,3 @@ export',
-      ' one',
-      '-two',
-      '+TWO',
-      ' three',
-      '@@ -10,2 +10,3 @@',
-      ' ten',
-      '+ten and a half',
-      ' eleven',
-      '\\ No newline at end of file',
-      '',
-    ].join('\n')
-    const diff = parseDiff('a.ts', text)
-    expect(diff.lines).toEqual([
-      { kind: 'hunk', text: '@@ -1,3 +1,3 @@ export' },
-      { kind: 'ctx', text: 'one', old: 1, new: 1 },
-      { kind: 'del', text: 'two', old: 2 },
-      { kind: 'add', text: 'TWO', new: 2 },
-      { kind: 'ctx', text: 'three', old: 3, new: 3 },
-      { kind: 'hunk', text: '@@ -10,2 +10,3 @@' },
-      { kind: 'ctx', text: 'ten', old: 10, new: 10 },
-      { kind: 'add', text: 'ten and a half', new: 11 },
-      { kind: 'ctx', text: 'eleven', old: 11, new: 12 },
-      { kind: 'note', text: 'No newline at end of file' },
-    ])
-    expect(parseDiff('b.png', 'diff --git a/b.png b/b.png\nBinary files a/b.png and b/b.png differ\n')).toEqual({ path: 'b.png', lines: [], binary: true })
-  })
-
-  it('shows an untracked file as all added, and a binary one as no lines', () => {
-    expect(untrackedDiff('n.txt', 'a\nb\n').lines).toEqual([
-      { kind: 'hunk', text: '@@ -0,0 +1,2 @@' },
-      { kind: 'add', text: 'a', new: 1 },
-      { kind: 'add', text: 'b', new: 2 },
-    ])
-    expect(untrackedDiff('n.bin', 'a\0b')).toEqual({ path: 'n.bin', lines: [], binary: true })
-    expect(untrackedDiff('empty', '').lines).toEqual([])
+  it("takes a file's two texts, or none for a binary or too large one", () => {
+    expect(fileTexts('a\n', 'b\n', true)).toEqual({ original: 'a\n', modified: 'b\n', workTree: true })
+    expect(fileTexts(null, 'new\n', false)).toEqual({ original: null, modified: 'new\n', workTree: false })
+    expect(fileTexts('PNG\0', null, false)).toEqual({ original: null, modified: null, workTree: false, binary: true })
+    expect(fileTexts('a', null, true, true)).toEqual({ original: null, modified: null, workTree: true, large: true })
   })
 
   it('picks the scope a folder opens on, and keeps the one picked while it is there', () => {
@@ -185,20 +147,28 @@ describe('reading a repo', () => {
       { status: '?', path: 'notes/todo.md', add: 3, del: 0 },
     ])
 
-    const work = await fileDiff(repo, 'work', 'src/a.ts', base)
-    expect(work.lines.filter(l => l.kind === 'add')).toEqual([{ kind: 'add', text: 'four', new: 4 }])
-    const untracked = await fileDiff(repo, 'work', 'notes/todo.md', base)
-    expect(untracked.lines.map(l => l.kind)).toEqual(['hunk', 'add', 'add', 'add'])
-    const shout = await fileDiff(repo, changes.commits[1].sha, 'src/a.ts', base)
-    expect(shout.lines.filter(l => l.kind !== 'ctx')).toEqual([
-      { kind: 'hunk', text: '@@ -1,3 +1,3 @@' },
-      { kind: 'del', text: 'two', old: 2 },
-      { kind: 'add', text: 'TWO', new: 2 },
-    ])
-    const whole = await fileDiff(repo, 'branch', 'src/a.ts', base)
-    expect(whole.lines.filter(l => l.kind === 'add').map(l => l.text)).toEqual(['TWO', 'four'])
-    expect((await fileDiff(repo, 'branch', 'gone.txt', base)).lines.filter(l => l.kind === 'del')).toEqual([{ kind: 'del', text: 'bye', old: 1 }])
-    await expect(fileDiff(repo, 'HEAD; rm -rf', 'src/a.ts')).rejects.toThrow(/No such scope/)
+    // Each scope's two texts: its start and its end.
+    expect(await scopeTexts(repo, 'work', 'src/a.ts', base)).toEqual({ original: 'one\nTWO\nthree\n', modified: 'one\nTWO\nthree\nfour\n', workTree: true })
+    expect(await scopeTexts(repo, 'work', 'notes/todo.md', base)).toEqual({ original: null, modified: 'a\nb\nc\n', workTree: true })
+    expect(await scopeTexts(repo, changes.commits[1].sha, 'src/a.ts', base)).toEqual({ original: 'one\ntwo\nthree\n', modified: 'one\nTWO\nthree\n', workTree: false })
+    expect(await scopeTexts(repo, changes.commits[0].sha, 'gone.txt', base)).toEqual({ original: 'bye\n', modified: null, workTree: false })
+    expect(await scopeTexts(repo, 'branch', 'src/a.ts', base)).toEqual({ original: 'one\ntwo\nthree\n', modified: 'one\nTWO\nthree\nfour\n', workTree: true })
+    expect(await scopeTexts(repo, 'branch', 'gone.txt', base)).toEqual({ original: 'bye\n', modified: null, workTree: true })
+    // A rename reads its old path on the start's side.
+    run(repo, 'mv', 'src/b.ts', 'src/c.ts')
+    expect(await scopeTexts(repo, 'work', 'src/c.ts', base, 'src/b.ts')).toEqual({ original: 'new\n', modified: 'new\n', workTree: true })
+    await expect(scopeTexts(repo, 'HEAD; rm -rf', 'src/a.ts')).rejects.toThrow(/No such scope/)
+  })
+
+  it('reads what is staged as the start before the first commit, and leaves a binary file out', async () => {
+    run(dir, 'init', '-q', '-b', 'main', 'fresh')
+    const fresh = path.join(dir, 'fresh')
+    writeFileSync(path.join(fresh, 'a.txt'), 'staged\n')
+    run(fresh, 'add', 'a.txt')
+    writeFileSync(path.join(fresh, 'a.txt'), 'edited\n')
+    expect(await scopeTexts(fresh, 'work', 'a.txt')).toEqual({ original: 'staged\n', modified: 'edited\n', workTree: true })
+    write('img.bin', 'x\0y')
+    expect(await scopeTexts(repo, 'work', 'img.bin')).toMatchObject({ binary: true, original: null, modified: null })
   })
 
   it('without a recorded base, starts the branch where it forks from main, or from the remote’s default branch', async () => {

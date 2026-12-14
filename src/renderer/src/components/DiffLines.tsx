@@ -1,7 +1,8 @@
-// A diff's lines as both views of a session draw them: the Changes view's file (ChangesView.tsx)
-// and an edit opened in the Conversation view (ConversationView.tsx). Each line is coloured by its
-// kind and carries its numbers: in the old file and the new (`both`), or the one it has (`one`),
-// which leaves the narrow conversation column more room for the text.
+// A diff's lines as the Conversation view draws an edit opened in it (ConversationView.tsx): a few
+// lines in a narrow column, for which a code editor each would be a lot (the Changes view's whole
+// files are in Monaco's diff editor, ChangesView.tsx). Each line is coloured by its kind and carries
+// its numbers: in the old file and the new (`both`), or the one it has (`one`), which leaves the
+// narrow conversation column more room for the text.
 
 import type { DiffLine } from '@shared/changes'
 

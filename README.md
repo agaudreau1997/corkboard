@@ -48,7 +48,7 @@ Sessions are listed in the side panel under their project, and have tabs of thei
 
 ![A session's conversation: its card above, the prompt folded, a run of reads folded to one line, the card's move to Done](docs/images/conversation.png)
 
-A Claude Code or Codex session reads as a conversation, from the transcript the agent writes as it goes: the agent's text as Markdown, each command and edit folded to one line that opens into its output or its diff, and the card's moves as they happen. Type to the session below it, answer a permission ask with the agent's own choices, or switch to *Changes* for the session's diff, to *Files* to open a file of its folder by name (Ctrl+P) or by its text (Ctrl+Shift+F) in a code editor, or to the terminal, which keeps running behind them.
+A Claude Code or Codex session reads as a conversation, from the transcript the agent writes as it goes: the agent's text as Markdown, each command and edit folded to one line that opens into its output or its diff, and the card's moves as they happen. Type to the session below it, answer a permission ask with the agent's own choices, or switch to *Changes* for the session's diff (in a code editor, where the uncommitted side can be touched up), to *Files* to open a file of its folder by name (Ctrl+P) or by its text (Ctrl+Shift+F) in a code editor, or to the terminal, which keeps running behind them.
 
 ### The session knows its card
 

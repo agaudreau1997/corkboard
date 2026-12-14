@@ -14,15 +14,15 @@ import {
   type ChangedFile,
   type ChangesBase,
   type ChangesScope,
-  type FileDiff,
+  type FileTexts,
+  fileTexts,
   type FolderChanges,
   MAX_COMMITS,
-  parseDiff,
+  MAX_DIFF_BYTES,
   parseLog,
   parseNumstat,
   type SessionChanges,
   type SessionFolder,
-  untrackedDiff,
   untrackedFile,
 } from '@shared/changes'
 import { CodeRepoWatch, git, isRepo } from './git'
@@ -123,22 +123,37 @@ export async function folderChanges(dir: string, name: string, recorded?: string
 }
 
 /**
- * One file's diff in one scope of a folder: uncommitted (against HEAD, an untracked file as all
- * added), the whole branch (the base against the working tree), or a commit (its sha). `from` is a
- * rename's old path, so the diff pairs the two.
+ * One file in one scope of a folder, both its texts, for the diff editor: uncommitted (HEAD against
+ * the working tree; before the first commit, what is staged), the whole branch (the base against
+ * the working tree) or a commit (its parent against it). `from` is a rename's old path, read on the
+ * start's side.
  */
-export async function fileDiff(dir: string, scope: ChangesScope, file: string, recorded?: string, from?: string): Promise<FileDiff> {
-  const paths = from ? ['--', from, file] : ['--', file]
-  const untracked = (await run(dir, ['ls-files', '-z', '--others', '--exclude-standard', '--', file])).length > 0
+export async function scopeTexts(dir: string, scope: ChangesScope, file: string, recorded?: string, from?: string): Promise<FileTexts> {
   if (scope !== 'work' && scope !== 'branch' && !/^[0-9a-f]{4,64}$/i.test(scope)) throw new Error(`No such scope: ${scope}`)
-  if (untracked && (scope === 'work' || scope === 'branch')) return untrackedDiff(file, await readSmall(dir, file))
+  const old = from ?? file
+  // A blob at a revision (none: the index); null where the file isn't.
+  const show = (rev: string, p: string) => run(dir, ['show', `${rev}:${p}`]).catch(() => null)
   if (scope === 'work' || scope === 'branch') {
-    // Before the first commit, both are what is staged.
-    if (!(await headOf(dir))) return parseDiff(file, await run(dir, ['diff', '-M', '--cached', ...paths]))
-    const base = scope === 'branch' ? await findBase(dir, recorded) : undefined
-    return parseDiff(file, await run(dir, ['diff', '-M', base?.sha ?? 'HEAD', ...paths]))
+    const head = await headOf(dir)
+    const start = scope === 'branch' && head ? (await findBase(dir, recorded))?.sha : head
+    const [original, modified] = await Promise.all([show(start ?? '', old), workingText(dir, file)])
+    return fileTexts(original, modified.text, true, modified.large)
   }
-  return parseDiff(file, await run(dir, ['diff', '-M', `${scope}^`, scope, ...paths]))
+  const [original, modified] = await Promise.all([show(`${scope}^`, old), show(scope, file)])
+  return fileTexts(original, modified, false)
+}
+
+/** A file of the working tree as text (null when it isn't there), or that it is too large to read. */
+async function workingText(dir: string, file: string): Promise<{ text: string | null; large?: boolean }> {
+  try {
+    const full = path.join(dir, file)
+    const stat = await fs.stat(full)
+    if (!stat.isFile()) return { text: null }
+    if (stat.size > MAX_DIFF_BYTES) return { text: null, large: true }
+    return { text: await fs.readFile(full, 'utf8') }
+  } catch {
+    return { text: null }
+  }
 }
 
 /**

@@ -42,7 +42,7 @@ import type { LayoutChange } from '@shared/layout'
 import { installedAgents } from './agents'
 import { accountEnv, authStatus, CONFIG_VAR, resumeEnv } from './accounts'
 import { desktopAvailable, openUrl } from './desktop'
-import { ChangesWatch, fileDiff } from './changes'
+import { ChangesWatch, scopeTexts } from './changes'
 import { FileRoots, GrepRunner, listFiles, OpenFilesWatch, readFile, writeFile } from './files'
 import { codeCommits, CodeRepoWatch, commitFiles, mainCheckout, pullRepo, pushRepo, type WatchedRepo } from './git'
 import { serveImage } from './images'
@@ -855,11 +855,11 @@ function registerIpc(): void {
   ipcMain.handle('changes:watch', (e, info: PtyInfo | null) =>
     changesWatchOf(e.sender).follow(info?.id ?? null, info ? changesSessionOf(info) : null),
   )
-  ipcMain.handle('changes:diff', (_e, info: PtyInfo, dir: string, scope: ChangesScope, file: string, from?: string) => {
+  ipcMain.handle('changes:texts', (_e, info: PtyInfo, dir: string, scope: ChangesScope, file: string, from?: string) => {
     // Only a folder of that session: the renderer names one, main checks it is.
     const folder = changesSessionOf(info)?.folders.find(f => f.dir === dir)
     if (!folder) throw new Error('That folder is not one of the session’s.')
-    return fileDiff(folder.dir, scope, file, folder.base, from)
+    return scopeTexts(folder.dir, scope, file, folder.base, from)
   })
   ipcMain.on('files:unsaved', (e, count: number) => unsavedFiles.set(e.sender, Number(count) || 0))
   ipcMain.handle('files:roots', (_e, target: FilesTarget) => fileRoots.allow(fileRootsOf(target)))

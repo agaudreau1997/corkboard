@@ -9,8 +9,8 @@
 //
 // The agent edits the same files. Each open file is watched (main's OpenFilesWatch): a file that
 // changed on disk is read again, and a buffer with no unsaved edits takes the new text (an undo
-// step, so it can be undone); one with unsaved edits keeps them and is marked in conflict, for the
-// view to ask: keep mine, take theirs, or see the two side by side. What the buffer itself saved
+// step, so it can be undone), or closes if the file went; one with unsaved edits keeps them and is
+// marked in conflict, for the view to ask: keep mine, take theirs, or see the two side by side. What the buffer itself saved
 // comes back as a change too, and is recognised by its text.
 
 import { agentOf } from '@shared/agents'
@@ -178,6 +178,11 @@ async function changedOnDisk(dir: string, file: string) {
   // What this window saved, read back.
   if (theirs !== null && theirs === buffer.saved) return
   if (theirs === null && buffer.theirs === null) return
+  // Deleted with nothing unsaved in it (the agent removed it, a checkout): it closes everywhere.
+  if (theirs === null && !isUnsaved(buffer)) {
+    set(s => ({ fileViews: Object.fromEntries(Object.entries(s.fileViews).map(([o, v]) => [o, without(v, buffer.ref)])) }))
+    return
+  }
   if (isUnsaved(buffer) || theirs === null) {
     if (theirs !== null && theirs === buffer.model.getValue()) {
       // The disk caught up with the edits (the same change made there).
@@ -280,18 +285,19 @@ export async function askUnsaved(lost: Buffer[], what: string): Promise<boolean>
   return true
 }
 
+/** A view with a file closed: the one shown stays, or the one before it when it was that file. */
+function without(view: FileView, ref: FileRef): FileView {
+  const at = view.open.findIndex(r => sameRef(r, ref))
+  if (at < 0) return view
+  const open = view.open.filter((_, i) => i !== at)
+  const active = at < view.active || view.active >= open.length ? Math.max(0, view.active - 1) : view.active
+  return { ...view, open, active }
+}
+
 /** Closes a file of a view, asking first when closing it loses unsaved edits. */
 export async function closeFile(owner: string, ref: FileRef): Promise<void> {
   if (!(await askUnsaved(unsavedOnlyIn([owner], [ref]), 'it closes'))) return
-  set(s => {
-    const view = s.fileViews[owner]
-    if (!view) return s
-    const at = view.open.findIndex(r => sameRef(r, ref))
-    if (at < 0) return s
-    const open = view.open.filter((_, i) => i !== at)
-    const active = at < view.active || view.active >= open.length ? Math.max(0, view.active - 1) : view.active
-    return { fileViews: { ...s.fileViews, [owner]: { ...view, open, active } } }
-  })
+  set(s => (s.fileViews[owner] ? { fileViews: { ...s.fileViews, [owner]: without(s.fileViews[owner], ref) } } : s))
 }
 
 /** Closes a project's Files tab, asking first about its unsaved files; the board comes back. */
@@ -372,25 +378,71 @@ export function mentionInPrompt(owner: string, ref: FileRef, lines?: { from: num
   }
 }
 
+/** Files the Changes view shows in its diff, by key, and how many times: kept like open ones. */
+const held = new Map<string, { ref: FileRef; count: number }>()
+
+/**
+ * Keeps a file's buffer (and its watch) while the Changes view's diff shows it, as an open file
+ * would be; the answer lets go.
+ */
+export function holdBuffer(ref: FileRef): () => void {
+  const key = fileKey(ref)
+  const entry = held.get(key) ?? { ref, count: 0 }
+  entry.count++
+  held.set(key, entry)
+  syncOpen(get().fileViews)
+  return () => {
+    if (--entry.count <= 0) held.delete(key)
+    // A moment later, as the next file it shows is held first.
+    queueMicrotask(() => syncOpen(get().fileViews))
+  }
+}
+
+/** Opens a file in an owner's Files view without showing it there: a file edited elsewhere (a diff). */
+export function keepOpen(owner: string, ref: FileRef) {
+  set(s => {
+    const view: FileView = s.fileViews[owner] ?? { root: ref.dir, open: [], active: 0 }
+    if (view.open.some(r => sameRef(r, ref))) return s
+    return { fileViews: { ...s.fileViews, [owner]: { ...view, open: [...view.open, ref] } } }
+  })
+}
+
 // The open files are watched, and the buffers no view has open any more let go.
 let watched = ''
 useStore.subscribe((now, before) => {
-  if (now.fileViews === before.fileViews) return
+  if (now.fileViews !== before.fileViews) syncOpen(now.fileViews)
+})
+
+/** The files open in a view or held by a diff, by key. */
+function openRefs(views: State['fileViews']): Map<string, FileRef> {
   const open = new Map<string, FileRef>()
-  for (const view of Object.values(now.fileViews)) for (const ref of view.open) open.set(fileKey(ref), ref)
+  for (const view of Object.values(views)) for (const ref of view.open) open.set(fileKey(ref), ref)
+  for (const [k, h] of held) open.set(k, h.ref)
+  return open
+}
+
+let releasing: ReturnType<typeof setTimeout> | undefined
+function syncOpen(views: State['fileViews']) {
+  const open = openRefs(views)
   const key = JSON.stringify([...open.keys()].sort())
   if (key !== watched) {
     watched = key
     void api.files.watch([...open.values()]).catch(() => {})
   }
-  for (const [k, buffer] of buffers) {
-    if (open.has(k)) continue
-    buffers.delete(k)
-    buffer.model.dispose()
-    mark(k, 'unsaved', false)
-    mark(k, 'fileConflicts', false)
-  }
-})
+  // Let go once the window has drawn the change: an editor showing the buffer goes first (a diff
+  // editor refuses to lose a model it still shows), and a file opened again meanwhile is kept.
+  clearTimeout(releasing)
+  releasing = setTimeout(() => {
+    const still = openRefs(get().fileViews)
+    for (const [k, buffer] of buffers) {
+      if (still.has(k)) continue
+      buffers.delete(k)
+      buffer.model.dispose()
+      mark(k, 'unsaved', false)
+      mark(k, 'fileConflicts', false)
+    }
+  }, 0)
+}
 
 // A session gone takes its Files view with it (its unsaved files were asked about first).
 useStore.subscribe((now, before) => {

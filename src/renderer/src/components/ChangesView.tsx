@@ -1,16 +1,25 @@
 // A session's Changes view: what it changed in its folders, read from git there (src/main/changes.ts),
 // so it shows the same for every agent. A bar picks the scope (uncommitted, one commit since the
 // session's base, or the whole branch against the base), the files of that scope are listed on the
-// left with their status and lines added and removed, and the picked file's diff is on the right,
-// with its line numbers in the old file and the new (DiffLines.tsx, shared with the Conversation view). A session over several repos picks the folder
-// first. The main process watches the folders and sends the changes again as they change, so the
-// view follows the session as it works; the diff shown is read again with them.
+// left with their status and lines added and removed, and the picked file's diff is on the right, in
+// Monaco's diff editor (side by side or inline, the unchanged stretches folded): its two whole texts
+// come from main. A session over several repos picks the folder first. The main process watches the
+// folders and sends the changes again as they change, so the view follows the session as it works;
+// the diff shown is read again with them.
+//
+// Where the diff ends on the working tree (uncommitted, the whole branch), its right side is the
+// file's own buffer of the Files view (src/renderer/src/files.ts), so an edit made here is the same
+// edit: Ctrl+S saves it, the agent's writes come in or ask, and the file joins the session's Files
+// view as soon as it holds unsaved edits, where closing it asks first. The Conversation view's edits
+// keep their light line list (DiffLines.tsx): a narrow column of small hunks needs no editor each.
 
-import { useEffect, useState } from 'react'
-import { type ChangedFile, type ChangesScope, type FileDiff, filesOf, type FolderChanges, pickScope, totals } from '@shared/changes'
+import { useEffect, useRef, useState } from 'react'
+import { type ChangedFile, type ChangesScope, type FileTexts, filesOf, type FolderChanges, pickScope, totals } from '@shared/changes'
 import type { PtyInfo } from '@shared/types'
+import { type Buffer, holdBuffer, isUnsaved, keepOpen, loadBuffer, loadMonaco, rootsOf, saveBuffer, sessionOwner } from '../files'
+import type { Monaco } from '../monaco'
 import { api, errorText, useStore } from '../state'
-import { DiffLines } from './DiffLines'
+import { ConflictBar } from './FilesView'
 
 export function ChangesView({ info }: { info: PtyInfo }) {
   const data = useStore(s => (s.changes?.id === info.id ? s.changes.data : undefined))
@@ -161,32 +170,202 @@ function FileRow({ file, on, onPick }: { file: ChangedFile; on: boolean; onPick:
   )
 }
 
-/** The picked file's diff, read when it, its scope or the folder's changes change. */
+type DiffEditor = ReturnType<Monaco['editor']['createDiffEditor']>
+type Model = ReturnType<Monaco['editor']['createModel']>
+
+/** Side by side or inline: the window's last pick, kept for the next start. */
+const LAYOUT_KEY = 'corkboard.diffLayout'
+function savedInline(): boolean {
+  try {
+    return localStorage.getItem(LAYOUT_KEY) === 'inline'
+  } catch {
+    return false
+  }
+}
+
+/** Each diff model made here, a name of its own: Monaco keeps one model per URI. */
+let models = 0
+
+/**
+ * The picked file's diff, its two texts read when it, its scope or the folder's changes change. One
+ * diff editor for the view, its models swapped as the file changes.
+ */
 function Diff({ info, folder, scope, file }: { info: PtyInfo; folder: FolderChanges; scope: ChangesScope; file: ChangedFile }) {
-  const [diff, setDiff] = useState<{ key: string; diff?: FileDiff; error?: string }>()
+  const [texts, setTexts] = useState<{ key: string; texts?: FileTexts; error?: string }>()
+  const [inline, setInline] = useState(savedInline)
+  // The Files buffer of the file (none when it couldn't be read as text: the diff is read only then).
+  const [buffer, setBuffer] = useState<{ key: string; buffer?: Buffer }>()
+  const host = useRef<HTMLDivElement>(null)
+  const diff = useRef<{ monaco: Monaco; editor: DiffEditor } | null>(null)
+  // What the editor shows: the file's key, and its buffer when the right side is one.
+  const showing = useRef<{ key: string; buffered?: Buffer } | null>(null)
+  const [ready, setReady] = useState(false)
   const key = `${folder.dir}\0${scope}\0${file.path}`
+  const ref = { dir: folder.dir, file: file.path }
+  const shown = texts?.key === key ? texts : undefined
+  // The right side is the file on disk, in its Files buffer, when the scope ends on the working tree.
+  const editable = !!shown?.texts?.workTree && shown.texts.modified !== null
+  const loaded = buffer?.key === key ? buffer : undefined
+  const conflict = useStore(s => s.fileConflicts.includes(`${folder.dir}\0${file.path}`))
+  const unsaved = useStore(s => s.unsaved.includes(`${folder.dir}\0${file.path}`))
+  const owner = sessionOwner(info.id)
+
   useEffect(() => {
     let live = true
-    api.changes
-      .diff(info, folder.dir, scope, file.path, file.from)
-      .then(
-        d => live && setDiff({ key, diff: d }),
-        error => live && setDiff({ key, error: errorText(error) }),
-      )
+    api.changes.texts(info, folder.dir, scope, file.path, file.from).then(
+      t => live && setTexts({ key, texts: t }),
+      error => live && setTexts({ key, error: errorText(error) }),
+    )
     return () => {
       live = false
     }
     // The folder's changes are a new object each time the watch sends them: the diff follows.
   }, [key, folder])
-  const shown = diff?.key === key ? diff : undefined
+
+  // The Files buffer of a file the diff lets you edit, held while it is shown.
+  useEffect(() => {
+    if (!editable) return
+    const release = holdBuffer(ref)
+    let live = true
+    // Main reads only the folders it handed the window: the session's, asked for first.
+    void rootsOf(owner)
+      .then(() => loadBuffer(ref))
+      .then(
+        got => live && setBuffer({ key, buffer: 'buffer' in got ? got.buffer : undefined }),
+        () => live && setBuffer({ key }),
+      )
+    return () => {
+      live = false
+      // Out of the editor before it is let go: a buffer no view holds is disposed, and Monaco
+      // refuses to lose a model it still shows.
+      const made = diff.current
+      const model = made?.editor.getModel()
+      if (made && model && isBufferModel(model.modified)) {
+        made.editor.setModel(null)
+        model.original.dispose()
+        showing.current = null
+      }
+      release()
+    }
+  }, [key, editable])
+
+  // The diff editor, made once Monaco is here.
+  useEffect(() => {
+    let disposed = false
+    void loadMonaco().then(async monaco => {
+      if (disposed || !host.current) return
+      const { EDITOR_OPTIONS, monoFont } = await import('../monaco')
+      const editor = monaco.editor.createDiffEditor(host.current, {
+        ...EDITOR_OPTIONS,
+        fontFamily: monoFont(),
+        renderSideBySide: !savedInline(),
+        originalEditable: false,
+        readOnly: true,
+        hideUnchangedRegions: { enabled: true },
+        ignoreTrimWhitespace: false,
+        renderOverviewRuler: true,
+        minimap: { enabled: false },
+      })
+      diff.current = { monaco, editor }
+      setReady(true)
+    })
+    return () => {
+      disposed = true
+      const made = diff.current
+      if (!made) return
+      const model = made.editor.getModel()
+      made.editor.setModel(null)
+      made.editor.dispose()
+      disposeOwn(model, null)
+      diff.current = null
+    }
+  }, [])
+
+  // The two texts in the editor: the start always a model of its own, the end the file's buffer
+  // where it can be edited, else a model of its own too. The same file read again (the session
+  // saved, committed) has its texts put in place, so the scroll and the caret stay.
+  const buffered = editable ? loaded?.buffer : undefined
+  useEffect(() => {
+    const made = diff.current
+    const t = shown?.texts
+    if (!made || !t || t.binary || t.large) return
+    if (editable && !loaded) return
+    const { monaco, editor } = made
+    const before = editor.getModel()
+    if (before && showing.current?.key === key && showing.current.buffered === buffered) {
+      if (before.original.getValue() !== (t.original ?? '')) before.original.setValue(t.original ?? '')
+      if (!buffered && before.modified.getValue() !== (t.modified ?? '')) before.modified.setValue(t.modified ?? '')
+      return
+    }
+    const uri = (side: string) => monaco.Uri.parse(`corkboard-diff:/${++models}/${side}/${file.path}`)
+    const original = monaco.editor.createModel(t.original ?? '', undefined, uri('original'))
+    const modified = buffered?.model ?? monaco.editor.createModel(t.modified ?? '', undefined, uri('modified'))
+    editor.setModel({ original, modified })
+    editor.updateOptions({ readOnly: !buffered })
+    showing.current = { key, buffered }
+    disposeOwn(before, buffered?.model ?? null)
+  }, [ready, shown, buffered])
+
+  // Ctrl+S on the right side saves the file; an edit there puts it among the session's open files.
+  useEffect(() => {
+    const made = diff.current
+    if (!made || !buffered) return
+    const right = made.editor.getModifiedEditor()
+    const { KeyMod, KeyCode } = made.monaco
+    const save = right.addAction({ id: 'corkboard.save', label: 'Save', keybindings: [KeyMod.CtrlCmd | KeyCode.KeyS], run: () => void saveBuffer(buffered) })
+    const edits = right.onDidChangeModelContent(() => isUnsaved(buffered) && keepOpen(owner, buffered.ref))
+    return () => {
+      save.dispose()
+      edits.dispose()
+    }
+  }, [ready, buffered])
+
+  useEffect(() => {
+    diff.current?.editor.updateOptions({ renderSideBySide: !inline })
+    try {
+      localStorage.setItem(LAYOUT_KEY, inline ? 'inline' : 'side')
+    } catch {
+      /* private storage: the pick holds while the app runs */
+    }
+  }, [inline, ready])
+
+  const t = shown?.texts
+  const note = shown?.error ?? (t?.binary ? 'A binary file: no lines to show.' : t?.large ? 'This file is too large to diff here.' : undefined)
   return (
     <div className="ch-diff" aria-label={`Diff of ${file.path}`}>
-      <div className="ch-diff-head">{file.from ? `${file.from} → ${file.path}` : file.path}</div>
-      {shown?.error && <div className="ch-note">{shown.error}</div>}
-      {shown?.diff?.binary && <div className="ch-note">A binary file: no lines to show.</div>}
-      {shown?.diff && !shown.diff.binary && !shown.diff.lines.length && <div className="ch-note">No lines changed.</div>}
-      {shown?.diff && <DiffLines lines={shown.diff.lines} />}
-      {shown?.diff?.truncated && <div className="ch-note">Only the first lines are shown.</div>}
+      <div className="ch-diff-head">
+        <span className="ch-diff-path">{file.from ? `${file.from} → ${file.path}` : file.path}</span>
+        {buffered && <span className="ch-diff-hint">{unsaved ? 'Not saved: Ctrl+S saves it' : 'Editable: the file on disk'}</span>}
+        {buffered && unsaved && (
+          <button className="ghost small" onClick={() => void saveBuffer(buffered)}>
+            Save
+          </button>
+        )}
+        <span className="spacer" />
+        <div className="segmented ch-layout" role="tablist" aria-label="Diff layout">
+          <button role="tab" aria-selected={!inline} className={inline ? '' : 'on'} onClick={() => setInline(false)}>
+            Side by side
+          </button>
+          <button role="tab" aria-selected={inline} className={inline ? 'on' : ''} onClick={() => setInline(true)}>
+            Inline
+          </button>
+        </div>
+      </div>
+      {buffered && conflict && <ConflictBar buffer={buffered} />}
+      {note && <div className="ch-note">{note}</div>}
+      <div className="ch-monaco" ref={host} hidden={!!note} />
     </div>
   )
+}
+
+/** Disposes the models a diff showed, but never the Files buffer (`keep`), which outlives it. */
+function disposeOwn(model: { original: Model; modified: Model } | null, keep: Model | null) {
+  if (!model) return
+  model.original.dispose()
+  if (model.modified !== keep && !isBufferModel(model.modified)) model.modified.dispose()
+}
+
+/** Whether a model is a Files buffer's (a `file:` URI), which the buffers dispose themselves. */
+function isBufferModel(model: Model): boolean {
+  return model.uri.scheme === 'file'
 }

@@ -4072,25 +4072,58 @@ select.quiet {
   flex: none;
 }
 
+/* The picked file's diff: its path and the layout over Monaco's diff editor, which fills the rest. */
 .ch-diff {
-  overflow: auto;
-  padding-bottom: 20px;
-  font: 12px/1.6 var(--mono);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   color: var(--text);
 }
 
 .ch-diff-head {
-  position: sticky;
-  top: 0;
-  left: 0;
-  padding: 7px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px 5px 14px;
   background: var(--bg-2);
   border-bottom: 1px solid var(--line);
-  font-weight: 500;
-  z-index: 1;
+  flex: none;
 }
 
-/* A diff's lines (DiffLines.tsx), in the Changes view and in an edit opened in the conversation. */
+.ch-diff-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 12px var(--mono);
+}
+
+.ch-diff-hint {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ch-diff-head .spacer {
+  flex: 1;
+}
+
+.ch-layout button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.ch-monaco {
+  flex: 1;
+  min-height: 0;
+}
+
+.ch-monaco[hidden] {
+  display: none;
+}
+
+/* A diff's lines (DiffLines.tsx), in an edit opened in the conversation. */
 .diff-lines .ln {
   display: flex;
   gap: 10px;

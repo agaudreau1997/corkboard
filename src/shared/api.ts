@@ -1,6 +1,6 @@
 // The bridge the preload script exposes as `window.corkboard`.
 
-import type { ChangesScope, FileDiff, SessionChanges } from './changes'
+import type { ChangesScope, FileTexts, SessionChanges } from './changes'
 import type { FileContent, FileRoot, FilesTarget, GrepOptions, GrepResult } from './files'
 import type {
   AgentInfo,
@@ -206,8 +206,8 @@ export type CorkboardApi = {
      * null for a shell or a run, which have none.
      */
     watch(info: PtyInfo | null): Promise<SessionChanges | null>
-    /** One file's diff in one scope of a folder of the session; `from` is a rename's old path. */
-    diff(info: PtyInfo, dir: string, scope: ChangesScope, file: string, from?: string): Promise<FileDiff>
+    /** One file's two texts in one scope of a folder of the session; `from` is a rename's old path. */
+    texts(info: PtyInfo, dir: string, scope: ChangesScope, file: string, from?: string): Promise<FileTexts>
   }
   files: {
     /** The folders a Files view opens: a session's, or a board's code repos; the others are refused. */
