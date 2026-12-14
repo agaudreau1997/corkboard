@@ -1053,8 +1053,9 @@ async function checkChangesView(cardId) {
       !!(await until(async () => (await side('original')) === 'onetwothree' && (await side('modified')) === 'oneTWOthree', 15000)),
       `the diff of the file picked, in a diff editor: HEAD's text beside the working tree's (${await side('original')} | ${await side('modified')})`,
     )
+    // The marks come once Monaco has worked the diff out, a moment after the text.
     check(
-      (await diff.locator('.editor.original .line-delete').count()) >= 1 && (await diff.locator('.editor.modified .line-insert').count()) >= 1,
+      !!(await until(async () => (await diff.locator('.editor.original .line-delete').count()) >= 1 && (await diff.locator('.editor.modified .line-insert').count()) >= 1)),
       'the line changed marked on both sides',
     )
     check((await diff.locator('.monaco-diff-editor.side-by-side').count()) === 1, 'side by side to begin with')
@@ -3648,7 +3649,9 @@ try {
   await shot('09b-guide-offer')
   await offer.getByRole('button', { name: 'Add one' }).click()
   check(!!(await until(() => existsSync(guideFile))) && readFileSync(guideFile, 'utf8').includes('set its `updated:`'), 'Add one writes the CLAUDE.md with the card format')
-  check(readFileSync(path.join(root, 'AGENTS.md'), 'utf8').includes('[CLAUDE.md](CLAUDE.md)'), 'and an AGENTS.md that points other agents to it')
+  // Written after the CLAUDE.md.
+  const agentsFile = path.join(root, 'AGENTS.md')
+  check(!!(await until(() => existsSync(agentsFile) && readFileSync(agentsFile, 'utf8').includes('[CLAUDE.md](CLAUDE.md)'))), 'and an AGENTS.md that points other agents to it')
   check(!!(await until(async () => (await offer.count()) === 0)), 'and the offer goes away')
   const rootLogHas = text => execFileSync('git', ['log', '--format=%B'], { cwd: root, stdio: 'pipe' }).toString().includes(text)
   check(!!(await until(() => rootLogHas('Add CLAUDE.md'), 12000)), 'the app commits the CLAUDE.md it added')
