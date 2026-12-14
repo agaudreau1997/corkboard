@@ -4,7 +4,7 @@
 // pill filters its board by exactly that label (`label:ui`), and a second click clears it.
 
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
-import { faceLabels, labelFilter, labelHue, labelToAdd, offeredLabels, withLabel } from '@shared/labels'
+import { faceLabels, labelFilter, labelHue, labelToAdd, offeredLabels, sortedLabels, withLabel } from '@shared/labels'
 import type { Card, LoadedBoard } from '@shared/types'
 import { actions, useStore } from '../state'
 
@@ -51,7 +51,7 @@ export function FaceLabels({ boardPath, labels }: { boardPath: string; labels: s
         <LabelPill key={l} boardPath={boardPath} label={l} />
       ))}
       {more > 0 && (
-        <span className="label-more" title={labels.slice(shown.length).join(', ')}>
+        <span className="label-more" title={sortedLabels(labels).slice(shown.length).join(', ')}>
           +{more}
         </span>
       )}
@@ -88,7 +88,7 @@ export function LabelEditor({ board, card, save }: { board: LoadedBoard; card: C
       <label>Labels</label>
       <div className="label-editor">
         <div className="card-labels">
-          {card.labels.map(l => (
+          {sortedLabels(card.labels).map(l => (
             <LabelPill key={l} boardPath={board.path} label={l}>
               <button
                 type="button"

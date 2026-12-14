@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { cardNumber, isDivider } from '@shared/cardfile'
+import { sortedLabels } from '@shared/labels'
 import type { BoardNode, Card, LoadedBoard } from '@shared/types'
 import { cardMenu } from '../menus'
 import { actions, commitsFor, findNode, flatten, listColor, localTime, useStore } from '../state'
@@ -64,7 +65,7 @@ export function TableView({
           return b.meta.title.toLowerCase()
         case 'labels':
           // Unlabelled cards last going up: a sort by labels is to see the labelled ones.
-          return c.labels.length ? c.labels.map(l => l.toLowerCase()).join(', ') : '￿'
+          return c.labels.length ? sortedLabels(c.labels).map(l => l.toLowerCase()).join(', ') : '￿'
         case 'updated':
           return c.updated ?? c.created ?? ''
         case 'commits':
@@ -153,7 +154,7 @@ export function TableView({
                 </td>
                 {several && <td className="nowrap">{home.meta.title}</td>}
                 <td className="labels-cell">
-                  {card.labels.map(l => (
+                  {sortedLabels(card.labels).map(l => (
                     <LabelPill key={l} boardPath={home.path} label={l} />
                   ))}
                 </td>

@@ -1,7 +1,7 @@
 // A card's labels as both apps show them: colour, face, offers and the filter a pill sets.
 
 import { describe, expect, it } from 'vitest'
-import { boardLabels, faceLabels, labelFilter, labelHue, labelToAdd, offeredLabels, selectionLabels, withLabel } from '@shared/labels'
+import { boardLabels, faceLabels, labelFilter, labelHue, labelToAdd, offeredLabels, selectionLabels, sortedLabels, withLabel } from '@shared/labels'
 import { cardMatcher } from '@shared/search'
 
 const cards = [
@@ -27,6 +27,13 @@ describe('labels', () => {
     expect(faceLabels(['a', 'b'])).toEqual({ shown: ['a', 'b'], more: 0 })
     expect(faceLabels(['a', 'b', 'c', 'd'])).toEqual({ shown: ['a', 'b', 'c', 'd'], more: 0 })
     expect(faceLabels(['a', 'b', 'c', 'd', 'e'])).toEqual({ shown: ['a', 'b', 'c'], more: 2 })
+  })
+
+  it('shows a card\'s labels by name, ignoring case, whatever order the file has them in', () => {
+    expect(sortedLabels(['ui', 'Bug', 'audio'])).toEqual(['audio', 'Bug', 'ui'])
+    const labels = ['zeta', 'ui', 'Docs', 'bug', 'audio']
+    expect(faceLabels(labels)).toEqual({ shown: ['audio', 'bug', 'Docs'], more: 2 })
+    expect(labels).toEqual(['zeta', 'ui', 'Docs', 'bug', 'audio'])
   })
 
   it("orders the board's labels by use, then name, leaving archived cards out", () => {

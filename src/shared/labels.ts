@@ -23,11 +23,20 @@ export function labelHue(label: string): number {
   return (h >>> 0) % 360
 }
 
-/** The labels a card's face shows, and how many more it has. */
+/**
+ * A card's labels in the order every view shows them: by name, ignoring case. The file keeps the
+ * order they were added in, so showing them sorted rewrites nothing and stays a one-line diff.
+ */
+export function sortedLabels(labels: string[]): string[] {
+  return [...labels].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b))
+}
+
+/** The labels a card's face shows, by name, and how many more it has. */
 export function faceLabels(labels: string[], max = FACE_LABELS): { shown: string[]; more: number } {
+  const sorted = sortedLabels(labels)
   // A single extra label is shown rather than a `+1` that takes about its room.
-  if (labels.length <= max + 1) return { shown: labels, more: 0 }
-  return { shown: labels.slice(0, max), more: labels.length - max }
+  if (sorted.length <= max + 1) return { shown: sorted, more: 0 }
+  return { shown: sorted.slice(0, max), more: sorted.length - max }
 }
 
 /** The labels the board's live cards use, the most used first, then by name. */

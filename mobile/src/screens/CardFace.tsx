@@ -5,7 +5,7 @@
 // here: those come from the code repo, which the phone doesn't read.
 
 import { badgeChildren, badgeClass, cardBadges } from '@shared/badges'
-import { faceLabels, labelHue } from '@shared/labels'
+import { faceLabels, labelHue, sortedLabels } from '@shared/labels'
 import type { CSSProperties } from 'react'
 import type { Card } from '@shared/types'
 import type { Board } from '../repo/reader'
@@ -21,7 +21,7 @@ export function CardFace({ card, board, where, onOpen }: { card: Card; board: Bo
       {card.cover && <CardCover src={card.cover} />}
       <span className="card-title">{card.title}</span>
       {card.labels.length > 0 && (
-        <span className="card-labels" aria-label={`Labels: ${card.labels.join(', ')}`}>
+        <span className="card-labels" aria-label={`Labels: ${sortedLabels(card.labels).join(', ')}`}>
           {labels.shown.map(l => (
             <span key={l} className="label-pill" style={hueStyle(l)}>
               {l}
