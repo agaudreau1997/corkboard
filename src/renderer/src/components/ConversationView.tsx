@@ -76,6 +76,7 @@ import { SubagentsFloater } from './ConversationAgents'
 import { MoveLine, SessionCardsBar } from './ConversationCards'
 import { DiffLines } from './DiffLines'
 import { Icon } from './Icon'
+import { Lightbox } from './Lightbox'
 
 /** What the view knows of the transcript: its events, how many came before them, and its end. */
 type Transcript = {
@@ -762,9 +763,14 @@ function Item({ item, boardKey, open, onToggle, asking, ask, question, questionC
   const event = item.event
   switch (event.t) {
     case 'prompt':
-      return <Prompt id={event.id} text={event.text} full={event.full} open={open.has(event.id)} onToggle={onToggle} />
+      return <Prompt id={event.id} text={event.text} full={event.full} images={event.images} open={open.has(event.id)} onToggle={onToggle} />
     case 'user':
-      return <div className="ev-user">{event.text}</div>
+      return (
+        <div className="ev-user">
+          {event.images && <Pasted images={event.images} />}
+          {event.text}
+        </div>
+      )
     case 'text':
       return (
         <div className="ev-text">
@@ -797,9 +803,25 @@ function Item({ item, boardKey, open, onToggle, asking, ask, question, questionC
   }
 }
 
-function Prompt({ id, text, full, open, onToggle }: { id: string; text: string; full: string; open: boolean; onToggle: (id: string) => void }) {
+/** The images pasted into a message, as thumbnails: a click shows one full size. */
+function Pasted({ images }: { images: string[] }) {
+  const [viewing, setViewing] = useState<number | null>(null)
+  return (
+    <div className="ev-images" role="list" aria-label="Pasted images">
+      {images.map((url, i) => (
+        <button key={i} type="button" role="listitem" className="thumb" title="Show the image" aria-label={`Image ${i + 1}`} onClick={() => setViewing(i)}>
+          <img src={url} alt="" />
+        </button>
+      ))}
+      {viewing !== null && <Lightbox images={images} start={viewing} onClose={() => setViewing(null)} />}
+    </div>
+  )
+}
+
+function Prompt({ id, text, full, images, open, onToggle }: { id: string; text: string; full: string; images?: string[]; open: boolean; onToggle: (id: string) => void }) {
   return (
     <div className={`ev-prompt${open ? ' open' : ''}`}>
+      {images && <Pasted images={images} />}
       <button aria-expanded={open} title={open ? 'Fold the prompt' : 'Show the whole prompt'} onClick={() => onToggle(id)}>
         <span className="pt">{text}</span>
         <Chevron />

@@ -16,6 +16,10 @@
 // - A user line is the person's only when it isn't `isMeta`, its `origin` (when it has one) is
 //   `human`, and it isn't one of the tags Claude Code wraps what it injects in (a system reminder,
 //   a background task's notification, a local command's output).
+// - An image the person pasted is a block of their line (`image`, its `source` base64 with a
+//   `media_type`) after the text, which names each one `[Image #1]` where it was pasted. Text they
+//   pasted is wrapped in `<pasted_content id="d117">` ... `</pasted_content id="d117">` (2.1.332).
+//   The view shows the images and the pasted words, so the names and the tags are taken out.
 // - `system` lines end a turn (`turn_duration`), mark a compaction (`compact_boundary`), or carry an
 //   error; the rest are notices.
 // - `isSidechain` lines are a subagent's own, folded into its tool call.
@@ -106,6 +110,38 @@ const INJECTED =
 // A queue-operation line is read for what it queues, and an attachment for a queued message taken in.
 const BOOKKEEPING = /^\{"type":"(?!user"|assistant"|system"|permission-mode"|queue-operation"|attachment")/
 const INTERRUPTED = /^\[Request interrupted by user( for tool use)?\]/
+/** The image types a pasted image is shown as (no SVG: it can hold scripts). */
+const SHOWN_IMAGES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+/** The longest base64 of an image shown: Claude Code scales a pasted one well below it. */
+const MAX_IMAGE_BASE64 = 8 * 1024 * 1024
+
+/** A pasted image's block as a `data:` URL, or undefined for one that can't be shown. */
+function imageUrl(block: Block): string | undefined {
+  const source = obj(block.source)
+  if (!source || source.type !== 'base64') return undefined
+  const type = str(source.media_type)
+  const data = str(source.data).replace(/\s/g, '')
+  if (!SHOWN_IMAGES.includes(type) || !data || data.length > MAX_IMAGE_BASE64) return undefined
+  if (!/^[A-Za-z0-9+/]+=*$/.test(data)) return undefined
+  return `data:${type};base64,${data}`
+}
+
+/**
+ * The person's words as they wrote them: pasted text out of its `<pasted_content>` tags, and the
+ * first `images` of the `[Image #N]` names taken out (the view shows the images themselves).
+ */
+export function personText(text: string, images = 0): string {
+  let left = images
+  return text
+    .replace(/<\/?pasted_content\b[^>]*>\n?/g, '')
+    .replace(/( ?)\[Image #\d+\]( ?)/g, (name, before: string, after: string) => {
+      if (left-- <= 0) return name
+      return before && after ? ' ' : ''
+    })
+    .replace(/^[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const obj = (v: unknown): Record<string, unknown> | undefined =>
@@ -426,16 +462,20 @@ export function claudeTranscriptParser(): TranscriptParser {
   const idOf = (line: Line, i: number) => (str(line.uuid) ? `${str(line.uuid)}:${i}` : `n${count++}`)
   const atOf = (line: Line) => (str(line.timestamp) ? { at: str(line.timestamp) } : {})
 
-  function said(line: Line, i: number, text: string, out: TranscriptEvent[]): void {
-    if (!text.trim()) return
+  function said(line: Line, i: number, text: string, out: TranscriptEvent[], images: string[] = []): void {
+    if (!text.trim() && !images.length) return
     const event = { id: idOf(line, i), ...atOf(line) }
     if (INTERRUPTED.test(text)) {
       const tool = !!/for tool use/.exec(text)
       out.push({ ...event, t: 'note', kind: 'interrupt', text: tool ? 'Interrupted at a tool call' : 'Interrupted' })
-    } else if (!prompted) {
+      return
+    }
+    const words = personText(text, images.length)
+    const pictures = images.length ? { images } : {}
+    if (!prompted) {
       prompted = true
-      out.push({ ...event, t: 'prompt', text: firstLine(text, 120), full: text })
-    } else out.push({ ...event, t: 'user', text })
+      out.push({ ...event, t: 'prompt', text: firstLine(words, 120), full: words, ...pictures })
+    } else out.push({ ...event, t: 'user', text: words, ...pictures })
   }
 
   /** A string the person's turn holds: their words, a slash command, a shell line, or something injected. */
@@ -535,16 +575,20 @@ export function claudeTranscriptParser(): TranscriptParser {
     const content = line.message?.content
     if (typeof content === 'string') return userString(line, content, out)
     const texts: string[] = []
+    const images: string[] = []
     let i = 0
     for (const block of blocks(content)) {
       if (block.type === 'tool_result') result(line, block, out)
-      else if (block.type === 'text') {
+      else if (block.type === 'image') {
+        const url = imageUrl(block)
+        if (url) images.push(url)
+      } else if (block.type === 'text') {
         const text = str(block.text)
         if (INTERRUPTED.test(text)) said(line, ++i, text, out)
         else if (!INJECTED.test(text) && text.trim()) texts.push(text)
       }
     }
-    if (texts.length) said(line, 0, texts.join('\n\n'), out)
+    if (texts.length || images.length) said(line, 0, texts.join('\n\n'), out, images)
   }
 
   function assistant(line: Line, out: TranscriptEvent[]): void {

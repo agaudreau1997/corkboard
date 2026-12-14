@@ -498,6 +498,32 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     !!(await until(async () => (await queuedLine.count()) === 0 && (await conv.locator('.ev-user:not(.queued)', { hasText: 'Also the drill' }).count()) === 1)),
     "and once the turn takes it in, it is the person's line",
   )
+
+  // A message with a pasted image and pasted text, as Claude Code writes it: the image shows as a
+  // thumbnail in place of its `[Image #1]`, the text out of its tags, and a click shows it large.
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  appendFileSync(
+    file,
+    line(46, {
+      type: 'user',
+      origin: { kind: 'human' },
+      message: {
+        role: 'user',
+        content: [
+          { type: 'text', text: '[Image #1]\n\n<pasted_content id="d1">\nLike this picture\n</pasted_content id="d1">\n' },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pixel } },
+        ],
+      },
+    }),
+  )
+  const pasted = conv.locator('.ev-user', { hasText: 'Like this picture' })
+  check(!!(await until(async () => (await pasted.locator('.ev-images .thumb img').count()) === 1)), 'an image pasted into a message shows in it')
+  check(((await pasted.textContent()) ?? '').trim() === 'Like this picture', `in place of its name and the paste's tags (${await pasted.textContent()})`)
+  await pasted.locator('.thumb').click()
+  const lightbox = page.locator('.lightbox')
+  check(!!(await until(async () => (await lightbox.locator('img').count()) === 1)), 'and a click shows it full size')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => (await lightbox.count()) === 0)), 'until Escape')
   check((await conv.locator('.ev-tool[data-tool="read"]').count()) === 0, 'its calls folded in it')
   await run.locator('button').first().click()
   const runCalls = run.locator('.ev-run-calls > .ev-tool')

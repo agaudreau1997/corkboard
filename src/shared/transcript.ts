@@ -66,9 +66,12 @@ export type ToolEvent = Base & {
 
 export type TranscriptEvent =
   /** The session's first prompt (the tackle or discuss prompt): folded to its first line. */
-  | (Base & { t: 'prompt'; text: string; full: string })
-  /** Something the person said later, a slash command (`/compact`), or a shell line (`! ls`). */
-  | (Base & { t: 'user'; text: string })
+  | (Base & { t: 'prompt'; text: string; full: string; images?: string[] })
+  /**
+   * Something the person said later, a slash command (`/compact`), or a shell line (`! ls`), with
+   * the images pasted into it as `data:` URLs.
+   */
+  | (Base & { t: 'user'; text: string; images?: string[] })
   /** The agent's prose, Markdown. */
   | (Base & { t: 'text'; text: string })
   | ToolEvent

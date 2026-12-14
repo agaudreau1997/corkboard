@@ -6,20 +6,25 @@
 // It is put on the page's body rather than inside the card modal, whose scrim contains its
 // layout (a container query) and would hold a fixed box to itself. Its keys are heard before the
 // window's own: Escape here closes the picture, not the card under it.
+//
+// The Conversation view opens it too, on the images pasted into a message: those are `data:` URLs
+// of the transcript, shown as they are, with no board to find them in.
 
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { imageName, imageUrl } from '@shared/images'
 import { Icon } from './Icon'
 
-export function Lightbox({ boardPath, images, start, onClose }: { boardPath: string; images: string[]; start: number; onClose: () => void }) {
+export function Lightbox({ boardPath, images, start, onClose }: { boardPath?: string; images: string[]; start: number; onClose: () => void }) {
   const [at, setAt] = useState(start)
   const [missing, setMissing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const count = images.length
   const index = Math.min(Math.max(at, 0), count - 1)
   const src = images[index]
-  const url = src ? imageUrl(boardPath, src) : undefined
+  const inline = !!src?.startsWith('data:')
+  const url = !src ? undefined : inline ? src : boardPath ? imageUrl(boardPath, src) : undefined
+  const name = inline ? `Image ${index + 1}` : imageName(src ?? '')
   const step = (by: number) => count > 1 && setAt(i => (i + by + count) % count)
 
   useEffect(() => setMissing(false), [url])
@@ -61,8 +66,8 @@ export function Lightbox({ boardPath, images, start, onClose }: { boardPath: str
       }}
     >
       <div className="lb-bar">
-        <span className="lb-name" title={src}>
-          {imageName(src)}
+        <span className="lb-name" title={inline ? undefined : src}>
+          {name}
         </span>
         <span className="lb-count">
           {index + 1} of {count}
@@ -73,10 +78,10 @@ export function Lightbox({ boardPath, images, start, onClose }: { boardPath: str
       </div>
       <div className="lb-stage">
         {url && !missing ? (
-          <img key={url} src={url} alt={imageName(src)} onError={() => setMissing(true)} />
+          <img key={url} src={url} alt={name} onError={() => setMissing(true)} />
         ) : (
           <p className="lb-missing">
-            Image not here yet: <code>{src}</code>
+            Image not here yet: <code>{inline ? name : src}</code>
           </p>
         )}
       </div>

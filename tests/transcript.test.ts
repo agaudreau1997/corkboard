@@ -210,6 +210,64 @@ describe("Claude Code's transcript", () => {
     expect(answered.t === 'tool' && answered.questions?.[0].options[2]).toEqual({ label: 'Blue', description: 'A neutral, classic blue button.' })
   })
 
+  it("shows the images pasted into a message, and pasted text out of Claude Code's tags", () => {
+    // The shape of a message with three pasted images and pasted text (2.1.332), the data cut short.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const image = (media_type: string, data = png) => ({ type: 'image', source: { type: 'base64', media_type, data } })
+    const prompt = { type: 'user', uuid: 'p', origin: { kind: 'human' }, message: { content: 'Tackle the card.' } }
+    const line = {
+      type: 'user',
+      uuid: 'u',
+      origin: { kind: 'human' },
+      imagePasteIds: [1, 2, 3],
+      message: {
+        content: [
+          { type: 'text', text: '[Image #1] [Image #2] [Image #3]\n\n<pasted_content id="d117">\n1. The icons stay.\n2. The models go.\n</pasted_content id="d117">\n' },
+          image('image/png'),
+          image('image/jpeg', '/9j/4AAQSkZJRgABAQAA'),
+          image('image/svg+xml', 'PHN2Zz48L3N2Zz4='),
+        ],
+      },
+    }
+    const said = eventsOf([JSON.stringify(prompt) + '\n' + JSON.stringify(line) + '\n'])[1]
+    // The SVG is left out (it can hold scripts): its name stays, as nothing shows in its place.
+    expect(shape(said)).toEqual({
+      t: 'user',
+      text: '[Image #3]\n\n1. The icons stay.\n2. The models go.',
+      images: [`data:image/png;base64,${png}`, 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAA'],
+    })
+  })
+
+  it('names an image where it was pasted in the words, and shows a message of images alone', () => {
+    const parser = claudeTranscriptParser()
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
+    const lines = [
+      { type: 'user', uuid: 'p', message: { content: 'Start.' } },
+      { type: 'user', uuid: 'a', message: { content: [{ type: 'text', text: 'Put it to the side like this: [Image #1]\nWith fewer columns.' }, image] } },
+      { type: 'user', uuid: 'b', message: { content: [{ type: 'text', text: '[Image #2]' }, image] } },
+      { type: 'user', uuid: 'c', message: { content: [image, { type: 'image', source: { type: 'url', url: 'https://example.com/x.png' } }] } },
+    ]
+    const events = parser.push(lines.map(l => JSON.stringify(l)).join('\n') + '\n').map(shape)
+    expect(events.slice(1)).toEqual([
+      { t: 'user', text: 'Put it to the side like this:\nWith fewer columns.', images: ['data:image/png;base64,iVBORw0KGgo='] },
+      { t: 'user', text: '', images: ['data:image/png;base64,iVBORw0KGgo='] },
+      { t: 'user', text: '', images: ['data:image/png;base64,iVBORw0KGgo='] },
+    ])
+  })
+
+  it('carries the images of the first prompt, and leaves a message with none as it was', () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/gif', data: 'R0lGODlh' } }
+    const lines = [
+      { type: 'user', uuid: 'p', message: { content: [{ type: 'text', text: 'Make it look like [Image #1]' }, image] } },
+      { type: 'user', uuid: 'q', message: { content: 'Keep [Image #4] as I typed it.' } },
+    ]
+    const events = eventsOf([lines.map(l => JSON.stringify(l)).join('\n') + '\n']).map(shape)
+    expect(events).toEqual([
+      { t: 'prompt', text: 'Make it look like', full: 'Make it look like', images: ['data:image/gif;base64,R0lGODlh'] },
+      { t: 'user', text: 'Keep [Image #4] as I typed it.' },
+    ])
+  })
+
   it('never throws on lines of shapes it does not know', () => {
     const parser = claudeTranscriptParser()
     const odd = [
