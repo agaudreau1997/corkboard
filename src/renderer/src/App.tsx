@@ -107,10 +107,8 @@ export function useBoardKeys(main: boolean) {
         actions.switchFront()
       } else if (main && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         // Search everywhere, and Ctrl+K again puts it away. A terminal keeps the key (a shell's
-        // kill to the end of the line), and a dialog keeps the window to itself. Only a terminal
-        // in sight: one put behind the board can keep the focus (macOS), and the key is the board's.
-        const terminal = (e.target as Element | null)?.closest?.('.session-view')
-        if (useStore.getState().modal || terminal?.checkVisibility()) return
+        // kill to the end of the line), and a dialog keeps the window to itself.
+        if (useStore.getState().modal || (e.target as Element | null)?.closest?.('.session-view')) return
         e.preventDefault()
         useStore.setState({ picker: null })
         actions.openSearch(!useStore.getState().searchOpen)

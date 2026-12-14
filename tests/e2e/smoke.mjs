@@ -5376,6 +5376,11 @@ try {
   await page.locator('.session-view').waitFor()
   const searchShell = await page.locator('.session-row.active').getAttribute('data-session')
   await toBoards()
+  const focusAfter = await page.evaluate(() => {
+    const el = document.activeElement
+    return el?.closest('.session-view') ? `${el.tagName}.${el.className} in the session view` : (el?.tagName ?? 'none')
+  })
+  check(!focusAfter.includes('session view'), `back on the board, the terminal behind it has let go of the keyboard (${focusAfter})`)
   await page.keyboard.press('Control+K')
   // Its title, and its project's name to narrow them down.
   await searchFor(`shell ${WORK.project.split(' ')[0]}`)
