@@ -240,6 +240,9 @@ const app = await electron.launch({
     // The Conversation view's transcripts: a scratch folder, never this machine's own sessions.
     CORKBOARD_TRANSCRIPTS_DIR: path.join(scratch, 'transcripts'),
     CORKBOARD_UPDATES: '0',
+    // The window is offscreen, so never in front: every turn of a stand-in session would otherwise
+    // be a real desktop notification, for a session no one on this machine started.
+    CORKBOARD_NOTIFY_LOG: path.join(scratch, 'notices.txt'),
     ...gitIdentity,
   },
 })

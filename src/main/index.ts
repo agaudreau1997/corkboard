@@ -275,7 +275,9 @@ const notices = new Map<string, Notification>()
 /**
  * Shows the system's notification for an event that asks for one, while the window is not the one
  * in front (there, the tab's mark says it). Clicking it brings the window up on that tab.
- * CORKBOARD_NOTIFY_LOG writes it to that file instead, for the tests.
+ * CORKBOARD_NOTIFY_LOG writes it to that file instead, for the tests. An offscreen window
+ * (CORKBOARD_HIDDEN) is a test's too, so with no log it shows none: its sessions are stand-ins the
+ * person at this machine never started, and a notice would point them at a tab they cannot see.
  */
 function showDesktopNotice(event: TerminalEvent): void {
   const notice = desktopNotice(event)
@@ -287,7 +289,7 @@ function showDesktopNotice(event: TerminalEvent): void {
     appendFileSync(log, `${notice.title}\t${notice.body}\n`)
     return
   }
-  if (!Notification.isSupported()) return
+  if (HIDDEN || !Notification.isSupported()) return
   const shown = new Notification({ ...notice, icon: path.join(__dirname, '../../build/icon.png') })
   const forget = () => {
     if (notices.get(id) === shown) notices.delete(id)
