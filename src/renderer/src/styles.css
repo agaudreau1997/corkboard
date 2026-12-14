@@ -805,13 +805,12 @@ code,
 }
 
 /* The tab bar: a stack of rows, one per project with a session (its board's tab, then its
-   sessions'), then the other projects' tabs together on the last. The rows' first tabs share the
-   first column, so every row's sessions start at the same place; it takes what its widest tab
-   asks for, up to a share of the bar that leaves the sessions the rest. With more rows than
-   half the window holds, the bar scrolls rather than push the board out of it. */
+   sessions'), then the other projects' tabs together on the last. Each row's sessions follow its
+   own board's tab, however long another row's project name is. With more rows than half the
+   window holds, the bar scrolls rather than push the board out of it. */
 .tabbar {
-  display: grid;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   background: var(--bg-2);
   border-bottom: 1px solid var(--line);
   overflow: hidden auto;
@@ -820,10 +819,9 @@ code,
 }
 
 .tab-row {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  column-gap: 8px;
+  display: flex;
+  flex: none;
+  gap: 8px;
   padding: 6px 8px 0;
   min-width: 0;
   min-height: 37px;
@@ -833,15 +831,12 @@ code,
   border-top: 1px solid var(--line);
 }
 
-/* The last row, of the projects with no session: their tabs in a line across both columns. */
-.tab-row.projects {
-  display: flex;
-  gap: 8px;
-}
-
-/* A row's first button, its project's board: a long board title is cut short, not the sessions. */
+/* A row's first button, its project's board: as wide as its name asks, up to a share of the row
+   that leaves the sessions the rest; a longer board title is cut short, not the sessions. */
 .tab-head {
   display: flex;
+  flex: none;
+  max-width: 40%;
   min-width: 0;
 }
 
@@ -875,6 +870,7 @@ code,
 /* A row's sessions, its + and, on the last row, the count of those waiting. */
 .tab-row-tabs {
   display: flex;
+  flex: 1 1 auto;
   gap: 8px;
   min-width: 0;
 }

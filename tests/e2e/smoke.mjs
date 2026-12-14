@@ -4370,9 +4370,11 @@ try {
         (await page.locator('.tabbar .tab-row.projects').count()) === 0,
       "its session's tab is on that row and no other, and with every project on a row the bar has no last row of tabs",
     )
-    // The rows' first buttons share a column: both rows' sessions start at the same place.
-    const starts = await page.locator('.tabbar .tab-row .tab-strip').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().x)))
-    check(starts.length === 2 && starts[0] === starts[1], `the rows' sessions start in line, after the widest board tab (${starts.join(', ')})`)
+    // Each row's sessions follow its own board's tab, not the widest one of the bar.
+    const gaps = await page.locator('.tabbar .tab-row').evaluateAll(rows =>
+      rows.map(row => Math.round(row.querySelector('.tab-strip').getBoundingClientRect().x - row.querySelector('.tab-head .tab').getBoundingClientRect().right)),
+    )
+    check(gaps.length === 2 && gaps[0] === gaps[1] && gaps[0] <= 16, `each row's sessions start right after its board's tab (${gaps.join(', ')})`)
     await shot('33-rows-a-row-each')
     // The Side project's + opens a terminal in its own row, not in the project that was in front.
     await tabRow(mainProject).locator('.tab-head .tab').click()

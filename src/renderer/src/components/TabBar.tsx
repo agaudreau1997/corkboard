@@ -3,8 +3,8 @@
 // of its own: its board's tab first, then a tab per session of it, then **+**, a blank terminal in
 // its code folder. The sessions of no project (a shell opened from no board, `claude update`)
 // share a row under those. The projects with no session need no row: their tabs sit together on
-// the last one. The rows follow the side panel's order of projects (`sessionRows`), and their
-// first tabs share a column, so every row's sessions start at the same place.
+// the last one. The rows follow the side panel's order of projects (`sessionRows`); each row's
+// sessions start right after its own board's tab, not under a longer project name of another row.
 //
 // The tab that is lit fills the main area, a board or a session, and only one is: Ctrl+` goes
 // between the board and the session shown last (`activeTab`, `activeTerminal`). Every running
