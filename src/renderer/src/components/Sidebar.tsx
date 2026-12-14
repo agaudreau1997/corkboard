@@ -219,8 +219,8 @@ function ProjectRow({ project }: { project: ProjectNode }) {
         onClick={() => void actions.showProject(project.id)}
         onContextMenu={e => openContextMenu(e, projectMenu(project))}
       >
-        {drag.handle}
         <Twisty open={!folded} hidden={!hasSessions} onToggle={toggle} />
+        {drag.handle}
         <ProjectMark project={project} title={project.icon ? undefined : `Colours: ${project.theme?.name ?? 'custom'}`} />
         <span className="project-name">{project.name}</span>
         {away && (

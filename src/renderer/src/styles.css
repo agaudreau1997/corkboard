@@ -361,7 +361,7 @@ code,
   visibility: hidden;
 }
 
-/* The ⣿ a project or board row is dragged by, left of its arrow: shown on the row's hover, the
+/* The ⣿ a project or board row is dragged by, right of its arrow: shown on the row's hover, the
    only place a drag starts. */
 .drag-handle {
   flex: none;
@@ -3671,13 +3671,14 @@ select.quiet {
   background: color-mix(in srgb, var(--green) 22%, transparent);
 }
 
-/* A session in the side panel, under its project: its status, its agent and kind, its title. */
+/* A session in the side panel, under its project: its status, its agent and kind, its title,
+   indented to its project's mark, past the arrow and the handle, so it reads as inside it. */
 .session-row {
   display: flex;
   align-items: center;
   gap: 6px;
   height: 26px;
-  padding: 0 2px 0 30px;
+  padding: 0 2px 0 44px;
   border-radius: 6px;
   color: var(--text-2);
   cursor: pointer;
@@ -6459,7 +6460,7 @@ input.switch:checked::after {
 
 .empty-project {
   display: block;
-  padding: 4px 0 4px 30px;
+  padding: 4px 0 4px 44px;
   font-size: 12px;
 }
 
@@ -6706,7 +6707,7 @@ button.danger-fill:hover {
 }
 
 .guide-offer {
-  margin: 4px 4px 2px 30px;
+  margin: 4px 4px 2px 44px;
   padding: 6px 8px;
   border-radius: 6px;
   background: var(--bg-3);
