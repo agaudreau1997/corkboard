@@ -183,9 +183,11 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   const askingCall = asking ? events.find((e): e is ToolEvent => e.id === asking && e.t === 'tool') : undefined
   const ask = useAsk(info.id, askingCall)
   // A question the agent asks: its call, when the transcript has it (Claude Code's has none until
-  // it is answered), and the dialog on the screen, read while the agent is stopped.
+  // it is answered), and the dialog on the screen, read while the agent runs. Not only while it is
+  // stopped: a session whose companion mod reports its status (or an older mod) may still say
+  // working while the dialog is open, as the question opens no permission request.
   const questionCall = exited ? undefined : pendingQuestion(events)
-  const question = useQuestion(info.id, !exited && !transcript.ended && (status === 'waiting' || status === 'permission'))
+  const question = useQuestion(info.id, !exited && !transcript.ended && agentRuns(status))
   const running = !exited && !transcript.ended && agentRuns(status)
   // The transcript's latest event an error (a turn's end aside): its *Try again* asks the agent to
   // go on, once it is back at its prompt.
@@ -400,10 +402,9 @@ function useQuestion(id: string, watch: boolean): Question {
       clearTimeout(timer)
     }
   }, [id, watch])
-  // Read again now: a key goes only while the agent is stopped and the screen shows the same question.
+  // Read again now: a key goes only while the agent runs and the screen shows the same question.
   const send = (key: (now: QuestionMenu | undefined) => string | undefined) => {
-    const status = useStore.getState().terminalStatus[id]
-    if (!menu || (status !== 'waiting' && status !== 'permission')) return
+    if (!menu || !agentRuns(useStore.getState().terminalStatus[id])) return
     const k = key(readQuestionMenu(screenRows(id) ?? []))
     if (k) api.pty.write(id, k)
   }

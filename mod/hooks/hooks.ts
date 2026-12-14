@@ -27,7 +27,7 @@ import type { On } from '../src/engine'
 import { type BoardCards, guard, guardFiles, type GuardSession, isInside } from '../src/guard'
 import { paneRows } from '../src/pane'
 import { describeSession, envCommands, parseEnv, SESSION_TOOL, type SessionCards, sessionFromEnv, withCards } from '../src/session'
-import { asksPerson, dialogFor, type Reported, REPORT_TOOL, reportArgs, requestAnswered, turnStatus } from '../src/status'
+import { asksPerson, asksQuestion, dialogFor, type Reported, REPORT_TOOL, reportArgs, requestAnswered, turnStatus } from '../src/status'
 
 /** How often the cards are read again: the app may have moved or changed one meanwhile. */
 const REFRESH_MS = 8000
@@ -251,7 +251,8 @@ export function register(on: On): void {
   // it again.
   //
   // Every call then runs, and one that waited for the person to allow it hands the tab back to
-  // working once the last such dialog is answered.
+  // working once the last such dialog is answered. A question to the person (AskUserQuestion) says
+  // waiting while its dialog is open, and working again once it is answered.
   on('tool.call', async ($, e, next) => {
     const session = held
     const command = typeof e.command === 'string' ? e.command : ''
@@ -299,10 +300,20 @@ export function register(on: On): void {
         // A guard that cannot read the command does not stand in its way.
       }
     }
+    // A question to the person waits for them as its dialog is open, and the turn goes on after.
+    const question = asksQuestion(e)
+    if (question) {
+      try {
+        const report = reportArgs(sessionId, 'waiting', told)
+        if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
+      } catch {
+        // The question is asked all the same.
+      }
+    }
     const result = await next(e)
     try {
       asked.delete(String(e.tool_use_id))
-      if (asking.delete(String(e.tool_use_id)) && !asking.size) {
+      if ((asking.delete(String(e.tool_use_id)) || question) && !asking.size) {
         const report = reportArgs(sessionId, 'working', told)
         if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
       }

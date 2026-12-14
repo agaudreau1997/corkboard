@@ -34,7 +34,7 @@ import {
   segments,
 } from '../mod/src/guard'
 import { bodyLines, paneRows } from '../mod/src/pane'
-import { asksPerson, dialogFor, REPORTED as MOD_REPORTED, reportArgs, requestAnswered, turnStatus } from '../mod/src/status'
+import { asksPerson, asksQuestion, dialogFor, REPORTED as MOD_REPORTED, reportArgs, requestAnswered, turnStatus } from '../mod/src/status'
 import { REPORTED } from '../src/main/termstatus'
 import {
   CARDS_VAR,
@@ -259,6 +259,14 @@ describe("the session's status, told to the app", () => {
   it("leaves a subagent's turns out: they run inside the main loop's", () => {
     expect(turnStatus('start', { agentId: 'a1' })).toBeUndefined()
     expect(turnStatus('complete', { reason: 'error', agentId: 'a1' })).toBeUndefined()
+  })
+
+  // Its dialog opens no permission request: the tab said working until it was answered.
+  it("waits for the person while the main loop's question is asked", () => {
+    expect(asksQuestion({ tool: 'AskUserQuestion' })).toBe(true)
+    expect(asksQuestion({ tool: 'AskUserQuestion', agentId: 'a1' })).toBe(false)
+    expect(asksQuestion({ tool: 'Bash' })).toBe(false)
+    expect(asksQuestion({})).toBe(false)
   })
 
   it('notes an ask put to the person, on a real call, as one a dialog may open for', () => {

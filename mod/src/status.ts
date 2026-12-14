@@ -22,6 +22,16 @@ export function turnStatus(phase: 'start' | 'complete', e: { reason?: unknown; a
 }
 
 /**
+ * Whether a `tool.call` is the main loop asking the person a question (AskUserQuestion). Its
+ * dialog is drawn while the call runs, and opens no permission request, so without a report of its
+ * own the tab says working until the person has answered: no notification, and the app's
+ * Conversation view doesn't look for the question.
+ */
+export function asksQuestion(e: { tool?: unknown; agentId?: unknown }): boolean {
+  return e.tool === 'AskUserQuestion' && e.agentId === undefined
+}
+
+/**
  * Whether a `tool.check` verdict puts a real call to the mode's decider with a person behind it. A
  * query (no `tool_use_id`) opens nothing, and an ask nobody can answer is the mode's to settle.
  * Such an ask is not yet a dialog: in auto mode the classifier settles most of them unseen, so the
