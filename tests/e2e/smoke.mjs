@@ -2283,7 +2283,7 @@ try {
     check(ends.view <= ends.bar + 0.5 && ends.bar < ends.window, `the ${view.toLowerCase()} ends above it too (${JSON.stringify(ends)})`)
   }
   await page.locator('.segmented').getByRole('tab', { name: 'Board' }).click()
-  await page.locator('.column[data-list="done"] .card').first().click({ modifiers: ['Control'] })
+  await page.locator('.column[data-list="done"] .card').first().click({ modifiers: ['ControlOrMeta'] })
   await page.locator('.selection-bar').waitFor()
   const selEnd = await boardEnds(page)
   check(selEnd.selection <= selEnd.bar && selEnd.selection > 0, `and the selection bar floats above it (${JSON.stringify(selEnd)})`)
@@ -2344,6 +2344,7 @@ try {
   check(existsSync(path.join(codeRepo, 'notes.txt')), 'the uncommitted file coming along')
   await repoPanel.locator('.repo-branch').click()
   await branchPicker.locator('input').fill('mai')
+  await until(async () => ((await branchPicker.locator('.search-result').first().textContent().catch(() => '')) ?? '').startsWith('main'))
   await page.keyboard.press('Enter')
   check(!!(await until(async () => (await repoPanel.locator('.repo-branch').textContent()) === 'main')) && branchNow() === 'main', 'typing part of a name and Enter switches back to main')
   // A commit with a file in it, not pushed yet: the code repo's others are empty.
@@ -2835,11 +2836,18 @@ try {
   await bodySelect(0)
   const bodyMenu = await editMenuOn(page.locator('.card-modal .body-input .cm-content'))
   check(['Cut', 'Copy', 'Paste', 'Select all'].every(l => bodyMenu?.includes(l)), `a right-click in the description offers the edit menu (${JSON.stringify(bodyMenu)})`)
-  await bodySelect(0)
+  // The right-click put the page's selection where it clicked, and the editor can read it in after
+  // a selection set at once: set it until it stays at the top.
+  await until(async () => {
+    await bodySelect(0)
+    await sleep(50)
+    return bodyInput.evaluate(el => el.cmView.state.selection.main.head === 0)
+  })
   await imageEvent('.card-modal .body-input .cm-content', 'paste', false)
   const pastedImage = await until(() => imageLinks()[0])
   check(new RegExp(`^${openId}/[0-9a-f]{16}\\.png$`).test(pastedImage ?? ''), `a pasted image is written into the description at the cursor: ${pastedImage}`)
-  check(!!pastedImage && (await bodyText()).startsWith(`![](${pastedImage})\n`), 'at the top, where the cursor was, on a line of its own')
+  const pastedBody = await bodyText()
+  check(!!pastedImage && pastedBody.startsWith(`![](${pastedImage})\n`), `at the top, where the cursor was, on a line of its own (${JSON.stringify(pastedBody.slice(0, 120))})`)
   check(!!pastedImage && existsSync(path.join(root, MAIN.path, 'cards', pastedImage)), `and saved beside the card, in cards/${openId}/`)
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
   const bigSize = await imageEvent('.card-modal .markdown', 'drop', true)
@@ -3054,7 +3062,13 @@ try {
     const t = (await page.locator('.xterm-host:visible .xterm-rows').textContent()) ?? ''
     return t.includes('FAKE CLAUDE') ? t : ''
   }, 15000)
-  check(trustText.includes('prompt=none') && trustText.replace(/\s/g, '').includes(root.replace(/\s/g, '')), `running a bare claude in it (${trustText.trim().slice(0, 200)})`)
+  // The terminal shows the folder in long names; a Windows runner's temp folder is an 8.3 short
+  // name (RUNNER~1), which only the native realpath expands, and Windows paths ignore case.
+  const fold = s => (process.platform === 'win32' ? s.toLowerCase() : s).replace(/\s/g, '')
+  check(
+    trustText.includes('prompt=none') && fold(trustText).includes(fold(realpathSync.native(root))),
+    `running a bare claude in it (${trustText.trim().slice(0, 200)})`,
+  )
   check(sessionCalls().length === 0, 'and starts no session')
   await until(async () => (await trustTab.getAttribute('class'))?.includes('exited'))
   await trustTab.click({ button: 'middle' })
@@ -4707,7 +4721,11 @@ try {
     `${SPARE.title}'s folder moved under ${MAIN.title}'s (${spareInside})`,
   )
   check(cardFiles(path.join(root, spareInside, 'cards')).length === SPARE.files, `with its ${SPARE.files} cards`)
-  check(JSON.stringify(mainChildren().at(-1)) === JSON.stringify({ board: SPARE.path }), `at the end of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`)
+  // The parent's board.json is written after the folder is renamed, which is slow on Windows.
+  check(
+    !!(await until(() => JSON.stringify(mainChildren().at(-1)) === JSON.stringify({ board: SPARE.path }))),
+    `at the end of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`,
+  )
   check(
     !!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === `${mainProject}:${spareInside}`)),
     'its tab follows it to its new key',
@@ -4739,7 +4757,7 @@ try {
     await until(() => existsSync(path.join(root, SPARE.path, 'board.json')) && !existsSync(path.join(root, spareInside))),
     'Move out to the top level takes it back to the top of the repo',
   )
-  check(!mainChildren().some(e => e.board === SPARE.path), `and out of ${MAIN.title}'s flow`)
+  check(!!(await until(() => !mainChildren().some(e => e.board === SPARE.path))), `and out of ${MAIN.title}'s flow (${JSON.stringify(mainChildren())})`)
   check(!!(await until(async () => (await page.locator('.tab.active').getAttribute('title')) === spareKey)), 'its tab back on its first key')
   check((await page.locator('.column.collapsed[data-list="wants"]').count()) === 1, 'the collapsed list still collapsed')
   await page.locator('.column.collapsed[data-list="wants"]').click()

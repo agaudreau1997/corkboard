@@ -41,7 +41,10 @@ function Picker({ path, repo }: { path: string; repo: string }) {
   const current = branches?.list.find(b => b.current)
   const typed = query.trim()
   const options = useMemo<Option[]>(() => {
-    const all = branches?.list ?? []
+    // Nothing until the branches are read: else a name typed quickly, and Enter, would make a
+    // branch where one by that name (or close to it) was there to switch to.
+    if (!branches) return []
+    const all = branches.list
     const q = typed.toLowerCase()
     const found: Option[] = all.filter(b => b.name.toLowerCase().includes(q)).map(branch => ({ kind: 'branch', branch }))
     if (!typed || all.some(b => !b.remote && b.name === typed)) return found

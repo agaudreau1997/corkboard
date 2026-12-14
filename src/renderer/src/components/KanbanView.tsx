@@ -757,8 +757,12 @@ function BoardScrollbar({ scroller }: { scroller: RefObject<HTMLDivElement | nul
     const board = scroller.current
     if (!board || !bar.current || !span.current) return
     span.current.style.width = `${board.scrollWidth}px`
+    const wasHidden = bar.current.hidden
     bar.current.hidden = board.scrollWidth <= board.clientWidth
-    bar.current.scrollLeft = board.scrollLeft
+    // Only when it appears: a scroll of the bar sets the board's in its scroll event, a frame
+    // later, and a render between the two would put the bar back where the board still was. The
+    // board's own scrolls reach the bar through `follow`.
+    if (wasHidden && !bar.current.hidden) bar.current.scrollLeft = board.scrollLeft
   }
   // Lists are added, collapsed and moved in a render of the board, so measure after each one.
   useLayoutEffect(measure)
