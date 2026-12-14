@@ -1069,7 +1069,7 @@ async function checkChangesView(cardId) {
     await page.keyboard.type('four')
     check(!!(await until(async () => ((await diff.locator('.ch-diff-hint').textContent()) ?? '').includes('Not saved'))), 'an edit there is not saved yet, and says so')
     await shot('07g-changes-diff')
-    await page.keyboard.press('Control+s')
+    await page.keyboard.press('ControlOrMeta+s')
     check(!!(await until(() => readFileSync(path.join(codeRepo, 'drill.txt'), 'utf8') === 'one\nTWO\nthree\nfour')), `Ctrl+S there saves the file (${JSON.stringify(readFileSync(path.join(codeRepo, 'drill.txt'), 'utf8'))})`)
     check(!!(await until(async () => (await side('modified')) === 'oneTWOthreefour' && (await fileRow('drill.txt').locator('.ch-nums').textContent()) === '+2 −1')), 'and the view follows: its diff and its count')
     writeFileSync(path.join(codeRepo, 'drill.txt'), 'one\nTWO\nthree\n')
@@ -1137,7 +1137,7 @@ async function checkFilesView(tackleBar) {
     await page.keyboard.press('Control+End')
     await page.keyboard.type('tyres: 4')
     check(!!(await until(() => page.locator('.session-view .files-tab.on.unsaved').count().then(n => n === 1))), 'an edit marks the file as not saved')
-    await page.keyboard.press('Control+s')
+    await page.keyboard.press('ControlOrMeta+s')
     check(
       !!(await until(async () => readFileSync(file, 'utf8') === 'wheels: 6\ntyres: 4' && (await page.locator('.session-view .files-tab.unsaved').count()) === 0)),
       `Ctrl+S saves it to disk, and the mark goes (${JSON.stringify(readFileSync(file, 'utf8'))})`,
@@ -5675,6 +5675,9 @@ try {
   failures++
   await shot('99-failure').catch(() => {})
 } finally {
+  // A failure can leave a file unsaved, and the quit would then wait on a native question no one
+  // is there to answer, until CI's timeout: it is answered with Quit without saving.
+  await app.evaluate(({ dialog }) => (dialog.showMessageBoxSync = () => 0)).catch(() => {})
   await app.close()
 }
 if (quitCard) {
@@ -5729,6 +5732,7 @@ if (rememberedOrder) {
     failures++
     await pageAgain.screenshot({ path: path.join(shots, '99-restart-failure.png') }).catch(() => {})
   } finally {
+    await again.evaluate(({ dialog }) => (dialog.showMessageBoxSync = () => 0)).catch(() => {})
     await again.close()
   }
 }
