@@ -14,9 +14,9 @@
 // The tab that is lit fills the main area, a board, a Files tab or a session, and only one is: Ctrl+` goes
 // between the board and the session shown last (`activeTab`, `activeTerminal`). Every running
 // session has a tab, in the order opened unless dragged along its row; closing one hides it while a
-// program runs in it (the side panel brings it back), and ends an idle shell (`closeTabAction`). At
-// the end of the last row, *n waiting for you* counts the sessions waiting for the person and shows
-// the next one. A tab dragged out onto the main area moves its project, or its session, into a
+// program runs in it (the side panel brings it back), and ends an idle shell (`closeTabAction`); a
+// middle click ends the session, asking first (`requestCloseTerminal`). At the end of the last row,
+// *n waiting for you* counts the sessions waiting for the person and shows the next one. A tab dragged out onto the main area moves its project, or its session, into a
 // window of its own; a session's tab leaves the bar until that window closes, and a project's
 // board is then a click on its row's first button away (or on its row in the side panel).
 //
@@ -199,14 +199,14 @@ function SessionTab({ info, active }: { info: PtyInfo; active: boolean }) {
       data-session={info.id}
       title={[nameTooltip(info.title, info.cardIds), kind?.label, state.label].filter(Boolean).join('\n')}
       onClick={() => actions.showSession(info.id)}
-      // A middle click closes it, as the × does. Otherwise the press would start autoscroll, and
-      // the release on Linux would paste the selection.
+      // A middle click ends the session, asking first (the × only hides a running one). Otherwise
+      // the press would start autoscroll, and the release on Linux would paste the selection.
       onMouseDown={e => e.button === 1 && e.preventDefault()}
       onMouseUp={e => e.button === 1 && e.preventDefault()}
       onAuxClick={e => {
         if (e.button !== 1) return
         e.preventDefault()
-        void actions.closeSessionTab(info.id)
+        void actions.requestCloseTerminal(info.id, true)
       }}
       onContextMenu={e => openContextMenu(e, menu)}
     >

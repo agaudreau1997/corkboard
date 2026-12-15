@@ -4269,6 +4269,20 @@ try {
     check(!!(await until(() => strip.evaluate(el => el.scrollLeft > 0))), `the wheel over a row with more tabs than fit scrolls it sideways (${await strip.evaluate(el => el.scrollLeft)})`)
     await strip.evaluate(el => (el.style.maxWidth = ''))
 
+    // A middle click on a tab ends its session, asking first even when nothing runs in it.
+    await mainRow.locator('.agent-new').click()
+    const shellC = await until(async () => ![shellA, shellB].includes(await frontTab()) && (await frontTab()))
+    await sleep(1500)
+    await tabOf(shellC).click({ button: 'middle' })
+    const endIdle = appDialogs().getByRole('button', { name: 'Close terminal' })
+    check(!!(await until(async () => (await endIdle.count()) === 1, 5000)), "a middle click on an idle shell's tab asks before ending it")
+    await endIdle.click()
+    check(
+      !!(await until(async () => (await rowOf(shellC).count()) === 0 && (await tabOf(shellC).count()) === 0)),
+      'and once confirmed, the session ends: its tab and its row go',
+    )
+    check((await frontTab()) === shellB, 'and the tab beside it comes to the front')
+
     // Closing an idle shell's tab ends it.
     await sleep(1500)
     await tabOf(shellB).locator('.tab-close').click()
@@ -4291,9 +4305,17 @@ try {
       check((await rowOf(shellA).getAttribute('class')).includes('tabless'), 'its row says its tab is closed')
       await rowOf(shellA).click()
       check(!!(await until(async () => (await tabOf(shellA).count()) === 1 && (await frontTab()) === shellA)), 'a click on its row brings its tab back, in front')
-      // A middle click on the tab does what its × does.
+      // A middle click on the tab ends the session, asking first; cancelled, it runs on, its tab in the bar.
       await tabOf(shellA).click({ button: 'middle' })
-      check(!!(await until(async () => (await tabOf(shellA).count()) === 0)) && (await rowOf(shellA).count()) === 1, 'a middle click on the tab hides it the same way')
+      const endFromTab = appDialogs().getByRole('button', { name: 'Close terminal' })
+      check(!!(await until(async () => (await endFromTab.count()) === 1, 5000)), 'a middle click on a tab asks before ending its session')
+      await appDialogs().getByRole('button', { name: 'Cancel' }).click()
+      check(
+        !!(await until(async () => (await appDialogs().count()) === 0)) && (await tabOf(shellA).count()) === 1 && (await rowOf(shellA).count()) === 1,
+        'and cancelled, the session runs on, its tab still in the bar',
+      )
+      await tabOf(shellA).locator('.tab-close').click()
+      await until(async () => (await tabOf(shellA).count()) === 0)
       // A middle click on its row in the side panel ends it, asking first while the command runs.
       await rowOf(shellA).click({ button: 'middle' })
       const endIt = appDialogs().getByRole('button', { name: 'Close terminal' })

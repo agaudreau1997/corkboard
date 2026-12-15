@@ -925,7 +925,7 @@ export const actions = {
   },
 
   /**
-   * A session's tab closed (its ×, a middle click): it hides while a program runs in it, which runs
+   * A session's tab closed (its ×): it hides while a program runs in it, which runs
    * on in the side panel; an idle shell, or one that ended, is ended.
    */
   async closeSessionTab(id: string) {
@@ -1588,8 +1588,13 @@ export const actions = {
     await api.pty.create({ title: 'shell', boardPath })
   },
 
-  /** Closes a terminal from its tab, asking first when closing would stop something running in it. */
-  async requestCloseTerminal(id: string) {
+  /**
+   * Ends a session on request (its menu, a middle click on its row or its tab), asking first when
+   * that would stop something running in it; with `always`, asking first whatever runs in it, short
+   * of a session that already ended. A middle click on a tab asks always: it lands on the bar by
+   * slip more easily than a menu item does, and the × beside it only hides a running session.
+   */
+  async requestCloseTerminal(id: string, always = false) {
     const s = get()
     const title = s.terminals.find(t => t.id === id)?.title ?? 'terminal'
     let busy: string | null = null
@@ -1602,6 +1607,7 @@ export const actions = {
         if (running) busy = `${running} is still running in it. Closing stops it.`
       }
     }
+    if (always && !busy && s.exited[id] === undefined) busy = 'The session ends, and its tab and its row in the side panel go.'
     if (busy && !(await actions.confirm(`Close “${title}”?`, busy, 'Close terminal'))) return
     for (const check of endingChecks) if (!(await check(id))) return
     actions.closeTerminal(id)
