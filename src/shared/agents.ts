@@ -122,6 +122,12 @@ export type AgentDefinition = {
    * images from the rich view.
    */
   imagePaste?: (text: string, paths: string[]) => string
+  /**
+   * Its TUI hands the messages queued during a turn back to its box when the turn is interrupted
+   * (Esc), so an Esc, then an Enter once the transcript says the queue was emptied, sends them at
+   * once. None: a queued message waits for the agent's next step.
+   */
+  sendQueuedNow?: boolean
 }
 
 /**
@@ -187,6 +193,9 @@ export const CLAUDE_CODE: AgentDefinition = {
   // as an image of the message. A path pasted on its own, then the text, comes out the same, but
   // an Enter in the same write as the paste is lost while it reads the files (`Pasting…`).
   imagePaste: (text, paths) => pasteText([text, ...paths].filter(Boolean).join('\n')),
+  // Claude Code (2.1.332) writes a `popAll` queue operation on an Esc mid-turn, the queued texts
+  // back in its box, joined by line ends, for the next Enter.
+  sendQueuedNow: true,
 }
 
 /** Each folder as its own `--add-dir`, for a CLI whose flag takes one folder and repeats. */
