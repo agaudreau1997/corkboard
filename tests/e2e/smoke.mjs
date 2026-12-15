@@ -648,6 +648,46 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
       `once answered, its line says each question and its answer (${(await askedLine.locator('.ev-head').allTextContents()).join('|')})`,
     )
     check(keys() === '22\x1b[C', 'and nothing more was sent')
+
+    // A permission dialog with no call in the transcript to show it on (Claude Code 2.1.332 writes
+    // a call only once it runs), while the session still says working (CORK-270): the screen alone
+    // says the agent waits, as a card at the end of the column, its choices as buttons.
+    writeFileSync(
+      ptyScreen,
+      [
+        '─'.repeat(60),
+        ' Edit file',
+        ' ../memory/notes.md',
+        ' This will modify notes.md (outside working directory) via a symlink',
+        '',
+        ' Do you want to make this edit to notes.md?',
+        ' ❯ 1. Yes',
+        '   2. No',
+        '',
+        ' Esc to cancel · Tab to amend',
+      ].join('\n'),
+    )
+    const screenAsk = conv.locator('.ev-tool[data-tool="permission"]')
+    const screenOptions = screenAsk.locator('.ev-asking .opts button')
+    check(
+      !!(await until(
+        async () =>
+          (await screenAsk.locator('.ev-head .tt').textContent()) === 'Edit file' &&
+          (await screenAsk.locator('.ev-head .tm').textContent()) === '../memory/notes.md' &&
+          (await screenOptions.allTextContents()).join('|') === 'Yes|No',
+      )),
+      `a dialog the transcript has no call for is a card of its own, its options as buttons (${(await screenOptions.allTextContents()).join('|')})`,
+    )
+    check((await conv.locator('.ev-work').count()) === 0, 'and the column does not say Working meanwhile')
+    check(
+      ((await page.locator('.composer .who').textContent()) ?? '').includes('asks for a permission'),
+      `nor does the composer (${await page.locator('.composer .who').textContent()})`,
+    )
+    await screenAsk.getByRole('button', { name: 'Yes', exact: true }).click()
+    check(!!(await until(() => keys() === '22\x1b[C1')), `Yes sends the menu's key for it (${JSON.stringify(keys())})`)
+    check(!!(await until(async () => (await screenOptions.count()) === 0)), 'and the buttons go once it is answered')
+    writeFileSync(ptyScreen, '')
+    check(!!(await until(async () => (await screenAsk.count()) === 0)), 'the card goes with the dialog')
     await mcpTool(mcpUrl, mcpToken, 'report_status', { session: sessionId, status: 'permission' })
     const keysSoFar = ptyInput()
     // Another call asks, under a menu that can't be read for sure (the folder trust question has no

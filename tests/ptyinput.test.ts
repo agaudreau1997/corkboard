@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { answerKey, askEvidence, nextQuestionKey, pasteInput, questionKey, readAskMenu, readClaudeSuggestion, readQuestionMenu } from '../src/shared/ptyinput'
+import { answerKey, askEvidence, nextQuestionKey, pasteInput, questionKey, readAskMenu, readClaudeSuggestion, readQuestionMenu, sameAsk } from '../src/shared/ptyinput'
 
 const screen = (name: string) => readFileSync(path.join(__dirname, 'fixtures', name), 'utf8').split('\n')
 
@@ -89,6 +89,30 @@ describe('askEvidence', () => {
     expect(askEvidence({ kind: 'bash', name: 'Bash', title: 'x'.repeat(60) })).toBe('x'.repeat(40))
     expect(askEvidence({ kind: 'edit', name: 'Edit', title: '/repo/src/a.ts' })).toBe('a.ts')
     expect(askEvidence({ kind: 'mcp', name: 'mcp__corkboard__move_card', title: 'corkboard · move_card X-1' })).toBeUndefined()
+  })
+})
+
+// Claude Code (2.1.332) writes a call to its transcript only once it runs, so while its dialog is
+// open the Conversation view knows the call from the screen alone, by the dialog's head.
+describe("a permission dialog's head", () => {
+  it('names the kind of call and what it is about, without the advice under it', () => {
+    expect(readAskMenu(screen('claude-ask-bash.txt'))?.head).toEqual(['Bash command', 'Create capture-dir-205 directory'])
+    expect(readAskMenu(screen('claude-ask-write.txt'))?.head).toEqual(['Create file', 'hello.txt'])
+  })
+
+  it('is left out when the top edge of the dialog is not on the screen', () => {
+    const rows = screen('claude-ask-write.txt')
+    const below = rows.slice(rows.findIndex(r => r.startsWith(' Create file')))
+    expect(readAskMenu(below)?.head).toBeUndefined()
+    expect(readAskMenu(below)?.question).toBe('Do you want to create hello.txt?')
+  })
+
+  it('tells the same dialog read twice from another one, wherever the pointer is', () => {
+    const bash = readAskMenu(screen('claude-ask-bash.txt'))
+    expect(sameAsk(bash, readAskMenu(screen('claude-ask-bash-moved.txt')))).toBe(true)
+    expect(sameAsk(bash, readAskMenu(screen('claude-ask-write.txt')))).toBe(false)
+    expect(sameAsk(bash, { ...bash!, head: ['Bash command', 'Remove capture-dir-205 directory'] })).toBe(false)
+    expect(sameAsk(bash, undefined)).toBe(false)
   })
 })
 

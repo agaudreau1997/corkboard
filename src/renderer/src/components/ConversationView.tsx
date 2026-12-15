@@ -65,6 +65,7 @@ import {
   type QuestionOption,
   readAskMenu,
   readQuestionMenu,
+  sameAsk,
 } from '@shared/ptyinput'
 import { modeName, modelLine } from '@shared/sessionsettings'
 import { EventLog, type QueuedMessage, type SessionSettings, type Subagent, type ToolEvent, type TranscriptEvent, type TranscriptUpdate } from '@shared/transcript'
@@ -190,6 +191,9 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   const questionCall = exited ? undefined : pendingQuestion(events)
   const question = useQuestion(info.id, !exited && !transcript.ended && agentRuns(status))
   const running = !exited && !transcript.ended && agentRuns(status)
+  // A permission dialog on the screen with no call of the transcript to show it on.
+  const screenAsk = useScreenAsk(info.id, running && !askingCall)
+  const shownStatus = screenAsk.menu ? 'permission' : status
   // The transcript's latest event an error (a turn's end aside): its *Try again* asks the agent to
   // go on, once it is back at its prompt.
   const last = events.findLast(e => e.t !== 'turn')
@@ -207,7 +211,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   if (transcript.loaded && (!since.current || (status === 'working') !== since.current.working)) {
     since.current = { working: status === 'working', id: lastId }
   }
-  const working = !exited && !transcript.ended && !!since.current && turnRunning(events, status, since.current.id)
+  const working = !exited && !transcript.ended && !!since.current && !screenAsk.menu && turnRunning(events, status, since.current.id)
 
   // *Send now* on the queue: the agent interrupted, its TUI takes the queue back into its box, and
   // an Enter sends it, once the transcript says the queue was emptied.
@@ -215,7 +219,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   const queuedNow = useRef(0)
   queuedNow.current = transcript.queued?.length ?? 0
   const [sending, setSending] = useState(false)
-  const sendsNow = !!agent.sendQueuedNow && !exited && !transcript.ended && status === 'working' && !sending
+  const sendsNow = !!agent.sendQueuedNow && !exited && !transcript.ended && shownStatus === 'working' && !sending
   const sendNow = () => {
     // A dialog would take the Esc as its Cancel, and the Enter as its answer.
     if (dialogOnScreen(info.id)) return onTerminal()
@@ -319,6 +323,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
               <QuestionCard question={question} onTerminal={onTerminal} />
             </div>
           )}
+          {screenAsk.menu && <ScreenAsk ask={screenAsk} onTerminal={onTerminal} />}
           {!exited &&
             !transcript.ended &&
             transcript.queued?.map((message, i, all) => (
@@ -348,7 +353,7 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
           {transcript.ended && <div className="ev-note conv-ended">The session ended: this is the whole conversation</div>}
         </div>
       </div>
-      <Composer info={info} status={status} ended={exited || transcript.ended} settings={transcript.settings} onTerminal={onTerminal} />
+      <Composer info={info} status={shownStatus} ended={exited || transcript.ended} settings={transcript.settings} onTerminal={onTerminal} />
     </div>
   )
 }
@@ -397,6 +402,51 @@ function useAsk(id: string, call: ToolEvent | undefined): Ask {
     setAnswered(call.id)
   }
   return { menu: call && answered !== call.id ? menu : undefined, answer }
+}
+
+/**
+ * A permission menu on the terminal's screen that no call of the transcript is known to ask (read
+ * while `watch` holds), and how to answer it. Claude Code (2.1.332) writes a call to its transcript
+ * only once it runs, so while its dialog is open the transcript has nothing pending to hang the ask
+ * on; and the tab's status may not say so either (a session whose mod missed the dialog says
+ * working, one read from its titles waiting). The screen alone then says the agent waits for an
+ * answer, as it does for a question. A click reads the screen again and sends the digit only while
+ * the same dialog (its head, question and options) still shows there.
+ */
+function useScreenAsk(id: string, watch: boolean): Ask {
+  const [menu, setMenu] = useState<AskMenu>()
+  // The menu answered from here: its buttons go at once, before the screen catches up.
+  const [answered, setAnswered] = useState<AskMenu>()
+  useEffect(() => {
+    setMenu(undefined)
+    if (!watch) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const read = () => {
+      timer = undefined
+      const rows = screenRows(id)
+      const next = rows && readAskMenu(rows)
+      setMenu(now => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
+      if (!next) setAnswered(undefined)
+    }
+    read()
+    const off = onScreen(id, () => {
+      if (!timer) timer = setTimeout(read, 60)
+    })
+    return () => {
+      off()
+      clearTimeout(timer)
+    }
+  }, [id, watch])
+  const answer = (option: AskOption) => {
+    if (!menu || !agentRuns(useStore.getState().terminalStatus[id])) return
+    const now = readAskMenu(screenRows(id) ?? [])
+    const key = sameAsk(now, menu) ? answerKey(now, option) : undefined
+    if (!key) return
+    api.pty.write(id, key)
+    setAnswered(menu)
+  }
+  const shown = watch && menu && !sameAsk(answered, menu) ? menu : undefined
+  return { menu: shown, answer }
 }
 
 /** Whether the session's screen ends with a dialog that would take what is typed as its answer. */
@@ -970,6 +1020,39 @@ function Tool({ tool, open, onToggle, asking, ask, onTerminal }: ToolProps) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * A permission dialog read off the screen alone (`useScreenAsk`): what it asks about, as the dialog
+ * heads it, and its choices as buttons.
+ */
+function ScreenAsk({ ask, onTerminal }: { ask: Ask; onTerminal: () => void }) {
+  const menu = ask.menu!
+  const [kind, subject] = menu.head ?? []
+  return (
+    <div className="ev-tool asking" data-tool="permission">
+      <div className="ev-head">
+        <span className="tt">{kind ?? menu.question}</span>
+        {subject && <span className="tm">{subject}</span>}
+      </div>
+      <div className="ev-asking">
+        <div className="h">
+          <i className="term-status permission" aria-hidden />
+          {kind ? `${menu.question} ` : ''}Waiting for your answer.{' '}
+          <button className="link" onClick={onTerminal}>
+            Answer in the terminal
+          </button>
+        </div>
+        <div className="opts" role="group" aria-label={menu.question}>
+          {menu.options.map(o => (
+            <button key={o.key} className={o.key === '1' ? 'primary' : ''} title={`${o.key}. ${o.label}`} onClick={() => ask.answer(o)}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }

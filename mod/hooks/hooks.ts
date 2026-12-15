@@ -27,7 +27,17 @@ import type { On } from '../src/engine'
 import { type BoardCards, guard, guardFiles, type GuardSession, isInside } from '../src/guard'
 import { paneRows } from '../src/pane'
 import { describeSession, envCommands, parseEnv, SESSION_TOOL, type SessionCards, sessionFromEnv, withCards } from '../src/session'
-import { asksPerson, asksQuestion, dialogFor, type Reported, REPORT_TOOL, reportArgs, requestAnswered, turnStatus } from '../src/status'
+import {
+  asksPerson,
+  asksQuestion,
+  dialogFor,
+  notifiesPermission,
+  type Reported,
+  REPORT_TOOL,
+  reportArgs,
+  requestAnswered,
+  turnStatus,
+} from '../src/status'
 
 /** How often the cards are read again: the app may have moved or changed one meanwhile. */
 const REFRESH_MS = 8000
@@ -46,6 +56,8 @@ let told: Reported | undefined
 const asked = new Map<string, string>()
 /** The ones of them a dialog is open for, waiting for the person to allow them. */
 const asking = new Set<string>()
+/** A permission dialog is open that only its notification told of, with no call to end it. */
+let prompted = false
 
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
@@ -143,6 +155,7 @@ export function register(on: On): void {
     try {
       asked.clear()
       asking.clear()
+      prompted = false
       const report = reportArgs(sessionId, turnStatus('complete', e), told)
       if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
       if (sessionId && held && e.agentId === undefined) {
@@ -181,6 +194,23 @@ export function register(on: On): void {
       // The dialog opens all the same.
     }
     return answer
+  })
+
+  // The notification Claude Code sends once a permission dialog is open. Most often the request
+  // above has told the tab already; this catches a dialog it didn't (none fired, or it matched no
+  // asked call), which the tab would otherwise show as working until the person answered it.
+  on('classic.Notification', async ($, e, next) => {
+    const result = await next(e)
+    try {
+      if (notifiesPermission(e) && told !== 'permission') {
+        if (!asking.size) prompted = true
+        const report = reportArgs(sessionId, 'permission', told)
+        if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
+      }
+    } catch {
+      // The dialog waits all the same.
+    }
+    return result
   })
 
   on('session.end', async ($, e, next) => {
@@ -313,7 +343,11 @@ export function register(on: On): void {
     const result = await next(e)
     try {
       asked.delete(String(e.tool_use_id))
-      if ((asking.delete(String(e.tool_use_id)) || question) && !asking.size) {
+      // A dialog only its notification told of has no call id: the next call to end is taken as
+      // the one it asked about.
+      const ended = asking.delete(String(e.tool_use_id)) || question || prompted
+      if (ended && !asking.size) {
+        prompted = false
         const report = reportArgs(sessionId, 'working', told)
         if (report && toolJson(await $.mcp.call(BOARD_SERVER, REPORT_TOOL, report).catch(() => undefined))) told = report.status
       }
