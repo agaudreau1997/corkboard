@@ -4926,12 +4926,21 @@ select.quiet {
   background: transparent;
   color: var(--muted);
 }
+.ev-user .queued-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 2px;
+}
 .ev-user .queued-tag {
-  display: block;
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  margin-bottom: 2px;
+}
+.ev-user .send-now {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .ev-prompt {

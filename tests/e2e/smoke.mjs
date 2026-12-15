@@ -488,7 +488,11 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   const queue = (operation, extra) => JSON.stringify({ type: 'queue-operation', operation, sessionId, content: 'Also the drill', ...extra }) + '\n'
   appendFileSync(file, queue('enqueue'))
   const queuedLine = conv.locator('.ev-user.queued')
-  check(!!(await until(async () => ((await queuedLine.textContent()) ?? '') === 'QueuedAlso the drill')), `a message queued while the turn runs shows as queued (${await queuedLine.textContent()})`)
+  check(
+    !!(await until(async () => (await queuedLine.locator('.queued-tag').textContent()) === 'Queued' && ((await queuedLine.textContent()) ?? '').endsWith('Also the drill'))),
+    `a message queued while the turn runs shows as queued (${await queuedLine.textContent()})`,
+  )
+  check((await queuedLine.locator('button.send-now').count()) === 1, 'with a Send now while the agent works')
   appendFileSync(
     file,
     queue('remove', { reason: 'absorbed_mid_turn' }) +
@@ -751,6 +755,16 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     check(!!(await until(async () => (await button.getAttribute('aria-label')) === 'Stop')), 'and stops it while it works, the box empty')
     await button.click()
     check(!!(await until(() => sent().endsWith('\r\x1b\x1b'))), 'a click on Stop sends ESC')
+    // Send now on the queue: ESC, then Enter once the transcript says Claude Code took the queue
+    // back into its box (its `popAll`), not with the ESC, where it would be Alt+Enter.
+    appendFileSync(file, queue('enqueue', { content: 'Sooner' }))
+    const sendNow = conv.locator('.ev-user.queued button.send-now')
+    check(!!(await until(async () => (await sendNow.count()) === 1)), 'a queued message offers Send now')
+    await sendNow.click()
+    check(!!(await until(() => sent().endsWith('\x1b\x1b\x1b'))), `Send now interrupts the agent (${JSON.stringify(sent())})`)
+    check((await sendNow.count()) === 0, 'and is gone while it sends')
+    appendFileSync(file, queue('popAll', { content: 'Sooner' }))
+    check(!!(await until(() => sent().endsWith('\x1b\x1b\x1b\r'))), `then Enter, once the queue is back in the box (${JSON.stringify(sent())})`)
     await box.click()
     await page.keyboard.type('x')
     check(!!(await until(async () => (await button.getAttribute('aria-label')) === 'Send')), 'with something typed, it sends again (to queue it)')
@@ -760,7 +774,7 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
     // That turn's end showed a desktop notice: the notices check further on counts only its own.
     writeFileSync(noticeLog, '')
     await page.keyboard.press('Shift+Tab')
-    check(!!(await until(() => sent().endsWith('\x1b\x1b[Z'))), 'Shift+Tab as its key')
+    check(!!(await until(() => sent().endsWith('\r\x1b[Z'))), 'Shift+Tab as its key')
     // The mode: the transcript's until the screen shows one, then the footer's, which a switch
     // reaches at once (Claude Code 2.1.332's footer under its prompt box).
     const mode = composer.locator('.mode')

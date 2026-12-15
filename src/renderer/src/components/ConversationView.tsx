@@ -209,6 +209,20 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
   }
   const working = !exited && !transcript.ended && !!since.current && turnRunning(events, status, since.current.id)
 
+  // *Send now* on the queue: the agent interrupted, its TUI takes the queue back into its box, and
+  // an Enter sends it, once the transcript says the queue was emptied.
+  const agent = agentOf(info.agent)
+  const queuedNow = useRef(0)
+  queuedNow.current = transcript.queued?.length ?? 0
+  const [sending, setSending] = useState(false)
+  const sendsNow = !!agent.sendQueuedNow && !exited && !transcript.ended && status === 'working' && !sending
+  const sendNow = () => {
+    // A dialog would take the Esc as its Cancel, and the Enter as its answer.
+    if (dialogOnScreen(info.id)) return onTerminal()
+    setSending(true)
+    void sendQueuedNow(info.id, () => queuedNow.current > 0).finally(() => setSending(false))
+  }
+
   // Follows the end, unless the column was scrolled up; *Show earlier* keeps what was in view.
   const scroller = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
@@ -307,9 +321,21 @@ export function ConversationView({ info, onTerminal }: { info: PtyInfo; onTermin
           )}
           {!exited &&
             !transcript.ended &&
-            transcript.queued?.map((message, i) => (
+            transcript.queued?.map((message, i, all) => (
               <div key={i} className="ev-user queued" title="Queued: the agent reads it at its next step, or once its turn ends">
-                <span className="queued-tag">Queued</span>
+                <div className="queued-head">
+                  <span className="queued-tag">Queued</span>
+                  {sendsNow && i === all.length - 1 && (
+                    <button
+                      type="button"
+                      className="link send-now"
+                      title={`Interrupt ${agent.name} and send ${all.length === 1 ? 'this message' : `the ${all.length} queued messages`} now`}
+                      onClick={sendNow}
+                    >
+                      Send now
+                    </button>
+                  )}
+                </div>
                 {message.text}
               </div>
             ))}
@@ -506,6 +532,22 @@ async function enterWhenPasted(id: string): Promise<void> {
   while (Date.now() < until && (screenRows(id) ?? []).slice(-12).some(r => r.includes('Pasting…'))) {
     await new Promise(r => setTimeout(r, 100))
   }
+  api.pty.write(id, KEYS.enter)
+}
+
+/** How long a TUI gets to take its queue back into its box after the Esc of *Send now*, at most. */
+const SEND_NOW_MS = 3000
+
+/**
+ * Interrupts the agent, then sends Enter once `queued` says the queue left (Claude Code's `popAll`,
+ * the queue back in its box), with a moment's wait first: an Enter in the same read as the Esc is
+ * Alt+Enter to the TUI, a new line. An Enter after the limit finds an empty box, at worst.
+ */
+async function sendQueuedNow(id: string, queued: () => boolean): Promise<void> {
+  api.pty.write(id, KEYS.esc)
+  const until = Date.now() + SEND_NOW_MS
+  await new Promise(r => setTimeout(r, 250))
+  while (Date.now() < until && queued()) await new Promise(r => setTimeout(r, 100))
   api.pty.write(id, KEYS.enter)
 }
 
