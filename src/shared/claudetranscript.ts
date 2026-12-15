@@ -8,8 +8,13 @@
 // everything here is read defensively: an unknown type of line, a missing field or a line that
 // isn't JSON is skipped, never thrown on, and the tests pin what is read to captured lines.
 //
-// - An assistant line holds one content block: text, thinking (not shown), or a tool call. A tool
-//   call is written as soon as the model makes it, before any permission prompt is answered.
+// - An assistant line holds one content block: text, thinking, or a tool call. A tool call is
+//   written as soon as the model makes it, before any permission prompt is answered.
+// - Thinking is shown only when the line's `thinkingDisplay` is `updates` (2.1.332's default):
+//   then its text, when there is any, is a short progress note to the person, which the TUI shows
+//   as prose with a `· summary` mark, so the view shows it as the agent's prose too. Most such
+//   blocks are empty. `summarized` thinking is the model's reasoning cut short and `omitted` has no
+//   text: neither is said to the person.
 // - Its result comes in a later user line, matched by `tool_use_id`, with `toolUseResult` (an
 //   edit's `structuredPatch`, a command's stdout) and `permissionDecision` (who allowed it). A call
 //   refused at the prompt has no decision, and `User rejected tool use` for a result.
@@ -95,6 +100,7 @@ type Line = {
   isVisibleInTranscriptOnly?: unknown
   isApiErrorMessage?: unknown
   effort?: unknown
+  thinkingDisplay?: unknown
   origin?: { kind?: unknown }
   message?: { content?: unknown; model?: unknown }
   toolUseResult?: unknown
@@ -604,6 +610,8 @@ export function claudeTranscriptParser(): TranscriptParser {
     content.forEach((block, i) => {
       if (block.type === 'text' && str(block.text).trim()) {
         out.push({ id: idOf(line, i), ...atOf(line), t: 'text', text: str(block.text) })
+      } else if (block.type === 'thinking' && line.thinkingDisplay === 'updates' && str(block.thinking).trim()) {
+        out.push({ id: idOf(line, i), ...atOf(line), t: 'text', text: str(block.thinking).trim() })
       } else if (block.type === 'tool_use' && str(block.id)) {
         const name = str(block.name)
         const input = obj(block.input) ?? {}
