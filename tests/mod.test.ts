@@ -34,7 +34,7 @@ import {
   segments,
 } from '../mod/src/guard'
 import { bodyLines, paneRows } from '../mod/src/pane'
-import { asksPerson, asksQuestion, dialogFor, REPORTED as MOD_REPORTED, reportArgs, requestAnswered, turnStatus } from '../mod/src/status'
+import { asksPerson, asksQuestion, dialogFor, notifiesPermission, REPORTED as MOD_REPORTED, reportArgs, requestAnswered, turnStatus } from '../mod/src/status'
 import { REPORTED } from '../src/main/termstatus'
 import {
   CARDS_VAR,
@@ -294,6 +294,14 @@ describe("the session's status, told to the app", () => {
     expect(dialogFor(asked, new Set(['tu_1', 'tu_3']), 'Bash')).toBeUndefined()
     expect(dialogFor(asked, new Set(), 'Write')).toBeUndefined()
     expect(dialogFor(new Map(), new Set(), 'Bash')).toBeUndefined()
+  })
+
+  // A dialog in auto mode was seen to leave the tab on working (CORK-270): the notification that
+  // follows every permission dialog tells the tab when no request did.
+  it("reads a permission dialog off Claude Code's notification", () => {
+    expect(notifiesPermission({ notification_type: 'permission_prompt' })).toBe(true)
+    expect(notifiesPermission({ notification_type: 'idle_prompt' })).toBe(false)
+    expect(notifiesPermission({})).toBe(false)
   })
 
   it('opens no dialog for a permission request a settings hook answered', () => {

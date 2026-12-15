@@ -51,6 +51,15 @@ export function requestAnswered(answer: unknown): boolean {
 }
 
 /**
+ * Whether a `classic.Notification` says a permission dialog is open, waiting for the person. It
+ * comes right after the dialog opens, and also for one no `classic.PermissionRequest` announced,
+ * or whose request matched no asked call: then it alone tells the tab.
+ */
+export function notifiesPermission(e: { notification_type?: unknown }): boolean {
+  return e.notification_type === 'permission_prompt'
+}
+
+/**
  * The asked call a permission dialog opens for. The request names the tool and its input but no
  * call id; it comes right after its call's `tool.check`, so the oldest asked call of that tool that
  * has no dialog yet is the one.
