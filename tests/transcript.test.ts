@@ -139,6 +139,28 @@ describe("Claude Code's transcript", () => {
     }
   })
 
+  it('shows the progress notes Claude Code writes as thinking, and no other thinking', () => {
+    // The shapes 2.1.332 writes: an `updates` note (shown in the TUI with `· summary`), an empty
+    // `updates` block (most of them), `summarized` reasoning and `omitted` thinking.
+    const thinking = (uuid: string, display: string, text: string) => ({
+      type: 'assistant',
+      uuid,
+      thinkingDisplay: display,
+      message: { content: [{ type: 'thinking', thinking: text, signature: 'sig' }] },
+    })
+    const lines = [
+      thinking('t1', 'updates', 'Latency rather than rate limits is the bottleneck, so I am checking chunk sizes.'),
+      thinking('t2', 'updates', ''),
+      thinking('t3', 'summarized', 'I notice the first entries came back as failed.'),
+      thinking('t4', 'omitted', ''),
+      { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'text', text: 'Design is settled.' }] } },
+    ]
+    expect(eventsOf([lines.map(l => JSON.stringify(l)).join('\n') + '\n']).map(shape)).toEqual([
+      { t: 'text', text: 'Latency rather than rate limits is the bottleneck, so I am checking chunk sizes.' },
+      { t: 'text', text: 'Design is settled.' },
+    ])
+  })
+
   it('reads an image read as an image, not as a file of no lines', () => {
     // The shape 2.1.332 writes for a Read of a PNG (its base64 cut short): no line count.
     const lines = [
