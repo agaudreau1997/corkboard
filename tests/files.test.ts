@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fuzzyScore, grepArgs, groupMatches, looksLikeText, matchFiles, matchRanges, mention, parseGrepLine } from '../src/shared/files'
+import { fileTree, foldersOf, fuzzyScore, grepArgs, groupMatches, looksLikeText, matchFiles, matchRanges, mention, parseGrepLine, treeRows } from '../src/shared/files'
 
 describe('fuzzyScore', () => {
   it('matches letters in order, in any case, spaces left out', () => {
@@ -143,5 +143,42 @@ describe('find in files', () => {
       ['b.ts', [1, 9]],
       ['a.ts', [4]],
     ])
+  })
+})
+
+describe('the file tree', () => {
+  const files = ['src/b.ts', 'README.md', 'src/a/z.ts', 'docs/file10.md', 'docs/file2.md', 'src/A.ts', 'build/x', 'Makefile']
+
+  it('puts each folder first, then its files, by name in any case and numbers as numbers', () => {
+    const tree = fileTree(files)
+    expect(tree.folders.map(f => f.path)).toEqual(['build', 'docs', 'src'])
+    expect(tree.files).toEqual(['Makefile', 'README.md'])
+    expect(tree.folders[1].files).toEqual(['docs/file2.md', 'docs/file10.md'])
+    const src = tree.folders[2]
+    expect(src.folders.map(f => f.path)).toEqual(['src/a'])
+    expect(src.files).toEqual(['src/A.ts', 'src/b.ts'])
+  })
+
+  it('makes the folders on the way to a deep file, and lists a file once', () => {
+    const tree = fileTree(['a/b/c/d.txt', 'a/b/c/d.txt'])
+    expect(tree.folders[0].folders[0].folders[0]).toEqual({ path: 'a/b/c', folders: [], files: ['a/b/c/d.txt'] })
+  })
+
+  it("draws a folder's contents only while it is open", () => {
+    const tree = fileTree(files)
+    expect(treeRows(tree, new Set()).map(r => r.name)).toEqual(['build', 'docs', 'src', 'Makefile', 'README.md'])
+    const rows = treeRows(tree, new Set(['src', 'src/a']))
+    expect(rows.map(r => `${'  '.repeat(r.depth)}${r.name}`)).toEqual(['build', 'docs', 'src', '  a', '    z.ts', '  A.ts', '  b.ts', 'Makefile', 'README.md'])
+    expect(rows.find(r => r.path === 'src')).toMatchObject({ kind: 'folder', open: true })
+    expect(rows.find(r => r.path === 'docs')).toMatchObject({ kind: 'folder', open: false })
+  })
+
+  it("keeps a shut folder's open sub-folders out of sight", () => {
+    expect(treeRows(fileTree(files), new Set(['src/a'])).some(r => r.path === 'src/a/z.ts')).toBe(false)
+  })
+
+  it('names the folders a file is in, outermost first', () => {
+    expect(foldersOf('src/a/z.ts')).toEqual(['src', 'src/a'])
+    expect(foldersOf('README.md')).toEqual([])
   })
 })

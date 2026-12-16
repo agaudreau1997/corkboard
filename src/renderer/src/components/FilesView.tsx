@@ -3,8 +3,8 @@
 // worktree, for a worktree session); a project has one in its Files tab, over its board's code repo.
 // A folder with several repos (a session given more than one, a board with several) has a switch.
 //
-// Files come in by Ctrl+P (FilePicker.tsx) or from a search of their text, Ctrl+Shift+F
-// (FindInFiles.tsx), and are tabs along the view's top, an unsaved one marked. The editor saves on
+// Files come in by Ctrl+P (FilePicker.tsx), from a search of their text, Ctrl+Shift+F
+// (FindInFiles.tsx), or from the file tree on the left (FileTree.tsx), and are tabs along the view's top, an unsaved one marked. The editor saves on
 // Ctrl+S, keeps unsaved edits while another file, view or tab is shown, and asks before a close
 // would lose them. A file the agent changes on disk is followed: taken in at once while nothing is
 // unsaved, else a bar asks which to keep and can show the two side by side (src/renderer/src/files.ts
@@ -37,6 +37,7 @@ import {
 import type { Monaco } from '../monaco'
 import { actions, errorText, type FileRef, useStore } from '../state'
 import { useWheelSideways } from '../wheelSideways'
+import { FileTree } from './FileTree'
 import { HistoryView } from './HistoryView'
 import { Icon } from './Icon'
 
@@ -70,6 +71,7 @@ export function FilesView({ owner, lead }: { owner: string; lead?: ReactNode }) 
   const view = useStore(s => s.fileViews[owner])
   const unsaved = useStore(s => s.unsaved)
   const conflicts = useStore(s => s.fileConflicts)
+  const showTree = useStore(s => s.filesTree)
   const tabs = useRef<HTMLDivElement>(null)
   useWheelSideways(tabs)
   const root = roots?.find(r => r.dir === view?.root) ?? roots?.[0]
@@ -137,6 +139,14 @@ export function FilesView({ owner, lead }: { owner: string; lead?: ReactNode }) 
           })}
         </div>
         <span className="spacer" />
+        <button
+          className={`ghost small files-tree-toggle${showTree ? ' on' : ''}`}
+          aria-pressed={showTree}
+          title={showTree ? 'Hides the file tree' : 'Shows the file tree, beside the editor'}
+          onClick={() => useStore.setState({ filesTree: !showTree })}
+        >
+          <Icon name="sidebar" /> Tree
+        </button>
         <button className="ghost small" title="Opens a file of this folder by its name (Ctrl+P)" onClick={() => togglePicker('files')}>
           Open file… <kbd>Ctrl+P</kbd>
         </button>
@@ -144,16 +154,20 @@ export function FilesView({ owner, lead }: { owner: string; lead?: ReactNode }) 
           Find in files… <kbd>Ctrl+Shift+F</kbd>
         </button>
       </div>
-      {active ? (
-        <EditorPane key={owner} owner={owner} file={active} path={nameOf(active)} />
-      ) : (
-        <div className="files-empty">
-          <p>
-            <kbd>Ctrl+P</kbd> opens a file of {root ? <b title={root.dir}>{root.name}</b> : 'this folder'} by its name.
-          </p>
-          <button onClick={() => togglePicker('files')}>Open a file…</button>
-        </div>
-      )}
+      <div className="files-body">
+        {showTree && root && <FileTree owner={owner} root={root} active={active} />}
+        {active ? (
+          <EditorPane key={owner} owner={owner} file={active} path={nameOf(active)} />
+        ) : (
+          <div className="files-empty">
+            <p>
+              {showTree ? 'Pick a file in the tree, or ' : ''}
+              <kbd>Ctrl+P</kbd> {showTree ? 'to open' : 'opens'} a file of {root ? <b title={root.dir}>{root.name}</b> : 'this folder'} by its name.
+            </p>
+            <button onClick={() => togglePicker('files')}>Open a file…</button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

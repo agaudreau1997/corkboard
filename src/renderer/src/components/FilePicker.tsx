@@ -9,14 +9,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { baseName, type FileRoot, matchFiles } from '@shared/files'
-import { canMention, mentionInPrompt, openFile, parseOwner, rootsOf, setRoot, togglePicker } from '../files'
-import { api, errorText, useStore } from '../state'
+import { canMention, listedFiles, listFiles, mentionInPrompt, openFile, parseOwner, rootsOf, setRoot, togglePicker } from '../files'
+import { errorText, useStore } from '../state'
 import { FindInFiles } from './FindInFiles'
 import { Icon } from './Icon'
 import { Lightbox } from './Lightbox'
-
-/** Each folder's files as last listed, for the picker to open on at once while it lists them again. */
-const listed = new Map<string, string[]>()
 
 /** The pickers, while one is open (Ctrl+P's, or Ctrl+Shift+F's search), and an image file opened from them. */
 export function FilePicker() {
@@ -99,14 +96,11 @@ function Picker({ owner }: { owner: string }) {
   useEffect(() => {
     if (!root) return
     const dir = root.dir
-    const known = listed.get(dir)
+    const known = listedFiles(dir)
     setFiles(known ? { dir, list: known } : undefined)
     let live = true
-    api.files.list(dir).then(
-      list => {
-        listed.set(dir, list)
-        if (live) setFiles({ dir, list })
-      },
+    listFiles(dir).then(
+      list => live && setFiles({ dir, list }),
       error => live && setFiles({ dir, list: [], error: errorText(error) }),
     )
     return () => {

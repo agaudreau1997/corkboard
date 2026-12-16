@@ -255,3 +255,65 @@ export function groupMatches(matches: GrepMatch[]): { file: string; matches: Gre
   }
   return [...groups].map(([file, list]) => ({ file, matches: list }))
 }
+
+// ---- the file tree -------------------------------------------------------------------------------
+
+/** A folder of the tree: its path (`''` for the root), and what is in it, each sorted. */
+export type TreeFolder = { path: string; folders: TreeFolder[]; files: string[] }
+
+/** A row of the tree as drawn: a folder (open or shut) or a file, at its depth from the root. */
+export type TreeRow =
+  | { kind: 'folder'; path: string; name: string; depth: number; open: boolean }
+  | { kind: 'file'; path: string; name: string; depth: number }
+
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0)
+
+/**
+ * The folders and files of a list of paths (`git ls-files`, `/` between folders), as a tree: in
+ * each folder its folders first, then its files, each by name as a person sorts them (any case,
+ * `file2` before `file10`), as VS Code's explorer does.
+ */
+export function fileTree(files: string[]): TreeFolder {
+  const root: TreeFolder = { path: '', folders: [], files: [] }
+  const folders = new Map<string, TreeFolder>([['', root]])
+  const folderOf = (path: string): TreeFolder => {
+    const known = folders.get(path)
+    if (known) return known
+    const cut = path.lastIndexOf('/')
+    const made: TreeFolder = { path, folders: [], files: [] }
+    folderOf(cut < 0 ? '' : path.slice(0, cut)).folders.push(made)
+    folders.set(path, made)
+    return made
+  }
+  for (const file of new Set(files)) {
+    const cut = file.lastIndexOf('/')
+    folderOf(cut < 0 ? '' : file.slice(0, cut)).files.push(file)
+  }
+  for (const f of folders.values()) {
+    f.folders.sort((a, b) => byName(baseName(a.path), baseName(b.path)))
+    f.files.sort((a, b) => byName(baseName(a), baseName(b)))
+  }
+  return root
+}
+
+/** The rows of a tree as drawn: a folder's contents only while it is open (`open` holds folder paths). */
+export function treeRows(tree: TreeFolder, open: ReadonlySet<string>): TreeRow[] {
+  const rows: TreeRow[] = []
+  const walk = (folder: TreeFolder, depth: number) => {
+    for (const f of folder.folders) {
+      const isOpen = open.has(f.path)
+      rows.push({ kind: 'folder', path: f.path, name: baseName(f.path), depth, open: isOpen })
+      if (isOpen) walk(f, depth + 1)
+    }
+    for (const file of folder.files) rows.push({ kind: 'file', path: file, name: baseName(file), depth })
+  }
+  walk(tree, 0)
+  return rows
+}
+
+/** The folders a file is in, outermost first: those to open for it to show in the tree. */
+export function foldersOf(file: string): string[] {
+  const out: string[] = []
+  for (let at = file.indexOf('/'); at >= 0; at = file.indexOf('/', at + 1)) out.push(file.slice(0, at))
+  return out
+}

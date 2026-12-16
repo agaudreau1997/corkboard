@@ -257,6 +257,47 @@ export function setRoot(owner: string, root: string) {
   set(s => ({ fileViews: { ...s.fileViews, [owner]: { ...(s.fileViews[owner] ?? { open: [], active: 0 }), root } } }))
 }
 
+/** Each folder's files as last listed: the picker and the tree open on them at once while they list again. */
+const listed = new Map<string, string[]>()
+
+export function listedFiles(dir: string): string[] | undefined {
+  return listed.get(dir)
+}
+
+/** The files of a folder, as `git ls-files` lists them; kept for the next one to ask. */
+export async function listFiles(dir: string): Promise<string[]> {
+  const list = await api.files.list(dir)
+  listed.set(dir, list)
+  return list
+}
+
+const NO_FOLDERS: string[] = []
+
+/** The folders open in a view's file tree, for a root (the same empty list each time, for a store selector). */
+export function openFolders(view: FileView | undefined, root: string): string[] {
+  return view?.folders?.[root] ?? NO_FOLDERS
+}
+
+/** Opens or shuts folders of a view's file tree: `paths` all opened (`open`), or all shut. */
+export function setFolders(owner: string, root: string, paths: string[], open: boolean) {
+  set(s => {
+    const view: FileView = s.fileViews[owner] ?? { root, open: [], active: 0 }
+    const now = openFolders(view, root)
+    const next = open ? [...now, ...paths.filter(p => !now.includes(p))] : now.filter(p => !paths.includes(p))
+    if (next.length === now.length && next.every((p, i) => p === now[i])) return s
+    return { fileViews: { ...s.fileViews, [owner]: { ...view, folders: { ...view.folders, [root]: next } } } }
+  })
+}
+
+/** Shuts every folder of a view's file tree, for a root. */
+export function shutFolders(owner: string, root: string) {
+  set(s => {
+    const view = s.fileViews[owner]
+    if (!view?.folders?.[root]?.length) return s
+    return { fileViews: { ...s.fileViews, [owner]: { ...view, folders: { ...view.folders, [root]: [] } } } }
+  })
+}
+
 export function showOpenFile(owner: string, index: number) {
   set(s => (s.fileViews[owner] ? { fileViews: { ...s.fileViews, [owner]: { ...s.fileViews[owner], active: index } } } : s))
 }
