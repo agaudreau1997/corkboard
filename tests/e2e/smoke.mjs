@@ -760,6 +760,15 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   check(((await agentRow.textContent()) ?? '').includes('1m 05s · Explore · 6 tools'), `its line says how long, its type and its calls (${await agentRow.textContent()})`)
   await agentRow.click()
   check(!!(await until(async () => ((await conv.locator('.ev-tool[data-call="toolu_agent"]').getAttribute('class')) ?? '').includes('revealed'))), 'a click on it shows its call')
+  // None at work: the floater goes after a few seconds, and the next one brings it back alone.
+  check(!!(await until(async () => (await agents.count()) === 0)), 'the floater goes once no subagent is at work')
+  appendFileSync(file, call(42, 'toolu_agent2', 'Agent', { description: 'Count the drills', subagent_type: 'Explore', prompt: 'Count them.' }))
+  check(
+    !!(await until(async () => ((await agentsSum.textContent()) ?? '').includes('1 running'))) && !((await agentsSum.textContent()) ?? '').includes('done'),
+    `a new subagent brings it back, listing only the new one (${await agentsSum.textContent()})`,
+  )
+  appendFileSync(file, answer(43, 'toolu_agent2', 'Twelve drills.', { status: 'completed', agentId: 'd4e5', agentType: 'Explore', totalDurationMs: 9_000, totalToolUseCount: 2 }))
+  check(!!(await until(async () => (await agents.count()) === 0)), 'and it goes again once that one is done')
 
   // The composer at the foot: off while the terminal is at its shell, as far as the status says.
   const composer = conv.locator('.composer')

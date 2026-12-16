@@ -5,7 +5,10 @@
 //
 // The list comes from the transcript (the `subagents` event, src/shared/claudetranscript.ts), so it
 // is there for an agent whose transcript tells of subagents, and none for a session that started
-// none. On a wide window it stands open in the gutter, and folds to its header on a click; on a
+// none. It shows while one is at work: once none is, it stays a few seconds (so the last one's end
+// is seen, and a run of them one after the other doesn't make it blink), then goes, and the ones
+// it listed are listed no more; the next one the session starts brings it back with only the new
+// ones. Their calls stay in the conversation. On a wide window it stands open in the gutter, and folds to its header on a click; on a
 // narrower one it is a dropdown at the top of the column, under the cards', closed until clicked.
 // Which of the two is the stylesheet's to say (a container query on the conversation), and the
 // component measures the same width to know which one it is.
@@ -17,8 +20,14 @@ import type { Subagent } from '@shared/transcript'
 /** The conversation's width from which the gutters hold the floaters (as `@container conversation` in styles.css). */
 export const WIDE_CONVERSATION = 1300
 
+/** How long the floater stays once no subagent is at work. */
+export const LINGER_MS = 4000
+
 /** Whether a floater opened or folded by hand, per session: kept while another view shows. */
 const opened = new Map<string, boolean>()
+
+/** The calls of the subagents a floater listed before it went, per session: listed no more. */
+const gone = new Map<string, Set<string>>()
 
 /** Whether an element is at least `min` wide, as it resizes. */
 function useWide(ref: RefObject<HTMLElement | null>, min: number): boolean {
@@ -69,6 +78,27 @@ export function SubagentsFloater({ id, agents, ended, conversation, onReveal }: 
   }
   const running = subagentsRunning(agents, ended)
   const now = useNow(running)
+  const past = gone.get(id)
+  // A gone one a message woke up is at work again, and listed again.
+  const current = past ? agents.filter(a => !past.has(a.call) || (a.state === 'running' && !ended)) : agents
+  // Seen at work while this view showed: only then does it stay a while once none is. A view
+  // opened on a session whose subagents are all done shows no floater at all.
+  const seen = useRef(running)
+  if (running) seen.current = true
+  const all = useRef(agents)
+  all.current = agents
+  useEffect(() => {
+    if (running || !current.length) return
+    const dismiss = () => {
+      gone.set(id, new Set([...(gone.get(id) ?? []), ...all.current.map(a => a.call)]))
+      opened.delete(id)
+      seen.current = false
+      redraw(n => n + 1)
+    }
+    if (!seen.current) return dismiss()
+    const timer = setTimeout(dismiss, LINGER_MS)
+    return () => clearTimeout(timer)
+  }, [running, current.length, id])
   const root = useRef<HTMLDivElement>(null)
   // A dropdown closes on a click elsewhere or Escape; the gutter's floater stays as it is.
   const dropdown = open && !wide
@@ -92,15 +122,15 @@ export function SubagentsFloater({ id, agents, ended, conversation, onReveal }: 
       document.removeEventListener('keydown', onKey)
     }
   }, [dropdown, id])
-  if (!agents.length) return null
+  if (!current.length || !(running || seen.current)) return null
   // The latest first: the ones at work are the newest, as a rule, and the list scrolls past a few.
-  const shown = [...agents].reverse()
+  const shown = [...current].reverse()
   return (
     <div ref={root} className={`conv-agents${open ? ' open' : ''}`} role="group" aria-label="The session's subagents">
       <button className="conv-agents-head" aria-expanded={open} title={open ? 'Fold the list' : "Show the session's subagents"} onClick={() => setOpen(!open)}>
         <i className={`term-status ${running ? 'working' : 'waiting'}`} aria-hidden />
         <span className="conv-agents-sum">
-          <span className="t">Subagents</span> · {subagentsSummary(agents, ended)}
+          <span className="t">Subagents</span> · {subagentsSummary(current, ended)}
         </span>
         <span className="caret">▾</span>
       </button>
