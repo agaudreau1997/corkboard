@@ -2989,6 +2989,48 @@ try {
   })
   check(shownHeading.text === 'A heading' && shownHeading.big > 13, `a heading off the cursor's line reads large, its # hidden (${JSON.stringify(shownHeading)})`)
   await shot('04d-description-editing')
+  // A bullet shows as soon as its `- ` is typed, the cursor still on its line (CORK-275).
+  await bodyInput.evaluate(el => {
+    const view = el.cmView
+    const end = view.state.doc.length
+    view.dispatch({ changes: { from: end, insert: '\n\nA line\n' }, selection: { anchor: end + 9 } })
+    view.focus()
+  })
+  await page.keyboard.type('- ')
+  const lastLines = () =>
+    bodyInput.evaluate(el => {
+      const last = [...el.querySelectorAll('.cm-line')].at(-1)
+      const prev = last?.previousElementSibling
+      return { text: last?.textContent, bullet: !!last?.querySelector('.cm-md-bullet'), heading: !!prev?.classList.contains('cm-md-h2'), doc: el.cmView.state.doc.toString().slice(-12), focus: el.cmView.hasFocus }
+    })
+  const typedBullet = await until(async () => {
+    const l = await lastLines()
+    return l.bullet && !l.heading ? l : null
+  })
+  check(!!typedBullet && !typedBullet.text.includes('-'), `a "- " typed on a new line shows its bullet at once, the line above no heading (${JSON.stringify(typedBullet ?? (await lastLines()))})`)
+  // An image stays the picture with the cursor on its line; a click selects it, a double-click opens it.
+  const imageMd = `![](${pastedImage})`
+  const imageAt = (await bodyText()).indexOf(imageMd)
+  await bodySelect(imageAt)
+  const pastedBox = page.locator('.card-modal .body-input .cm-md-imagebox').first()
+  check(
+    !!(await until(async () => (await pastedBox.locator('img').count()) === 1)) && !(await bodyInput.evaluate(el => el.querySelector('.cm-content').textContent.includes(']('))),
+    "an image in the box stays the picture with the cursor on its line, not its Markdown",
+  )
+  await pastedBox.locator('img').click()
+  const picked = await until(async () => {
+    const r = await bodyInput.evaluate(el => el.cmView.state.selection.main)
+    return r.from === imageAt && r.to === imageAt + imageMd.length && (await pastedBox.getAttribute('class')).includes('selected') ? r : null
+  })
+  check(!!picked, `a click on it selects its Markdown whole, the picture outlined (${JSON.stringify(await bodyInput.evaluate(el => el.cmView.state.selection.main))})`)
+  await page.keyboard.press('Backspace')
+  check(!(await bodyText()).includes(imageMd), 'and Backspace takes it out')
+  await page.keyboard.press('ControlOrMeta+z')
+  check((await bodyText()).includes(imageMd), 'Ctrl+Z brings it back')
+  await page.locator('.card-modal .body-input .cm-md-imagebox img').first().dblclick()
+  check(!!(await until(async () => (await page.locator('.lightbox img').count()) === 1)), 'a double-click on it opens it in the lightbox')
+  await page.keyboard.press('Escape')
+  check(!!(await until(async () => (await page.locator('.lightbox').count()) === 0)), 'which Escape closes')
   await bodyInput.evaluate((el, text) => el.cmView.dispatch({ changes: { from: 0, to: el.cmView.state.doc.length, insert: text } }), bodyBefore)
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
 

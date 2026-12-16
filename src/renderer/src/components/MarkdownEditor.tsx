@@ -5,9 +5,12 @@
 // The box's own help is the same as the plain textarea's was: Slack's shortcuts and the toolbar
 // (through `apply`), lists that carry on with Enter, Tab to indent an item, images pasted or
 // dropped. Each edit goes in as one transaction, so Ctrl+Z takes it back in one step.
+//
+// An image is a picture here wherever the cursor is, one piece to the cursor: a click selects it,
+// the arrows and Backspace take it whole, and a double-click opens it in the lightbox.
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state'
+import { EditorSelection, EditorState, Prec, RangeSet, Transaction } from '@codemirror/state'
 import {
   Decoration,
   type DecorationSet,
@@ -175,23 +178,31 @@ function applyState(v: EditorView, next: TextState) {
 
 /** The editor's drawing of its Markdown, kept current as the text, the cursor and the focus move. */
 function livePreview(imageSrc: (src: string) => string | undefined, openImage: (src: string) => void) {
+  // The images, which the cursor steps over whole (`atomicRanges`), apart from the rest.
+  let atoms: DecorationSet = Decoration.none
   const build = (v: EditorView): DecorationSet => {
     const decos = []
+    const images = []
     for (const { from, to } of v.visibleRanges) {
       for (const r of previewRanges(v.state, v.hasFocus, from, to)) {
         if (r.kind === 'line') decos.push(Decoration.line({ class: r.cls }).range(r.at))
         else if (r.from === r.to) continue
         else if (r.kind === 'mark') decos.push(Decoration.mark({ class: r.cls }).range(r.from, r.to))
         else if (r.kind === 'hide') decos.push(Decoration.replace({}).range(r.from, r.to))
-        else if (r.kind === 'image') decos.push(Decoration.replace({ widget: new ImageWidget(r.src, r.alt, imageSrc(r.src), openImage) }).range(r.from, r.to))
+        else if (r.kind === 'image') {
+          const image = Decoration.replace({ widget: new ImageWidget(r.src, r.alt, imageSrc(r.src), r.selected, openImage) }).range(r.from, r.to)
+          decos.push(image)
+          images.push(image)
+        }
         else if (r.kind === 'bullet') decos.push(Decoration.replace({ widget: new BulletWidget() }).range(r.from, r.to))
         else if (r.kind === 'task') decos.push(Decoration.replace({ widget: new TaskWidget(r.checked, r.from) }).range(r.from, r.to))
         else if (r.kind === 'rule') decos.push(Decoration.replace({ widget: new RuleWidget() }).range(r.from, r.to))
       }
     }
+    atoms = Decoration.set(images, true)
     return Decoration.set(decos, true)
   }
-  return ViewPlugin.fromClass(
+  const plugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
       constructor(v: EditorView) {
@@ -220,30 +231,40 @@ function livePreview(imageSrc: (src: string) => string | undefined, openImage: (
       },
     },
   )
+  return [plugin, EditorView.atomicRanges.of(v => (v.plugin(plugin) ? atoms : RangeSet.empty))]
 }
 
 /**
- * An image of the description, drawn in place of its Markdown. A click opens it in the lightbox;
- * one not on this machine (yet) shows its path. The editor measures again once it has loaded, as
- * its height is only known then.
+ * An image of the description, drawn in place of its Markdown. A click selects its Markdown, so
+ * it is cut, copied or deleted whole; a double-click opens it in the lightbox. One not on this
+ * machine (yet) shows its path. The editor measures again once it has loaded, as its height is
+ * only known then.
  */
 class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly alt: string,
     readonly url: string | undefined,
+    readonly selected: boolean,
     readonly open: (src: string) => void,
   ) {
     super()
   }
   eq(other: ImageWidget) {
-    return other.src === this.src && other.url === this.url && other.alt === this.alt
+    return other.src === this.src && other.url === this.url && other.alt === this.alt && other.selected === this.selected
+  }
+  // Selecting it only marks the box: the picture isn't loaded again.
+  updateDOM(dom: HTMLElement, _v: EditorView, from: WidgetType) {
+    if (!(from instanceof ImageWidget) || from.src !== this.src || from.url !== this.url || from.alt !== this.alt) return false
+    dom.classList.toggle('selected', this.selected)
+    return true
   }
   toDOM(v: EditorView) {
     // The widget's own element stays put: the picture is swapped inside it, as the editor would
     // read a change to its root as an edit of the text.
     const box = document.createElement('span')
     box.className = 'cm-md-imagebox'
+    box.classList.toggle('selected', this.selected)
     const missing = () => {
       const span = document.createElement('span')
       span.className = 'image-missing'
@@ -259,17 +280,25 @@ class ImageWidget extends WidgetType {
     img.className = 'cm-md-image zoomable'
     img.src = this.url ?? this.src
     img.alt = this.alt
-    img.title = 'Open the image'
+    img.title = 'Double-click to open the image'
     img.onload = () => v.requestMeasure()
     img.onerror = () => {
       img.replaceWith(missing())
       v.requestMeasure()
     }
+    // The box, picture or path, is the image's Markdown to the cursor.
     box.onmousedown = e => {
-      if (!(e.target as HTMLElement).closest('img')) return
+      if (e.button !== 0) return
       e.preventDefault()
       e.stopPropagation()
-      this.open(this.src)
+      if (e.detail >= 2 && (e.target as HTMLElement).closest('img')) {
+        this.open(this.src)
+        return
+      }
+      const from = v.posAtDOM(box)
+      const to = imageEnd(v.state, from) ?? from
+      v.focus()
+      v.dispatch({ selection: EditorSelection.single(from, to), userEvent: 'select.pointer' })
     }
     box.append(img)
     return box
@@ -277,6 +306,16 @@ class ImageWidget extends WidgetType {
   ignoreEvent() {
     return true
   }
+}
+
+/** Where the image whose Markdown starts at `from` ends (a widget doesn't keep its range). */
+type SyntaxNode = ReturnType<ReturnType<typeof syntaxTree>['resolveInner']>
+
+function imageEnd(state: EditorState, from: number): number | undefined {
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(from, 1); n; n = n.parent) {
+    if (n.name === 'Image' && n.from === from) return n.to
+  }
+  return undefined
 }
 
 class BulletWidget extends WidgetType {
