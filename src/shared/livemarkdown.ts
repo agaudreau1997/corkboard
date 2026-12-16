@@ -4,7 +4,9 @@
 //
 // The marks that spell a format out (`**`, `#`, `](url)`) are hidden, except where the cursor is:
 // a line being worked on shows its Markdown, the way Obsidian's live preview does, so nothing is
-// typed blind. With the box unfocused, everything is shown formatted.
+// typed blind. With the box unfocused, everything is shown formatted. Two things are drawn even
+// there: an image stays the picture (it is selected whole, not edited as text), and a bullet shows
+// as soon as its `- ` is typed.
 //
 // This reads the editor's syntax tree into plain ranges; the renderer turns them into CodeMirror
 // decorations. Pure (no DOM): the tests read a document's ranges straight off an EditorState.
@@ -20,8 +22,8 @@ export type PreviewRange =
   | { kind: 'mark'; from: number; to: number; cls: string }
   /** Markdown that spells a format out, hidden while the cursor is elsewhere. */
   | { kind: 'hide'; from: number; to: number }
-  /** An image, drawn in place of its Markdown. */
-  | { kind: 'image'; from: number; to: number; src: string; alt: string }
+  /** An image, drawn in place of its Markdown, and `selected` when a selection takes it whole. */
+  | { kind: 'image'; from: number; to: number; src: string; alt: string; selected: boolean }
   /** A bulleted list's `-`, drawn as a bullet. */
   | { kind: 'bullet'; from: number; to: number }
   /** A task's `[ ]` or `[x]`, drawn as a checkbox. */
@@ -56,6 +58,18 @@ export function previewRanges(state: EditorState, focused: boolean, from = 0, to
   const lines = (a: number, b: number, cls: string) => {
     for (let n = doc.lineAt(a).number, last = doc.lineAt(b).number; n <= last; n++) out.push({ kind: 'line', at: doc.line(n).from, cls })
   }
+  // A selection takes a node whole when it is not empty and spans it all.
+  const whole = (a: number, b: number) => ranges.some(r => !r.empty && r.from <= a && r.to >= b)
+  // A list's mark has been typed once a space follows it: `-` alone may still become `---`.
+  const spaced = (b: number) => /^[ \t]/.test(doc.sliceString(b, b + 1))
+  // The `- ` being typed under a paragraph line is a setext heading's underline to the parser,
+  // which would draw the line above as a heading until the item has words. Under the cursor, a
+  // lone `-` is taken for the list it is about to be.
+  const typingItem = (heading: { from: number; to: number }) => {
+    const line = doc.lineAt(heading.to)
+    return line.from > heading.from && onLine(line.from) && /^ {0,3}-[ \t]*$/.test(line.text)
+  }
+
   // The space after a mark that opens a line (`# `, `> `), hidden with it.
   const withSpace = (b: number) => (doc.sliceString(b, b + 1) === ' ' ? b + 1 : b)
 
@@ -66,11 +80,16 @@ export function previewRanges(state: EditorState, focused: boolean, from = 0, to
       const name = node.name
       const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(name)
       if (heading) {
-        lines(node.from, node.from, `cm-md-h${heading[1]}`)
+        if (!(heading[1] === '2' && name.startsWith('Setext') && typingItem(node))) lines(node.from, node.from, `cm-md-h${heading[1]}`)
         return
       }
       if (name === 'HeaderMark') {
         const parent = node.node.parent
+        if (parent?.name === 'SetextHeading2' && typingItem(parent)) {
+          if (spaced(node.to)) out.push({ kind: 'bullet', from: node.from, to: node.to })
+          else out.push({ kind: 'mark', from: node.from, to: node.to, cls: 'cm-md-listmark' })
+          return
+        }
         // A setext heading's underline stays as typed; an ATX heading's #s go with their space.
         if (parent?.name.startsWith('ATX') && !onLine(node.from)) out.push({ kind: 'hide', from: node.from, to: withSpace(node.to) })
         else out.push({ kind: 'mark', from: node.from, to: node.to, cls: 'cm-md-mark' })
@@ -88,14 +107,12 @@ export function previewRanges(state: EditorState, focused: boolean, from = 0, to
         return
       }
       if (name === 'Image') {
-        if (touched(node.from, node.to)) {
-          out.push({ kind: 'mark', from: node.from, to: node.to, cls: 'cm-md-mark' })
-        } else {
-          const url = node.node.getChild('URL')
-          const text = doc.sliceString(node.from, node.to)
-          const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? ''
-          if (url) out.push({ kind: 'image', from: node.from, to: node.to, src: doc.sliceString(url.from, url.to), alt })
-        }
+        // Always the picture, the cursor or not: the editor steps over it as one piece.
+        const url = node.node.getChild('URL')
+        const text = doc.sliceString(node.from, node.to)
+        const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? ''
+        if (url) out.push({ kind: 'image', from: node.from, to: node.to, src: doc.sliceString(url.from, url.to), alt, selected: whole(node.from, node.to) })
+        else out.push({ kind: 'mark', from: node.from, to: node.to, cls: 'cm-md-mark' })
         return false
       }
       if (name === 'Link') {
@@ -140,7 +157,7 @@ export function previewRanges(state: EditorState, focused: boolean, from = 0, to
       }
       if (name === 'ListMark') {
         const bullet = node.node.parent?.parent?.name === 'BulletList'
-        if (bullet && !onLine(node.from)) out.push({ kind: 'bullet', from: node.from, to: node.to })
+        if (bullet && (!onLine(node.from) || spaced(node.to))) out.push({ kind: 'bullet', from: node.from, to: node.to })
         else out.push({ kind: 'mark', from: node.from, to: node.to, cls: 'cm-md-listmark' })
         return
       }

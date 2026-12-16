@@ -4,13 +4,15 @@ import { ensureSyntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { previewRanges, toggledTask, type PreviewRange } from '../src/shared/livemarkdown'
 
-// A document with the cursor written in as |; none, and the editor has no focus.
+// A document with the cursor written in as |, or a selection as two; none, and the editor has no
+// focus.
 function ranges(marked: string): { text: string; out: PreviewRange[] } {
   const caret = marked.indexOf('|')
-  const text = marked.replace('|', '')
+  const end = marked.indexOf('|', caret + 1)
+  const text = marked.replaceAll('|', '')
   const state = EditorState.create({
     doc: text,
-    selection: caret >= 0 ? EditorSelection.cursor(caret) : undefined,
+    selection: caret < 0 ? undefined : end < 0 ? EditorSelection.cursor(caret) : EditorSelection.single(caret, end - 1),
     extensions: [markdown({ base: markdownLanguage })],
   })
   ensureSyntaxTree(state, state.doc.length, 5000)
@@ -56,10 +58,19 @@ describe('previewRanges', () => {
     expect(shown('[**bold** link](u)')).toBe('bold link')
   })
 
-  it('draws an image in place of its Markdown, and shows the Markdown under the cursor', () => {
-    const { out } = ranges('Look: ![a cat](CORK-1/cat.png)')
-    expect(out).toContainEqual({ kind: 'image', from: 6, to: 30, src: 'CORK-1/cat.png', alt: 'a cat' })
-    expect(ranges('Look: ![a cat](CORK-1/c|at.png)').out.some(r => r.kind === 'image')).toBe(false)
+  it('draws an image in place of its Markdown, the cursor on its line or not', () => {
+    const image = { kind: 'image', from: 6, to: 30, src: 'CORK-1/cat.png', alt: 'a cat' }
+    expect(ranges('Look: ![a cat](CORK-1/cat.png)').out).toContainEqual({ ...image, selected: false })
+    expect(ranges('Look: |![a cat](CORK-1/cat.png)').out).toContainEqual({ ...image, selected: false })
+    expect(ranges('Look: ![a cat](CORK-1/c|at.png)').out).toContainEqual({ ...image, selected: false })
+    expect(ranges('Look: ![a cat](CORK-1/cat.png)|').out.filter(r => r.kind === 'mark')).toEqual([])
+  })
+
+  it('marks an image selected when a selection takes it whole', () => {
+    const selected = (marked: string) => ranges(marked).out.some(r => r.kind === 'image' && r.selected)
+    expect(selected('Look: |![a cat](CORK-1/cat.png)|')).toBe(true)
+    expect(selected('|Look: ![a cat](CORK-1/cat.png) now|')).toBe(true)
+    expect(selected('Look: |![a cat](CORK-1/cat|.png)')).toBe(false)
   })
 
   it("draws a quote's lines with a bar and hides its >", () => {
@@ -72,8 +83,26 @@ describe('previewRanges', () => {
     expect(out.filter(r => r.kind === 'bullet')).toHaveLength(3)
     expect(out.filter(r => r.kind === 'task').map(r => r.kind === 'task' && r.checked)).toEqual([false, true])
     const typing = ranges('- [ ] to|do\n- plain').out
-    expect(typing.filter(r => r.kind === 'bullet')).toHaveLength(1)
+    expect(typing.filter(r => r.kind === 'bullet')).toHaveLength(2)
     expect(typing.filter(r => r.kind === 'task')).toHaveLength(0)
+  })
+
+  it('draws the bullet as soon as `- ` is typed, the cursor on its line', () => {
+    const bullets = (marked: string) => ranges(marked).out.filter(r => r.kind === 'bullet')
+    expect(bullets('- |')).toEqual([{ kind: 'bullet', from: 0, to: 1 }])
+    expect(bullets('* wor|d')).toHaveLength(1)
+    // A lone `-` may still become a rule, so it waits for its space.
+    expect(bullets('-|')).toHaveLength(0)
+  })
+
+  it('takes a `- ` typed under a paragraph line for the item it is about to be', () => {
+    // To the parser, the line above is a heading underlined by the `-`.
+    expect(classes('Some words\n- |')).not.toContain('cm-md-h2')
+    expect(ranges('Some words\n- |').out).toContainEqual({ kind: 'bullet', from: 11, to: 12 })
+    expect(classes('Some words\n-|')).not.toContain('cm-md-h2')
+    // Away from the cursor, or a longer underline, it is the heading it reads as.
+    expect(classes('Some words\n- ')).toContain('cm-md-h2')
+    expect(classes('Some words\n---|')).toContain('cm-md-h2')
   })
 
   it('leaves a numbered list as typed, its numbers dimmed', () => {
