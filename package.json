@@ -1,6 +1,6 @@
 {
   "name": "corkboard",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "An agentic development environment built on a git-backed board: cards across your repos, handed to Claude Code and other agents",
   "author": {
     "name": "agaudreau1997",
