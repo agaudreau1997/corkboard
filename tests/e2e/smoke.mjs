@@ -1161,7 +1161,10 @@ async function checkChangesView(cardId) {
 async function checkFilesView(tackleBar) {
   const file = path.join(codeRepo, 'rover.txt')
   const deep = path.join(codeRepo, 'deep.md')
+  const parts = path.join(codeRepo, 'parts')
   writeFileSync(file, 'wheels: 6\n')
+  mkdirSync(parts, { recursive: true })
+  writeFileSync(path.join(parts, 'wheel.txt'), 'spokes: 12\n')
   const views = page.locator('.session-head').getByRole('tablist', { name: 'Session view' })
   const picker = page.locator('.file-picker')
   const editorText = scope => page.locator(`${scope} .files-monaco .view-lines`).textContent().then(t => (t ?? '').replace(/\u00a0/g, ' '))
@@ -1218,6 +1221,25 @@ async function checkFilesView(tackleBar) {
       "Take theirs puts the disk's text in the editor, saved",
     )
     check(readFileSync(file, 'utf8') === 'wheels: 4\n', 'and leaves the file as it is on disk')
+    // The file tree beside the editor: the file shown lit, a folder opened, a file in it opened.
+    const tree = page.locator('.session-view .files-tree')
+    check(!!(await until(async () => (await tree.locator('.tree-row.lit').textContent()) === 'rover.txt')), 'the file tree lights the file the editor shows')
+    const folderRow = tree.locator('.tree-row.folder[data-path="parts"]')
+    check((await folderRow.getAttribute('aria-expanded')) === 'false' && (await tree.locator('[data-path="parts/wheel.txt"]').count()) === 0, 'a folder of the tree starts shut')
+    await folderRow.click()
+    check(!!(await until(() => tree.locator('[data-path="parts/wheel.txt"]').isVisible())), 'a click on a folder opens it')
+    await tree.locator('[data-path="parts/wheel.txt"]').click()
+    check(
+      !!(await until(async () => (await page.locator('.session-view .files-tab.on').textContent())?.includes('wheel.txt') && (await editorText('.session-view')).includes('spokes: 12'))),
+      'a click on a file of the tree opens it in the editor',
+    )
+    check((await tree.locator('.tree-row.lit').getAttribute('data-path')) === 'parts/wheel.txt', 'and lights it there')
+    await shot('07g-file-tree')
+    await page.locator('.session-view .files-tree-toggle').click()
+    check(!!(await until(async () => (await tree.count()) === 0)), 'the Tree button hides the tree')
+    await page.locator('.session-view .files-tree-toggle').click()
+    check(!!(await until(() => tree.isVisible())), 'and shows it again')
+    await page.locator('.session-view .files-tab.on .files-tab-close').click()
     // Ctrl+Shift+F: the files' text searched, and a line found opened where it is.
     writeFileSync(deep, `${Array.from({ length: 90 }, (_, i) => (i === 69 ? 'the buried rover key' : `line ${i + 1}`)).join('\n')}\n`)
     const grep = page.locator('.grep-picker')
@@ -1274,6 +1296,7 @@ async function checkFilesView(tackleBar) {
   } finally {
     rmSync(file, { force: true })
     rmSync(deep, { force: true })
+    rmSync(parts, { recursive: true, force: true })
     await page.locator(`.agent-tab`).first().click()
     await views.getByRole('tab', { name: 'Terminal' }).click()
   }

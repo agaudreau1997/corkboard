@@ -122,6 +122,9 @@ type UiPrefs = {
   sidebarWidth: number
   /** The side panel folded to its rail of project marks. */
   sidebarCollapsed: boolean
+  /** The file tree beside a Files view's editor is shown (every view's: it is one switch), and its width. */
+  filesTree: boolean
+  filesTreeWidth: number
   expanded: string[]
   /** Projects folded shut in the side panel. */
   foldedProjects: string[]
@@ -148,6 +151,8 @@ function loadPrefs(): UiPrefs {
     recent: [],
     sidebarWidth: 260,
     sidebarCollapsed: false,
+    filesTree: true,
+    filesTreeWidth: 240,
     expanded: [],
     foldedProjects: [],
     noGuide: [],
@@ -281,8 +286,11 @@ export type SessionViewId = 'conversation' | 'changes' | 'files' | 'terminal'
 /** A file open in a Files view: the folder it was opened from (a root main gave) and its path there. */
 export type FileRef = { dir: string; file: string }
 
-/** A Files view: its folder (`root`, picked among its roots), its open files and the one shown. */
-export type FileView = { root?: string; open: FileRef[]; active: number }
+/**
+ * A Files view: its folder (`root`, picked among its roots), its open files and the one shown, and
+ * the folders open in its file tree, per root.
+ */
+export type FileView = { root?: string; open: FileRef[]; active: number; folders?: Record<string, string[]> }
 
 // Which window this is. The same page serves three: the main window; a session's own window
 // (`?popout=<id>`), which shows that terminal alone; and a project's own window
@@ -376,6 +384,8 @@ useStore.subscribe(state => {
     recent: state.recent,
     sidebarWidth: state.sidebarWidth,
     sidebarCollapsed: state.sidebarCollapsed,
+    filesTree: state.filesTree,
+    filesTreeWidth: state.filesTreeWidth,
     expanded: state.expanded,
     foldedProjects: state.foldedProjects,
     noGuide: state.noGuide,
