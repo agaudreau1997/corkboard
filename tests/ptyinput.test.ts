@@ -100,6 +100,25 @@ describe("a permission dialog's head", () => {
     expect(readAskMenu(screen('claude-ask-write.txt'))?.head).toEqual(['Create file', 'hello.txt'])
   })
 
+  // A session with a name (as Corkboard starts them) has a rule with its name under the dialog: the
+  // menu was read on no named session's screen, and the ask stayed Working… (CORK-270).
+  it("reads the menu of a session with a name, over the rule that names it", () => {
+    const menu = readAskMenu(screen('claude-ask-edit-named.txt'), askEvidence({ kind: 'edit', name: 'Edit', title: 'linked/note.md' }))
+    expect(menu?.question).toBe('Do you want to make this edit to note.md?')
+    expect(menu?.options.map(o => [o.key, o.label, o.focused])).toEqual([
+      ['1', 'Yes', true],
+      ['2', 'No', false],
+    ])
+    expect(menu?.head).toEqual(['Edit file', 'linked/note.md'])
+  })
+
+  it("reads a question of a session with a name, over the rule that names it", () => {
+    const named = (name: string) => [...screen(name), `${'─'.repeat(40)} OGC-181 Catalog download ─`, '']
+    expect(readQuestionMenu(named('claude-question-colour.txt'))).toEqual(readQuestionMenu(screen('claude-question-colour.txt')))
+    expect(readQuestionMenu(named('claude-question-review.txt'))).toEqual(readQuestionMenu(screen('claude-question-review.txt')))
+    expect(readQuestionMenu(named('claude-question-colour.txt'))).toBeDefined()
+  })
+
   it('is left out when the top edge of the dialog is not on the screen', () => {
     const rows = screen('claude-ask-write.txt')
     const below = rows.slice(rows.findIndex(r => r.startsWith(' Create file')))
