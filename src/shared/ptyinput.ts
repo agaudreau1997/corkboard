@@ -79,6 +79,19 @@ const CONTINUED = /^\s{5,}\S/
 const FOOTER = /^\s{0,3}Esc to cancel\b/
 /** A dialog's top edge: a row drawn of one line character across. */
 const RULE = /^\s*[─━]{20,}\s*$/
+/**
+ * The row a session with a name (`--name`, as Corkboard starts them) has under its dialog or its
+ * prompt box: a rule with the name in it, near its right end (captured from 2.1.332).
+ */
+const NAME_RULE = /^\s*[─━]{3,} \S.* [─━]+\s*$/
+
+/** Where a screen's own content ends: past its last row that isn't empty or the session's name. */
+function contentEnd(lines: string[]): number {
+  let end = lines.length
+  while (end > 0 && (!lines[end - 1] || NAME_RULE.test(lines[end - 1]))) end--
+  return end
+}
+
 /** The dashed rows a dialog draws around a diff or a command. */
 const DASHES = /^[╌┄┈─\s]+$/
 /** A line of advice a dialog may add under its kind, which says nothing of the call. */
@@ -91,8 +104,7 @@ const TIP = /^Tip:\s/
  */
 export function readAskMenu(rows: string[], expect?: string): AskMenu | undefined {
   const lines = rows.map(r => r.replace(/\s+$/, ''))
-  let end = lines.length
-  while (end > 0 && !lines[end - 1]) end--
+  let end = contentEnd(lines)
   if (end > 0 && FOOTER.test(lines[end - 1])) {
     end--
     while (end > 0 && !lines[end - 1]) end--
@@ -271,8 +283,7 @@ const Q_REVIEW = /^\s?Review your answers$/
  */
 export function readQuestionMenu(rows: string[]): QuestionMenu | undefined {
   const lines = rows.map(r => r.replace(/\s+$/, ''))
-  let end = lines.length
-  while (end > 0 && !lines[end - 1]) end--
+  const end = contentEnd(lines)
   if (end > 0 && Q_FOOTER.test(lines[end - 1])) return readQuestion(lines, end - 1)
   return readReview(lines, end)
 }

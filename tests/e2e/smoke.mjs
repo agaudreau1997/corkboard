@@ -665,6 +665,8 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
         '   2. No',
         '',
         ' Esc to cancel · Tab to amend',
+        // A session with a name has it in a rule under the dialog.
+        `${'─'.repeat(30)} CORK-270 Show the ask ─`,
       ].join('\n'),
     )
     const screenAsk = conv.locator('.ev-tool[data-tool="permission"]')
