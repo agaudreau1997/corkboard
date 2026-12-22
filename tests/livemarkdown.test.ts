@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { previewRanges, toggledTask, type PreviewRange } from '../src/shared/livemarkdown'
+import { imageMet, previewRanges, toggledTask, type PreviewRange } from '../src/shared/livemarkdown'
 
 // A document with the cursor written in as |, or a selection as two; none, and the editor has no
 // focus.
 function ranges(marked: string): { text: string; out: PreviewRange[] } {
+  const caret = marked.indexOf('|')
+  const { text, state } = parsed(marked)
+  return { text, out: previewRanges(state, caret >= 0) }
+}
+
+function parsed(marked: string): { text: string; state: EditorState } {
   const caret = marked.indexOf('|')
   const end = marked.indexOf('|', caret + 1)
   const text = marked.replaceAll('|', '')
@@ -16,7 +22,7 @@ function ranges(marked: string): { text: string; out: PreviewRange[] } {
     extensions: [markdown({ base: markdownLanguage })],
   })
   ensureSyntaxTree(state, state.doc.length, 5000)
-  return { text, out: previewRanges(state, caret >= 0) }
+  return { text, state }
 }
 
 // What a document reads as with its hidden ranges taken out.
@@ -32,6 +38,49 @@ const classes = (marked: string) =>
   ranges(marked)
     .out.filter(r => r.kind === 'mark' || r.kind === 'line')
     .map(r => r.cls)
+
+// The image a move stops on, from the first | to the second (or back, from the second to the first).
+function met(marked: string, forward = true): string | undefined {
+  const { text, state } = parsed(marked)
+  const { from, to } = state.selection.main
+  const image = forward ? imageMet(state, from, to, true) : imageMet(state, to, from, false)
+  return image && text.slice(image.from, image.to)
+}
+
+describe('imageMet', () => {
+  it('stops a move on the image it would step over or come up against', () => {
+    expect(met('On|e\n|![](a.png)\nTwo')).toBe('![](a.png)')
+    expect(met('On|e\n![](a.png)|\nTwo')).toBe('![](a.png)')
+    expect(met('One\n|![](a.png)\nTw|o', false)).toBe('![](a.png)')
+    expect(met('One\n![](a.png)|\nTw|o', false)).toBe('![](a.png)')
+  })
+
+  it('stops on the nearest of several, whichever way it goes', () => {
+    expect(met('|One\n![](a.png)\n![](b.png)\nTwo|')).toBe('![](a.png)')
+    expect(met('|One\n![](a.png)\n![](b.png)\nTwo|', false)).toBe('![](b.png)')
+    // From one image's end, the next: never the one it leaves.
+    expect(met('![](a.png)|\n|![](b.png)')).toBe('![](b.png)')
+    expect(met('![](a.png)|\n|![](b.png)', false)).toBe('![](a.png)')
+  })
+
+  it('comes to the image past the mark that opens its line', () => {
+    expect(met('|One\n- |![](a.png)')).toBe('![](a.png)')
+    expect(met('|One\n> |![](a.png)')).toBe('![](a.png)')
+  })
+
+  it('leaves a move alone that stops at the words before an image, or meets none', () => {
+    expect(met('|Look: |![](a.png)')).toBeUndefined()
+    expect(met('![](a.png)| there|', false)).toBeUndefined()
+    expect(met('|One\n|\n![](a.png)')).toBeUndefined()
+    expect(met('|One| [link](a.png)')).toBeUndefined()
+  })
+
+  it('goes nowhere from the edge of the text an image is at', () => {
+    const { state } = parsed('![](a.png)')
+    expect(imageMet(state, 0, 0, false)).toBeUndefined()
+    expect(imageMet(state, 10, 10, true)).toBeUndefined()
+  })
+})
 
 describe('previewRanges', () => {
   it('hides the marks of every format while the editor is not focused', () => {
@@ -71,6 +120,13 @@ describe('previewRanges', () => {
     expect(selected('Look: |![a cat](CORK-1/cat.png)|')).toBe(true)
     expect(selected('|Look: ![a cat](CORK-1/cat.png) now|')).toBe(true)
     expect(selected('Look: |![a cat](CORK-1/cat|.png)')).toBe(false)
+  })
+
+  it('makes a line of an image that has it to itself, a list or quote mark aside', () => {
+    const imageLines = (marked: string) => classes(marked).filter(c => c === 'cm-md-imageline').length
+    expect(imageLines('One\n![](a.png)\n![](b.png)\nTwo')).toBe(2)
+    expect(imageLines('- ![](a.png)\n- [ ] ![](b.png)\n\n1. ![](c.png)\n\n> ![](d.png)')).toBe(4)
+    expect(imageLines('Look: ![](a.png)\n\n![](a.png) there\n\n![](a.png) ![](b.png)')).toBe(0)
   })
 
   it("draws a quote's lines with a bar and hides its >", () => {
