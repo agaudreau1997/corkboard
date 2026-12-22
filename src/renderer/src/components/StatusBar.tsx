@@ -11,6 +11,7 @@
 //   time) gets its box once it has, and the others don't wait for it. Push, Pull and Run sit joined
 //   at the box's end, so it is plain which repo they act on; Run is Stop and Restart while that repo's run goes, and each repo's run is
 //   its own, so a game and its engine run side by side. Push asks first; Pull only fast-forwards.
+//   A right-click anywhere on the box opens a terminal in that repo.
 // - the board repo's sync, only while it runs (once it has run a while) or once it stopped
 //   (useSyncNotice): syncing it is the app's job, so while all is well it says nothing. Stopped,
 //   it says what happened, with *Look* (a shell in the board repo, where `git status` tells the
@@ -24,6 +25,7 @@ import type { BoardRun, CodeRepo, RepoStatus } from '@shared/types'
 import { actions, projectIdOf, runKey, sameRun, sessionInFront, useStore } from '../state'
 import { filesBoardOf } from '../files'
 import { useSyncNotice } from '../syncnotice'
+import { openContextMenu } from './ContextMenu'
 import { Icon } from './Icon'
 
 export function StatusBar() {
@@ -147,6 +149,20 @@ function RepoBox({
       aria-label={name}
       style={{ '--repo-hue': repoHue(name) } as CSSProperties}
       title={def?.about ? `${status.repo}: ${def.about}` : status.repo}
+      onContextMenu={e =>
+        // Above the pointer: the bar is at the foot of the window.
+        openContextMenu(
+          e,
+          [
+            {
+              label: 'Open terminal here',
+              hint: name,
+              onSelect: () => void actions.repoTerminal(path, status.repo, several ? `shell · ${name}` : 'shell'),
+            },
+          ],
+          { above: true },
+        )
+      }
     >
       <span className="repo-name">{name}</span>
       <button

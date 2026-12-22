@@ -1598,6 +1598,15 @@ export const actions = {
     await api.pty.create({ title: 'shell', boardPath })
   },
 
+  /** A shell in one of a board's code repos, from its box in the status bar. */
+  async repoTerminal(boardPath: string, dir: string, title: string) {
+    try {
+      await api.pty.create({ title, boardPath, cwd: dir })
+    } catch (error) {
+      actions.toast(errorText(error), 'error')
+    }
+  },
+
   /**
    * Ends a session on request (its menu, a middle click on its row or its tab), asking first when
    * that would stop something running in it; with `always`, asking first whatever runs in it, short
