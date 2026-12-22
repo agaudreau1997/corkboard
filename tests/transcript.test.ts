@@ -405,6 +405,38 @@ describe("Claude Code's queued messages", () => {
     expect(queuedOf(queued)).toEqual(['! ls'])
   })
 
+  // An event of a session whose tools are REPL and Poll, as 2.1.354 queues it (its text left out).
+  const scriptEnd = (n: number) => `<event kind="repl-eval" at="2026-12-22T02:24:23.861Z" eval="${n}" ms="32356" status="settled"></event>`
+  const poll = (id: string) => line({ type: 'assistant', uuid: id, message: { content: [{ type: 'tool_use', id, name: 'Poll', input: {} }] } })
+  const polled = (id: string, text: string) =>
+    line({ type: 'user', uuid: `${id}-r`, timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] } })
+
+  it("never shows the events of Claude Code's own scripts as queued, nor as the person's line", () => {
+    const parser = claudeTranscriptParser()
+    parser.push(user('Start', 'u0'))
+    const status = '<event kind="repl-status" at="2026-12-22T01:22:06.599Z" pending="1">1 eval still pending: #1 running for 30s</event>'
+    expect(queuedOf(parser.push(enqueue(scriptEnd(1)) + enqueue(status)))).toBeUndefined()
+    expect(queuedOf(parser.push(enqueue('And the docs') + enqueue(scriptEnd(2))))).toEqual(['And the docs'])
+    const events = parser.push(absorbed(scriptEnd(1), '') + user('<event nonce="TLSvJWY9" kind="repl-eval" eval="3">done</event>', 'u1'))
+    expect(events.filter(e => e.t === 'user')).toEqual([])
+  })
+
+  it("shows a message of the person's that starts with an event tag of their own", () => {
+    const parser = claudeTranscriptParser()
+    parser.push(user('Start', 'u0'))
+    expect(queuedOf(parser.push(enqueue('<event name="click"> is what I meant')))).toEqual(['<event name="click"> is what I meant'])
+  })
+
+  it("lets the events a Poll's result holds leave the queue, and the person's messages wait", () => {
+    const parser = claudeTranscriptParser()
+    parser.push(user('Start', 'u0') + poll('p1') + enqueue(scriptEnd(1)) + enqueue(scriptEnd(2)))
+    expect(queuedOf(parser.push(enqueue('Waiting')))).toEqual(['Waiting'])
+    const result = polled('p1', '<event nonce="n" kind="repl-eval" eval="1">ok</event>\n<event nonce="n" kind="repl-eval" eval="2">ok</event>')
+    expect(parser.push(dequeue + dequeue + result).some(e => e.t === 'queued')).toBe(false)
+    // The events gone, the message is the first in line, for a dequeue whose line holds other words.
+    expect(queuedOf(parser.push(dequeue + user('Said otherwise', 'u1')))).toEqual([])
+  })
+
   it('empties the queue when the person takes it back into the input', () => {
     const parser = claudeTranscriptParser()
     parser.push(user('Start', 'u0'))

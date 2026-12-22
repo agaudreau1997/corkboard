@@ -59,6 +59,11 @@
 //   line at all; or once the turn ends, as a `dequeue` line (no content) and the user line it
 //   becomes. `popAll` takes them all back into the TUI's input (Up, or Esc). The queue holds the
 //   notifications and other sessions' messages too, in the same lines (`Queue`).
+// - A session whose tools are REPL and Poll (2.1.354) queues an event each time a script ends or is
+//   still running: `<event kind="repl-eval" at="..." eval="1" ms="48" status="settled"></event>`, or
+//   `repl-status`. It leaves as the others do at a tool result (`remove`), or, when the agent waits
+//   in a Poll call, as a `dequeue` line and that call's result, which holds the event (a `nonce`
+//   added, its text filled in) and no text of the line's own.
 
 import type {
   QueuedMessage,
@@ -109,8 +114,9 @@ type Line = {
 }
 
 // What Claude Code wraps the text it puts in the person's turn in: never the person's own words.
+// `event` is a word a person's own markup could start with, so it counts only with its attributes.
 const INJECTED =
-  /^\s*<(system-reminder|agent-message|local-command-[\w-]+|bash-stdout|bash-stderr|task-notification|ci-monitor-event|ide_[\w-]+|scheduled-task|artifact-content[\w-]*|command-message|command-args)\b/
+  /^\s*<(?:(?:system-reminder|agent-message|local-command-[\w-]+|bash-stdout|bash-stderr|task-notification|ci-monitor-event|ide_[\w-]+|scheduled-task|artifact-content[\w-]*|command-message|command-args)\b|event (?:nonce|kind)=")/
 // A line whose type is a bookkeeping one, told from its start without parsing it: most of a long
 // transcript's bytes are these (`api-request-blob` lines reach a megabyte).
 // A queue-operation line is read for what it queues, and an attachment for a queued message taken in.
@@ -396,10 +402,12 @@ function queuedWords(content: string): string | undefined {
  * Claude Code's queue as its lines tell it, in order: `changed` says when the person's part of it
  * is news, and `event` is the list to send then. A `dequeue` line doesn't say what it took, so the
  * user line after it does: the queued texts it holds leave, or the first in line when it holds none.
+ * When that line is a Poll's result, what the dequeues took was Claude Code's own (`polled`).
  */
 class Queue {
   private list: { content: string; at: string }[] = []
-  private dequeued = false
+  /** Dequeues whose user line is still to come. */
+  private dequeued = 0
   private sent = '[]'
   changed = false
 
@@ -429,7 +437,7 @@ class Queue {
         const i = content ? this.list.findIndex(q => q.content === content) : -1
         if (i >= 0) return this.update(this.list.filter((_, j) => j !== i))
         // A dequeue says nothing of what it took: the user line that follows does.
-        if (line.operation === 'dequeue') this.dequeued = true
+        if (line.operation === 'dequeue') this.dequeued++
         return
       }
       case 'popAll':
@@ -443,8 +451,18 @@ class Queue {
     if (!said) return
     const left = this.list.filter(q => !q.content.trim() || !said.includes(q.content.trim()))
     if (left.length === this.list.length && this.dequeued) left.shift()
-    this.dequeued = false
+    this.dequeued = 0
     this.update(left)
+  }
+
+  /**
+   * A Poll's result, which the events dequeued before it are in: they leave, first in line first.
+   * Left in the list, they would be what the next unmatched dequeue drops, not the person's message.
+   */
+  polled(): void {
+    let left = this.dequeued
+    this.dequeued = 0
+    this.update(this.list.filter(q => queuedWords(q.content) !== undefined || left-- <= 0))
   }
 
   event(): TranscriptEvent {
@@ -506,6 +524,7 @@ export function claudeTranscriptParser(): TranscriptParser {
     const call = open.get(str(block.tool_use_id))
     if (!call) return
     open.delete(call.event.id)
+    if (call.event.name === 'Poll') queue.polled()
     const result = obj(line.toolUseResult)
     const rejected = line.toolUseResult === 'User rejected tool use'
     const failed = block.is_error === true || rejected
