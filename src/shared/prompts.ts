@@ -18,6 +18,10 @@
 // repo the session works in, where it is (a worktree of it, for a worktree session) and what it
 // is, and say that the commit rule holds in every one of them: a personal project's trailer goes
 // into a fork of someone else's repo too, where it stays in the fork's history.
+//
+// A board with a list for known test failures (`failures` in the context) has its tackles share the
+// failing and flaky tests that aren't theirs there: sessions running side by side otherwise each
+// diagnose the same ones, fix them in their own branch, or blame their own change.
 
 import { sharedPrefixKeys } from './project'
 import { foldIds } from './sessioncards'
@@ -55,6 +59,21 @@ export type PromptContext = {
    * the prompt names each. The paths are this machine's (a worktree's, for a worktree session).
    */
   repos?: PromptRepo[]
+  /** The list sessions share the failing and flaky tests that aren't theirs in, when there is one. */
+  failures?: PromptFailures
+}
+
+/** The known test failures list as a prompt names it: the board's own, or a parent board's. */
+export type PromptFailures = {
+  /** The list's id and title. */
+  list: string
+  title: string
+  /** The key of the board it is on, which the tools take; a session without them gets the folder. */
+  board?: string
+  /** That board's card id prefix, for a new card's file. */
+  prefix: string
+  /** Absolute path of that board's cards folder. */
+  cardsDir: string
 }
 
 /** A code repo as a prompt names it. */
@@ -280,9 +299,47 @@ export function tacklePrompt(cards: Card[], ctx: PromptContext): string {
   if (!ctx.cloud) rules.push("Don't commit in the board repo; the board app commits it.")
   parts.push(rules.map(r => `- ${r}`).join('\n'))
 
+  const failures = failuresRule(ctx)
+  if (failures) parts.push(failures)
   const notes = ctx.meta.promptNotes?.trim()
   if (notes) parts.push(notes)
   return parts.join('\n\n')
+}
+
+/**
+ * How a tackle's session treats a failing test it didn't cause: look in the board's list for them
+ * before the tests, note what it saw on the card that covers the failure or file one, and leave the
+ * fix alone. The list is searched by title, so a new card carries the test's name there; and the
+ * whole board is searched before one is made, since a failure someone tackles has left the list.
+ * The cloud can't reach the board, and is told nothing.
+ */
+function failuresRule(ctx: PromptContext): string | undefined {
+  const at = ctx.failures
+  if (!at || ctx.cloud) return undefined
+  const tools = ctx.mcp && at.board
+  const inBranch = ctx.work
+    ? "name the failure card's Jira key in that commit (ask me for one if it has none), never its card id,"
+    : "give that commit the failure card's `Card:` trailer too,"
+  const rules = [
+    tools
+      ? `Before running the tests, look at that list: search_cards with \`board: ${at.board}\` and \`list: ${at.list}\`, and get_card for what a card says.`
+      : `Before running the tests, look at that list: the cards in ${at.cardsDir} with \`list: ${at.list}\` in their front matter (leave out those with \`archived: true\`).`,
+    'When a test fails, check whether your change caused it: rerun it, and run it on the commit your work started from.',
+    `If it isn't yours and a card in that list covers it, add a line with what you saw to that card's description (date, test, error, commit, flaky or failing every time), don't investigate it further, and carry on with your work. ${
+      tools
+        ? 'update_card replaces the whole description: read the card right before, and keep what it says.'
+        : 'Set the card\'s `updated:` (now, ISO UTC).'
+    }`,
+    `If no card there covers it, search the whole board for the test's name, since a failure someone is fixing has left the list. Still none: file it in that list, ${
+      tools
+        ? 'with create_card'
+        : `as ${at.prefix}-<n>.md in the same folder with the next free number (front matter: \`id\`, \`title\`, \`list: ${at.list}\`, \`pos\`, \`created\`, \`updated\`, \`links\`)`
+    }. Put the test's name in the title, and in the description the error, how to reproduce it, whether it is flaky or fails every time, and your findings so far. Link it (\`links\`) to the card you are working on.`,
+    `Don't fix it in your branch unless it blocks the card you are working on; if you do, ${inBranch} and say so on the failure card.`,
+    'Tell me in your final summary which known failures you hit or filed.',
+  ]
+  const where = tools ? `\`${at.list}\`, on the board \`${at.board}\`` : `\`${at.list}\``
+  return `Known test failures: sessions share the failing and flaky tests that aren't theirs in the "${at.title}" list (${where}), so that each one doesn't diagnose them again.\n${rules.map(r => `- ${r}`).join('\n')}`
 }
 
 /**

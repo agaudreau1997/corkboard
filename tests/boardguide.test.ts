@@ -47,6 +47,13 @@ describe('the board guide', () => {
     expect(personal).toContain('`jira`')
   })
 
+  it('says what a known test failures list is for', () => {
+    for (const text of [boardGuide('my-boards'), boardGuide('my-boards', { work: true })]) {
+      expect(text).toContain('`flow.failures`')
+      expect(text).toContain('## Known test failures')
+    }
+  })
+
   it('a new board repo gets one beside its README', async () => {
     const root = path.join(dir, 'boards')
     await prepareBoardRepo(root)

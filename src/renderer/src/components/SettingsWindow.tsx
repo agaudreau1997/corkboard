@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { describeAccount } from '@shared/account'
 import { agentCapabilities, AGENTS, agentOf, instructionsFiles, type AgentDefinition } from '@shared/agents'
 import { AGENTS_GUIDE_FILE, BOARD_GUIDE_FILE } from '@shared/boardguide'
-import { savedLists, setListComplete } from '@shared/boardmeta'
+import { savedFlow, savedLists, setListComplete } from '@shared/boardmeta'
 import { freezeListColors, listCompletes } from '@shared/cardfile'
 import type { IconName } from '@shared/icons'
 import { isTicketUrl } from '@shared/project'
@@ -213,6 +213,7 @@ function useBoardDraft(path: string | undefined) {
   const [meta, setMetaRaw] = useState<BoardMeta | undefined>(board?.meta)
   const [rows, setRowsRaw] = useState<RepoRow[]>(() => (board ? repoRowsOf(board, savedLocal ?? {}) : []))
   const [runInherited] = useState(board?.run && !board.meta.run ? board.run.command : undefined)
+  const [failuresInherited] = useState(board?.failures && board.failures.board !== board.path ? board.failures : undefined)
   const [touched, setTouched] = useState(false)
   const setMeta = (next: BoardMeta) => {
     setMetaRaw(next)
@@ -250,14 +251,14 @@ function useBoardDraft(path: string | undefined) {
       title: meta.title,
       lists,
       ...repos,
-      flow: meta.flow?.doing || meta.flow?.done ? meta.flow : undefined,
+      flow: savedFlow(meta.flow, meta.lists, lists),
       promptNotes: meta.promptNotes || undefined,
       run: rows.length ? savedRun(rows[0].run, rows[0].runWas) : board.meta.run,
     })
     await actions.loadBoard(path)
     await actions.refreshTree()
   }
-  return { board, meta, setMeta, rows, setRows, runInherited, save }
+  return { board, meta, setMeta, rows, setRows, runInherited, failuresInherited, save }
 }
 
 type BoardDraft = ReturnType<typeof useBoardDraft>
@@ -1416,6 +1417,29 @@ function Flow({ board: b }: { board: BoardDraft }) {
                 {l.title}
               </option>
             ))}
+          </select>
+        </Row>
+        <Row
+          name="Known test failures go in"
+          kept="repo"
+          help="Where sessions share failing and flaky tests they didn't cause, so the next one doesn't diagnose them again. Child boards on the same code repo use it too."
+        >
+          <select
+            aria-label="Known test failures go in"
+            value={meta.flow?.failures ?? ''}
+            onChange={e => setMeta({ ...meta, flow: { ...meta.flow, failures: e.target.value || undefined } })}
+          >
+            <option value="">
+              {b.failuresInherited ? `${b.failuresInherited.title}, on ${b.failuresInherited.boardTitle} (inherited)` : '(nowhere: sessions keep them to themselves)'}
+            </option>
+            {/* An archived list is out of sight, so the store takes it for none: only the one chosen shows. */}
+            {meta.lists
+              .filter(l => !l.archived || l.id === meta.flow?.failures)
+              .map(l => (
+                <option key={l.id} value={l.id}>
+                  {l.title}
+                </option>
+              ))}
           </select>
         </Row>
       </Group>

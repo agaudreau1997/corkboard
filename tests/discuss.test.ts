@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { discussPrompt, sessionName, untanglePrompt } from '@shared/prompts'
 import type { BoardMeta, Card } from '@shared/types'
 import { BoardStore } from '../src/main/store'
-import { tackle } from '../src/main/tackle'
+import { promptFor, tackle } from '../src/main/tackle'
 
 let root: string
 beforeEach(() => {
@@ -196,6 +196,22 @@ describe('starting a discussion', () => {
     await tackle({ boardPath: p, cardIds: ['G-1'], mode: 'local' }, store, ptys)
     expect(runs.at(-1)).not.toContain('--mcp-config')
     expect(runs.at(-1)!.at(-1)).not.toContain('corkboard tools')
+  })
+
+  it("names a parent board's known test failures list by that board's key, or its folder without the tools", async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const p = await store.createBoard('', 'Game', 'G')
+    const child = await store.createBoard(p, 'Ideas', 'I')
+    const { lists, flow } = store.board(p).meta
+    await store.updateMeta(p, { lists: [...lists, { id: 'flaky', title: 'Flaky' }], flow: { ...flow, failures: 'flaky' } })
+    await store.createCard(child, { title: 'Turrets', list: 'todo' })
+    const { ptys, runs } = fakePtys()
+    await tackle({ boardPath: child, cardIds: ['I-1'], mode: 'local' }, store, ptys, `game:${child}`, '/profile/mcp.json')
+    expect(runs.at(-1)!.at(-1)).toContain(`search_cards with \`board: game:${p}\` and \`list: flaky\``)
+    const copied = promptFor({ boardPath: child, cardIds: ['I-1'], mode: 'local' }, store)
+    expect(copied).toContain(`the cards in ${path.join(root, p, 'cards')} with \`list: flaky\``)
+    expect(copied).toContain('as G-<n>.md in the same folder')
   })
 
   it('refuses a discussion in the cloud or a worktree', async () => {

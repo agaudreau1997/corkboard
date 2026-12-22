@@ -361,6 +361,66 @@ describe('tackle prompts', () => {
   })
 })
 
+describe('the known test failures rule of a tackle prompt', () => {
+  const meta: BoardMeta = { key: 'RS', title: 'Robot shooter', lists: [{ id: 'todo', title: 'todo' }] }
+  const failures = { list: 'known-failures', title: 'Known test failures', board: 'game:robot-shooter', prefix: 'RS', cardsDir: '/b/robot-shooter/cards' }
+  const ctx = {
+    meta,
+    boardRoot: '/b',
+    cardFile: (id: string) => `/b/robot-shooter/cards/${id}.md`,
+    linkTitle: () => undefined,
+    cloud: false,
+    failures,
+  }
+  const heading = 'Known test failures: sessions share'
+
+  it('is there only for a board with the list, and not in the cloud, which has no board', () => {
+    expect(tacklePrompt([base], ctx)).toContain(heading)
+    expect(tacklePrompt([base], { ...ctx, failures: undefined })).not.toContain('Known test failures')
+    expect(tacklePrompt([base], { ...ctx, cloud: true })).not.toContain('Known test failures')
+    expect(discussPrompt([base], ctx)).not.toContain(heading)
+    // The board's own notes still come last.
+    const noted = tacklePrompt([base], { ...ctx, meta: { ...meta, promptNotes: 'Use opus-xhigh.' } })
+    expect(noted.endsWith('Use opus-xhigh.')).toBe(true)
+  })
+
+  it('with the MCP server: the list by its board key and id, through the tools', () => {
+    const prompt = tacklePrompt([base], { ...ctx, mcp: true })
+    expect(prompt).toContain('"Known test failures" list (`known-failures`, on the board `game:robot-shooter`)')
+    expect(prompt).toContain('search_cards with `board: game:robot-shooter` and `list: known-failures`')
+    expect(prompt).toContain('update_card replaces the whole description')
+    expect(prompt).toContain('file it in that list, with create_card')
+    expect(prompt).not.toContain('/b/robot-shooter/cards with')
+  })
+
+  it('without it: the card files of the board the list is on', () => {
+    const prompt = tacklePrompt([base], ctx)
+    expect(prompt).toContain('the cards in /b/robot-shooter/cards with `list: known-failures` in their front matter')
+    expect(prompt).toContain('as RS-<n>.md in the same folder')
+    expect(prompt).not.toContain('search_cards')
+    expect(prompt).not.toContain('create_card')
+    expect(prompt).not.toContain('update_card')
+  })
+
+  it("a personal project: a fix it had to make carries the failure card's trailer", () => {
+    for (const mcp of [true, false]) {
+      const prompt = tacklePrompt([base], { ...ctx, mcp })
+      expect(prompt).toContain("give that commit the failure card's `Card:` trailer too")
+      expect(prompt).not.toContain('Jira')
+    }
+  })
+
+  it('a work project: its Jira key instead, never its card id, and the rule names no id', () => {
+    const card = { ...base, jira: 'SPDI-42' }
+    for (const mcp of [true, false]) {
+      const prompt = tacklePrompt([card], { ...ctx, mcp, work: true })
+      expect(prompt).toContain("name the failure card's Jira key in that commit (ask me for one if it has none), never its card id")
+      expect(prompt).not.toContain("the failure card's `Card:` trailer")
+      expect(prompt.replace('/b/robot-shooter/cards/RS-886.md', '')).not.toMatch(/\bRS-\d+\b/)
+    }
+  })
+})
+
 describe('prompts of a board with several code repos', () => {
   const meta: BoardMeta = { key: 'RS', title: 'Robot shooter', lists: [{ id: 'done', title: 'Done' }], flow: { done: 'done' } }
   const repos = [

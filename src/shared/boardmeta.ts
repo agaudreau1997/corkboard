@@ -14,7 +14,7 @@
 // board folder the flow doesn't name yet goes at the end.
 
 import { freezeListColors, LIST_SORTS, listColorAt, listCompletes, listSort, slugify } from './cardfile'
-import type { BoardMeta, BoardRun, FlowEntry, ListDef } from './types'
+import type { BoardMeta, BoardRun, FailuresList, FlowEntry, ListDef } from './types'
 
 /** `base`, or `base-2`, `base-3`, ... : the first not already a list of the board. */
 export function uniqueListId(base: string, lists: Pick<ListDef, 'id'>[]): string {
@@ -211,13 +211,14 @@ export function describeBoardChange(dir: string, before: BoardMeta | undefined, 
     const boardFirst = before.children === undefined && to.some((k, i) => k.startsWith('board:') && to.slice(i).some(x => x.startsWith('list:')))
     if (common(from, to) !== common(to, from) || boardFirst) lines.push(`Reorder the lists and boards${on}`)
   }
-  for (const role of ['doing', 'done'] as const) {
+  for (const role of ['doing', 'done', 'failures'] as const) {
     const from = before.flow?.[role]
     const to = now.flow?.[role]
     if (from === to) continue
     const title = now.lists.find(l => l.id === to)?.title ?? to
     if (role === 'doing') lines.push(to ? `Tackling moves cards to ${title}${on}` : `Tackling leaves cards where they are${on}`)
-    else lines.push(to ? `Finished cards go to ${title}${on}` : `Finished cards stay where they are${on}`)
+    else if (role === 'done') lines.push(to ? `Finished cards go to ${title}${on}` : `Finished cards stay where they are${on}`)
+    else lines.push(to ? `Known test failures go in ${title}${on}` : `Known test failures go in no list${on}`)
   }
   describeRun(lines, before.run, now.run, '', on)
   // The other repos' runs, by name; a repo added or removed takes its run along unsaid.
@@ -295,4 +296,24 @@ export function savedLists(edited: ListDef[], saved: Pick<ListDef, 'id'>[]): Lis
     lists.push(next)
   }
   return lists
+}
+
+/**
+ * The flow a board's settings dialog saves: a list the dialog added got its id with its title as it
+ * was saved (`savedLists`, one list for each of `edited` in the same order), so a role given to it
+ * follows it there. None at all for a board that gives its lists no role.
+ */
+export function savedFlow(flow: BoardMeta['flow'], edited: Pick<ListDef, 'id'>[], saved: Pick<ListDef, 'id'>[]): BoardMeta['flow'] {
+  const ids = new Map(edited.map((l, i) => [l.id, saved[i]?.id ?? l.id]))
+  const roles = Object.entries(flow ?? {}).flatMap(([role, id]) => (id ? [[role, ids.get(id) ?? id]] : []))
+  return roles.length ? Object.fromEntries(roles) : undefined
+}
+
+/**
+ * The known test failures list a board names itself (`flow.failures`), if it has one to use: a list
+ * since removed or archived is none, or sessions would file cards nobody sees.
+ */
+export function failuresList(board: string, meta: Pick<BoardMeta, 'title' | 'lists' | 'flow'>): FailuresList | undefined {
+  const list = meta.lists.find(l => l.id === meta.flow?.failures && !l.archived)
+  return list && { board, boardTitle: meta.title, list: list.id, title: list.title }
 }

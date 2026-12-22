@@ -78,8 +78,10 @@ export function applyBoardChange(meta: BoardMeta, change: BoardChange): BoardMet
       const pick = (asked: string | null | undefined, was: string | undefined) => (asked === undefined ? was : (asked ?? undefined))
       const doing = pick(change.doing, meta.flow?.doing)
       const done = pick(change.done, meta.flow?.done)
-      const flow = { ...(doing ? { doing } : {}), ...(done ? { done } : {}) }
-      return patchMeta(meta, { flow: doing || done ? flow : undefined })
+      // The roles this never changes (`failures`, set on the desktop) stay as they are.
+      const { doing: _, done: __, ...others } = meta.flow ?? {}
+      const flow = { ...(doing ? { doing } : {}), ...(done ? { done } : {}), ...others }
+      return patchMeta(meta, { flow: Object.keys(flow).length ? flow : undefined })
     }
   }
 }

@@ -81,6 +81,12 @@ describe('changing a board', () => {
     expect(gh.writes.at(-1)!.message).toBe('Rename board cork: Corkboard')
   })
 
+  it("keeps the flow's known test failures list, which only the desktop sets", () => {
+    const meta = { key: 'C', title: 'C', lists, flow: { doing: 'doing', failures: 'todo' } }
+    expect(applyBoardChange(meta, { kind: 'flow', done: 'done' }).flow).toEqual({ doing: 'doing', done: 'done', failures: 'todo' })
+    expect(applyBoardChange(meta, { kind: 'flow', doing: null }).flow).toEqual({ failures: 'todo' })
+  })
+
   it('moves a list past its visible neighbour, archived ones staying put', () => {
     const meta = { key: 'C', title: 'C', lists: [lists[0], { id: 'old', title: 'Old', archived: true }, lists[1], lists[2]] }
     const moved = applyBoardChange(meta, { kind: 'moveList', list: 'todo', by: 1 })
