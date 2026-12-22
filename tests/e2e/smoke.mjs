@@ -486,7 +486,8 @@ async function checkConversationView(cardId, sessionId, file, { mcpUrl, mcpToken
   // A message sent while the turn runs: queued under the conversation, then the person's line once
   // the turn takes it in (the lines Claude Code writes for one absorbed mid-turn).
   const queue = (operation, extra) => JSON.stringify({ type: 'queue-operation', operation, sessionId, content: 'Also the drill', ...extra }) + '\n'
-  appendFileSync(file, queue('enqueue'))
+  // An event of the agent's own scripts is queued in the same lines, and shows nowhere.
+  appendFileSync(file, queue('enqueue', { content: '<event kind="repl-eval" at="2026-12-22T02:24:23.861Z" eval="1" ms="48" status="settled"></event>' }) + queue('enqueue'))
   const queuedLine = conv.locator('.ev-user.queued')
   check(
     !!(await until(async () => (await queuedLine.locator('.queued-tag').textContent()) === 'Queued' && ((await queuedLine.textContent()) ?? '').endsWith('Also the drill'))),
