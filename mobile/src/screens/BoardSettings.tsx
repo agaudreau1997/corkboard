@@ -1,9 +1,11 @@
 // A board's settings, what of them applies on a phone: its title, its lists (their colours, names
 // and order, adding one, archiving and restoring), and the flow (the lists tackling and finishing
-// move cards to). The code repo and prompt notes are for Claude sessions, which the phone doesn't
-// start: shown, not edited. Each change is written at once, one commit each, like the desktop's.
+// move cards to). The code repo, the known test failures list and the prompt notes are for Claude
+// sessions, which the phone doesn't start: shown, not edited. Each change is written at once, one
+// commit each, like the desktop's.
 
 import { useState } from 'react'
+import { failuresList } from '@shared/boardmeta'
 import { LIST_COLORS, listColorAt } from '@shared/cardfile'
 import type { BoardMeta, ListDef } from '@shared/types'
 import type { BoardChange } from '../repo/boardchange'
@@ -33,6 +35,7 @@ export function BoardSettings(props: {
     onChange(change)
   }
   const live = meta.lists.filter(l => !l.archived)
+  const failures = failuresList('', meta)
 
   return (
     <>
@@ -125,7 +128,7 @@ export function BoardSettings(props: {
           </select>
         </label>
 
-        {(meta.codeRepo || meta.promptNotes) && (
+        {(meta.codeRepo || meta.promptNotes || failures) && (
           <>
             <h3>For Claude sessions</h3>
             <p className="note">Set on the desktop, where the sessions start.</p>
@@ -133,6 +136,12 @@ export function BoardSettings(props: {
               <p className="settings-readonly">
                 <span>Code repo</span>
                 <code>{meta.codeRepo}</code>
+              </p>
+            )}
+            {failures && (
+              <p className="settings-readonly">
+                <span>Known test failures go in</span>
+                {failures.title}
               </p>
             )}
             {meta.promptNotes && (

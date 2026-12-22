@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, promises as fs, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
-import { metaText, moveListDefs, patchMeta, uniqueListId } from '@shared/boardmeta'
+import { failuresList, metaText, moveListDefs, patchMeta, uniqueListId } from '@shared/boardmeta'
 import { flowWith, flowWithout, isUnder, movedPath, planBoardMove } from '@shared/boardmove'
 import {
   between,
@@ -232,6 +232,15 @@ export class BoardStore {
       if (board.repos?.length) {
         const { run: _, ...main } = board.repos[0]
         board.repos[0] = board.run ? { ...main, run: board.run } : main
+      }
+      // A failing test belongs to the code it tests, so the list for them is inherited only as far
+      // as the code repo is: a board that names a repo of its own answers for its own failures.
+      board.failures = undefined
+      for (let at: string | undefined = board.path; at !== undefined && !board.failures; at = parentPath(at)) {
+        const meta = this.boards.get(at)?.meta
+        if (!meta) continue
+        board.failures = failuresList(at, meta)
+        if (meta.codeRepo || repoDefs(meta)) break
       }
     }
   }

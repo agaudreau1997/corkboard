@@ -112,6 +112,28 @@ describe('BoardStore', () => {
     expect(fresh.board(child).run).toEqual({ command: 'npm run preview' })
   })
 
+  it('gives child boards the known test failures list of the board whose code repo they share', async () => {
+    const store = new BoardStore(root)
+    await store.init()
+    const parent = await store.createBoard('', 'Game', 'G')
+    const child = await store.createBoard(parent, 'Ideas', 'I')
+    expect(store.board(child).failures).toBeUndefined()
+    const { lists, flow } = store.board(parent).meta
+    await store.updateMeta(parent, { lists: [...lists, { id: 'flaky', title: 'Flaky' }], flow: { ...flow, failures: 'flaky' } })
+    const expected = { board: parent, boardTitle: 'Game', list: 'flaky', title: 'Flaky' }
+    expect(store.board(parent).failures).toEqual(expected)
+    expect(store.board(child).failures).toEqual(expected)
+    // One of its own wins; a code repo of its own ends the inheritance.
+    await store.updateMeta(child, { flow: { failures: 'todo' } })
+    expect(store.board(child).failures).toMatchObject({ board: child, list: 'todo' })
+    await store.updateMeta(child, { flow: undefined, codeRepo: '../ideas' })
+    expect(store.board(child).failures).toBeUndefined()
+    await store.updateMeta(child, { codeRepo: undefined, repos: [{ name: 'tools' }] })
+    expect(store.board(child).failures).toBeUndefined()
+    await store.updateMeta(child, { repos: undefined })
+    expect(store.board(child).failures).toEqual(expected)
+  })
+
   it('numbers cards per board and writes them as files', async () => {
     const store = new BoardStore(root)
     await store.init()

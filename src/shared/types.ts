@@ -46,8 +46,13 @@ export type BoardMeta = {
    * order without the boards. Unset: the lists in their order, then the child boards.
    */
   children?: FlowEntry[]
-  /** Lists the tackle buttons move cards to; unset means "leave the card where it is". */
-  flow?: { doing?: string; done?: string }
+  /**
+   * The lists cards go to as they are worked: a tackle moves its cards to `doing` and a session a
+   * finished one to `done` (unset: "leave the card where it is"). `failures` is where sessions share
+   * the failing and flaky tests they didn't cause (unset: they aren't told to); child boards that
+   * name no code repo of their own inherit it, resolved on `LoadedBoard.failures`.
+   */
+  flow?: { doing?: string; done?: string; failures?: string }
   /** Extra instructions appended to every prompt a tackle button sends. */
   promptNotes?: string
   /** What the status bar's Run button starts in the main code repo; inherited by child boards. */
@@ -216,6 +221,16 @@ export type CodeRepo = {
   run?: BoardRun
 }
 
+/** The list a board's sessions share known test failures in, and the board it is on. */
+export type FailuresList = {
+  /** The board that names it: the board itself, or one above it. */
+  board: string
+  boardTitle: string
+  /** The list's id and title. */
+  list: string
+  title: string
+}
+
 export type LoadedBoard = {
   path: string
   meta: BoardMeta
@@ -232,6 +247,8 @@ export type LoadedBoard = {
   codeRepoFrom?: CodeRepoFrom
   /** Its main code repo's run command, or the nearest parent board's; the others' are on `repos`. */
   run?: BoardRun
+  /** Its known test failures list (`flow.failures`) after inheritance; none when no board names one. */
+  failures?: FailuresList
   cards: Card[]
   map: BoardMap
 }

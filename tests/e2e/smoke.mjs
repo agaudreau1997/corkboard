@@ -2327,6 +2327,26 @@ try {
   const todoNow = scratchLists().find(l => l.id === 'todo')
   check(todoNow.color === todoWas.color && todoNow.sort === todoWas.sort, `and keeps its colour and its sort (${todoNow.color}, ${todoNow.sort})`)
 
+  // ---- a list for known test failures: added and picked in one visit, then named in the prompt ----
+  const scratchFlow = () => JSON.parse(readFileSync(path.join(root, 'scratch-board/board.json'), 'utf8')).flow
+  await page.locator('.board-head').getByRole('button', { name: 'Board settings', exact: true }).click()
+  await settingsSection('lists')
+  await settingsDialog.getByRole('button', { name: 'Add a list', exact: true }).click()
+  await settingsDialog.getByRole('textbox', { name: `List ${scratchLists().length + 1} title`, exact: true }).fill('Flaky tests')
+  await settingsSection('flow')
+  await settingsDialog.getByLabel('Known test failures go in').selectOption({ label: 'Flaky tests' })
+  await shot('08c-known-failures')
+  await settingsDialog.getByRole('button', { name: 'Save' }).click()
+  check(!!(await until(() => scratchFlow()?.failures === 'flaky-tests')), `a list added in the settings can be picked for known test failures before it is saved (${JSON.stringify(scratchFlow())})`)
+  check(scratchLists().some(l => l.id === 'flaky-tests') && scratchFlow().done === 'done', 'the list has that id, and the rest of the flow stays')
+  await page.locator(`.card[data-card="${olderId}"]`).click({ button: 'right' })
+  await page.locator('.ctx-menu').getByRole('menuitem', { name: 'Copy' }).hover()
+  await page.getByRole('menuitem', { name: /Tackle prompt/ }).click()
+  check(
+    !!(await until(async () => (await app.evaluate(({ clipboard }) => clipboard.readText())).includes('"Flaky tests" list (`flaky-tests`)'))),
+    "a card's tackle prompt then has the session share the failures that aren't its own there",
+  )
+
   // ---- the board repo commits itself ----
   const log = await until(() => {
     const out = execFileSync('git', ['log', '--format=%B', '-5'], { cwd: root }).toString()

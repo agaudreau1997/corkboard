@@ -150,7 +150,9 @@ export class Project {
   }
 
   board(rel: string): LoadedBoard {
-    return { ...this.store.board(rel), path: this.key(rel) }
+    const board = this.store.board(rel)
+    const failures = board.failures && { ...board.failures, board: this.key(board.failures.board) }
+    return { ...board, path: this.key(rel), failures }
   }
 
   /** What the project has archived, by board key, for the Archive section of its settings. */

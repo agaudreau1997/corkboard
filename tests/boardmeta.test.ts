@@ -5,12 +5,14 @@ import { describe, expect, it } from 'vitest'
 import {
   boardFlow,
   describeBoardChange,
+  failuresList,
   metaText,
   moveInFlow,
   moveListDefs,
   newListId,
   parseMetaText,
   patchMeta,
+  savedFlow,
   savedLists,
   setListComplete,
   uniqueListId,
@@ -143,6 +145,8 @@ describe('board.json', () => {
     expect(say({ lists: [meta.lists[1], meta.lists[0], meta.lists[2]] })).toContain('Reorder the lists on cork')
     expect(say({ flow: { doing: 'todo', done: 'done' } })).toEqual(['Tackling moves cards to To do on cork'])
     expect(say({ flow: { doing: 'doing' } })).toEqual(['Finished cards stay where they are on cork'])
+    expect(say({ flow: { ...meta.flow, failures: 'todo' } })).toEqual(['Known test failures go in To do on cork'])
+    expect(describeBoardChange('cork', { ...meta, flow: { ...meta.flow, failures: 'todo' } }, meta)).toEqual(['Known test failures go in no list on cork'])
     expect(say({ run: { command: 'npm run dev' } })).toEqual(['Run npm run dev on cork'])
     expect(describeBoardChange('cork', { ...meta, run: { command: 'npm run dev' } }, meta)).toEqual(['Remove the run command on cork'])
     expect(describeBoardChange('cork', { ...meta, run: { command: 'x' } }, { ...meta, run: { command: 'x', close: true } })).toEqual([
@@ -158,6 +162,29 @@ describe('board.json', () => {
     expect(between({}, repos({ command: 'scons' }))).toEqual(['Edit board cork'])
     expect(say({ promptNotes: 'x' })).toEqual(['Edit board cork'])
     expect(describeBoardChange('cork', undefined, meta)).toEqual(['Edit board cork'])
+  })
+
+  it('saves the settings dialog’s flow with a list added there under the id it was saved with', () => {
+    const edited = [...meta.lists, { id: 'new-list', title: 'Known test failures' }]
+    const saved = savedLists(edited, meta.lists)
+    expect(savedFlow({ doing: 'doing', done: 'done', failures: 'new-list' }, edited, saved)).toEqual({
+      doing: 'doing',
+      done: 'done',
+      failures: 'known-test-failures',
+    })
+    // A role cleared leaves no key, the last one no flow; one a newer build wrote stays.
+    expect(savedFlow({ doing: undefined, done: 'done' }, meta.lists, meta.lists)).toEqual({ done: 'done' })
+    expect(savedFlow({ doing: undefined }, meta.lists, meta.lists)).toBeUndefined()
+    expect(savedFlow(undefined, meta.lists, meta.lists)).toBeUndefined()
+    expect(savedFlow({ review: 'todo' } as BoardMeta['flow'], meta.lists, meta.lists)).toEqual({ review: 'todo' })
+  })
+
+  it('takes a known test failures list that is archived or gone for none', () => {
+    const at = (lists: BoardMeta['lists']) => failuresList('cork', { ...meta, lists, flow: { failures: 'flaky' } })
+    expect(at([{ id: 'flaky', title: 'Flaky' }])).toEqual({ board: 'cork', boardTitle: 'Cork', list: 'flaky', title: 'Flaky' })
+    expect(at([{ id: 'flaky', title: 'Flaky', archived: true }])).toBeUndefined()
+    expect(at(meta.lists)).toBeUndefined()
+    expect(failuresList('cork', meta)).toBeUndefined()
   })
 
   it('saves the settings dialog’s lists without dropping a key it doesn’t edit', () => {

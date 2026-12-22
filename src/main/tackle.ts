@@ -23,6 +23,7 @@ import type { Card, PtyInfo, SessionRef, TackleRequest } from '@shared/types'
 import { accountEnv, resumeEnv } from './accounts'
 import { headOf } from './changes'
 import { addWorktree } from './git'
+import { boardKey as keyOf, splitKey } from './projects'
 import { claim, type SessionFinder, sessionFinder } from './sessionfind'
 import type { PtyManager } from './pty'
 import type { BoardStore } from './store'
@@ -115,7 +116,7 @@ export async function tackle(
     const promptRepos = severalRepos(store, req.boardPath)
       ? repos.map((r, i) => ({ name: r.name, about: r.about, path: i === 0 ? (worktreeDir ?? r.path) : dirs[i - 1] }))
       : undefined
-    const prompt = buildPrompt(store, req, group, !!mcp, sessionId, promptRepos)
+    const prompt = buildPrompt(store, req, group, !!mcp, sessionId, promptRepos, boardKey)
     const name = sessionName(group, groupTitle, purpose)
     // What a ref records beyond the defaults: Claude Code and a tackle are what an older build wrote.
     const recorded = { ...(purpose === 'tackle' ? {} : { purpose }), ...(agent.id === CLAUDE_CODE.id ? {} : { agent: agent.id }) }
@@ -242,9 +243,10 @@ function buildPrompt(
   mcp = false,
   sessionId?: string,
   repos?: PromptRepo[],
+  key?: string,
 ): string {
   const build = req.purpose === 'discuss' ? discussPrompt : req.purpose === 'untangle' ? untanglePrompt : tacklePrompt
-  const codeRepo = store.board(req.boardPath).codeRepo
+  const { codeRepo, failures } = store.board(req.boardPath)
   return build(cards, {
     meta: store.board(req.boardPath).meta,
     boardRoot: store.root,
@@ -262,6 +264,14 @@ function buildPrompt(
     findCard: id => store.findCard(id)?.card,
     codeRepo: codeRepo && existsSync(codeRepo) ? codeRepo : undefined,
     repos,
+    failures: failures && {
+      list: failures.list,
+      title: failures.title,
+      // The list may be a parent board's: the tools take that board's key, not the session's own.
+      board: key && keyOf(splitKey(key).projectId, failures.board),
+      prefix: store.board(failures.board).meta.key,
+      cardsDir: path.join(store.root, failures.board, 'cards'),
+    },
   })
 }
 

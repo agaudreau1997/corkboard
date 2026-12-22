@@ -182,7 +182,7 @@ export function registerTools(mcp: McpServer, tools: BoardTools): void {
   mcp.registerTool(
     'list_boards',
     {
-      description: 'The projects open in Corkboard and their boards: each board key, card id prefix, lists (id and title) and flow (the doing and done lists). An archived board is marked archived: its cards can be read, not added to or moved.',
+      description: 'The projects open in Corkboard and their boards: each board key, card id prefix, lists (id and title) and flow (the doing and done lists, and failures, where sessions share known test failures). An archived board is marked archived: its cards can be read, not added to or moved.',
       annotations: { readOnlyHint: true },
     },
     () => run(() => tools.listBoards()),
