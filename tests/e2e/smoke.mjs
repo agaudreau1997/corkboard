@@ -3040,6 +3040,48 @@ try {
   check(!!(await until(async () => (await page.locator('.lightbox img').count()) === 1)), 'a double-click on it opens it in the lightbox')
   await page.keyboard.press('Escape')
   check(!!(await until(async () => (await page.locator('.lightbox').count()) === 0)), 'which Escape closes')
+  // The arrows stop on an image as on a line of text, highlighting it, and two on lines back to back
+  // follow each other with no empty row between them (CORK-277).
+  await bodyInput.evaluate(
+    (el, text) => {
+      const view = el.cmView
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: 3 }, scrollIntoView: true })
+      view.focus()
+    },
+    `Above\n${imageMd}\n${imageMd}\nBelow`,
+  )
+  const bodyBoxes = page.locator('.card-modal .body-input .cm-md-imagebox')
+  await until(async () => (await bodyBoxes.count()) === 2 && (await bodyBoxes.locator('img').evaluateAll(imgs => imgs.every(i => i.naturalWidth > 0))))
+  // The line the cursor is on, and which of the two images are outlined.
+  const imageStop = () =>
+    bodyInput.evaluate(el => {
+      const { state } = el.cmView
+      const lit = [...el.querySelectorAll('.cm-md-imagebox')].map(b => (b.classList.contains('selected') ? 'on' : 'off')).join(' ')
+      return `${state.doc.lineAt(state.selection.main.head).number}: ${lit}`
+    })
+  const stops = async (key, times) => {
+    const seen = []
+    for (let i = 0; i < times; i++) {
+      await page.keyboard.press(key)
+      seen.push(await imageStop())
+    }
+    return seen.join(', ')
+  }
+  const down = await stops('ArrowDown', 3)
+  check(down === '2: on off, 3: off on, 4: off off', `the cursor moving down stops on each image in turn, highlighted (${down})`)
+  const up = await stops('ArrowUp', 3)
+  check(up === '3: off on, 2: on off, 1: off off', `and moving up (${up})`)
+  await page.keyboard.press('End')
+  const right = await stops('ArrowRight', 3)
+  check(right === '2: on off, 3: off on, 4: off off', `and moving right from the end of the line above (${right})`)
+  const rows = await bodyInput.evaluate(el =>
+    [...el.querySelectorAll('.cm-md-imageline')].map(line => Math.round(line.getBoundingClientRect().height - line.querySelector('.cm-md-imagebox').getBoundingClientRect().height)),
+  )
+  check(rows.length === 2 && rows.every(extra => extra <= 1), `an image's line is as tall as the image, no empty row around it (${rows.join(', ')} px more)`)
+  await stops('ArrowUp', 2)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('between')
+  check((await bodyText()) === `Above\n${imageMd}\nbetween\n${imageMd}\nBelow`, `Enter on an image starts a line under it (${JSON.stringify(await bodyText())})`)
   await bodyInput.evaluate((el, text) => el.cmView.dispatch({ changes: { from: 0, to: el.cmView.state.doc.length, insert: text } }), bodyBefore)
   await page.locator('.card-modal .section-head').getByRole('button', { name: 'Preview', exact: true }).click()
 

@@ -6,15 +6,18 @@
 // (through `apply`), lists that carry on with Enter, Tab to indent an item, images pasted or
 // dropped. Each edit goes in as one transaction, so Ctrl+Z takes it back in one step.
 //
-// An image is a picture here wherever the cursor is, one piece to the cursor: a click selects it,
-// the arrows and Backspace take it whole, and a double-click opens it in the lightbox.
+// An image is a picture here wherever the cursor is, and a line of its own to the cursor: the arrows
+// stop on it as a click does, selecting it (outlined), and go on from there. Backspace takes it out
+// whole, Enter opens a line under it, and a double-click opens it in the lightbox.
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { EditorSelection, EditorState, Prec, RangeSet, Transaction } from '@codemirror/state'
+import { EditorSelection, EditorState, Prec, RangeSet, type SelectionRange, Transaction } from '@codemirror/state'
 import {
   Decoration,
   type DecorationSet,
+  Direction,
   EditorView,
+  type KeyBinding,
   placeholder as placeholderText,
   ViewPlugin,
   type ViewUpdate,
@@ -25,7 +28,7 @@ import { defaultKeymap, history, historyKeymap, insertNewline, isolateHistory } 
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
 import { editOf, type TextState } from '@shared/mdformat'
-import { previewRanges, toggledTask } from '@shared/livemarkdown'
+import { aloneOnLine, imageMet, type ImageRange, imagesIn, previewRanges, toggledTask } from '@shared/livemarkdown'
 import { imageFiles } from '../images'
 
 export type MarkdownEditorHandle = {
@@ -87,6 +90,9 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(function M
             EditorView.domEventHandlers({
               keydown: (e, v) => {
                 if (e.isComposing) return false
+                // Enter on an image starts a line under it, rather than putting one in its place.
+                const image = e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && selectedImage(v.state)
+                if (image) v.dispatch({ selection: { anchor: image.to } })
                 const next = latest.current.onKey(e, stateOf(v))
                 if (!next) return false
                 e.preventDefault()
@@ -116,7 +122,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(function M
             }),
           ),
           // Enter is the textarea's: a plain new line, a list carried on by `onKey` above.
-          keymap.of([{ key: 'Enter', run: insertNewline }, ...historyKeymap, ...defaultKeymap]),
+          keymap.of([{ key: 'Enter', run: insertNewline }, ...imageKeymap, ...historyKeymap, ...defaultKeymap]),
           markdown({ base: markdownLanguage, addKeymap: false }),
           EditorView.lineWrapping,
           placeholderText(latest.current.placeholder),
@@ -175,6 +181,68 @@ function applyState(v: EditorView, next: TextState) {
   })
   v.focus()
 }
+
+/** The image the selection takes, and nothing else: the one the cursor is on. */
+function selectedImage(state: EditorState): ImageRange | undefined {
+  const { ranges, main } = state.selection
+  if (ranges.length > 1 || main.empty) return undefined
+  return imagesIn(state, main.from, main.to).find(i => i.from === main.from && i.to === main.to)
+}
+
+/**
+ * An arrow key, by a line or by a character: onto an image in its way, selected as a click selects
+ * it, and from that image on past it. False leaves the key to the editor's usual move.
+ */
+function moveByImages(v: EditorView, forward: boolean, byLine: boolean): boolean {
+  const { state } = v
+  const { ranges, main } = state.selection
+  const on = selectedImage(state)
+  if (ranges.length > 1 || (!main.empty && !on)) return false
+  // Where the move is measured from, and the last place of what it leaves behind.
+  let start: SelectionRange = main
+  let left = main.head
+  if (on) {
+    const line = state.doc.lineAt(on.from)
+    const edge = forward ? on.to : on.from
+    const lineEdge = forward ? line.to : line.from
+    const alone = aloneOnLine(state, on)
+    // With words beside it, the usual move puts the cursor between them and the image.
+    if (!byLine && edge !== lineEdge) return false
+    left = byLine && alone ? lineEdge : edge
+    // By a line, words beside it are the row above or under it: that row is found from its other side.
+    const from = byLine && !alone ? (forward ? on.from : on.to) : left
+    start = EditorSelection.cursor(from, forward ? -1 : 1, undefined, byLine ? (main.goalColumn ?? 0) : undefined)
+  }
+  const next = byLine ? v.moveVertically(start, forward) : v.moveByChar(start, forward)
+  // Nothing past the image: the usual move leaves the cursor at its edge, to type there.
+  if (on && (forward ? next.head <= left : next.head >= left)) return false
+  const image = imageMet(state, left, next.head, forward) ?? (byLine ? imageOfLine(state, left, next.head) : undefined)
+  if (image) {
+    const range = EditorSelection.range(image.from, image.to, byLine ? (next.goalColumn ?? start.goalColumn) : undefined)
+    v.dispatch({ selection: EditorSelection.create([range]), effects: EditorView.scrollIntoView(range), userEvent: 'select' })
+    return true
+  }
+  if (!on) return false
+  v.dispatch({ selection: EditorSelection.create([next]), scrollIntoView: true, userEvent: 'select' })
+  return true
+}
+
+/** The image that is all of the line at `to`, when `from` is on another: its bullet or bar is no stop. */
+function imageOfLine(state: EditorState, from: number, to: number): ImageRange | undefined {
+  const line = state.doc.lineAt(to)
+  if (from >= line.from && from <= line.to) return undefined
+  return imagesIn(state, line.from, line.to).find(i => aloneOnLine(state, i))
+}
+
+/** The arrow keys, stopping on images; left and right go by the way the text runs. */
+const imageKeymap: KeyBinding[] = [
+  { key: 'ArrowDown', run: v => moveByImages(v, true, true) },
+  { key: 'ArrowUp', run: v => moveByImages(v, false, true) },
+  { key: 'ArrowRight', run: v => moveByImages(v, leftToRight(v), false) },
+  { key: 'ArrowLeft', run: v => moveByImages(v, !leftToRight(v), false) },
+]
+
+const leftToRight = (v: EditorView) => v.textDirectionAt(v.state.selection.main.head) === Direction.LTR
 
 /** The editor's drawing of its Markdown, kept current as the text, the cursor and the focus move. */
 function livePreview(imageSrc: (src: string) => string | undefined, openImage: (src: string) => void) {
@@ -296,7 +364,7 @@ class ImageWidget extends WidgetType {
         return
       }
       const from = v.posAtDOM(box)
-      const to = imageEnd(v.state, from) ?? from
+      const to = imagesIn(v.state, from, from).find(i => i.from === from)?.to ?? from
       v.focus()
       v.dispatch({ selection: EditorSelection.single(from, to), userEvent: 'select.pointer' })
     }
@@ -306,16 +374,6 @@ class ImageWidget extends WidgetType {
   ignoreEvent() {
     return true
   }
-}
-
-/** Where the image whose Markdown starts at `from` ends (a widget doesn't keep its range). */
-type SyntaxNode = ReturnType<ReturnType<typeof syntaxTree>['resolveInner']>
-
-function imageEnd(state: EditorState, from: number): number | undefined {
-  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(from, 1); n; n = n.parent) {
-    if (n.name === 'Image' && n.from === from) return n.to
-  }
-  return undefined
 }
 
 class BulletWidget extends WidgetType {

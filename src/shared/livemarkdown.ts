@@ -8,6 +8,9 @@
 // there: an image stays the picture (it is selected whole, not edited as text), and a bullet shows
 // as soon as its `- ` is typed.
 //
+// The cursor moves over a picture as over a line of text: it stops on it, the picture selected, and
+// goes on from there. `imageMet` says which picture a move stops on.
+//
 // This reads the editor's syntax tree into plain ranges; the renderer turns them into CodeMirror
 // decorations. Pure (no DOM): the tests read a document's ranges straight off an EditorState.
 
@@ -16,7 +19,7 @@ import { syntaxTree } from '@codemirror/language'
 
 /** One thing the editor draws over its text. */
 export type PreviewRange =
-  /** A class on a whole line, at its start: a heading's size, a quote's bar, a code block. */
+  /** A class on a whole line, at its start: a heading's size, a quote's bar, an image on its own. */
   | { kind: 'line'; at: number; cls: string }
   /** A class over some text: bold, italic, a link's words, a mark shown dimmed. */
   | { kind: 'mark'; from: number; to: number; cls: string }
@@ -111,8 +114,10 @@ export function previewRanges(state: EditorState, focused: boolean, from = 0, to
         const url = node.node.getChild('URL')
         const text = doc.sliceString(node.from, node.to)
         const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? ''
-        if (url) out.push({ kind: 'image', from: node.from, to: node.to, src: doc.sliceString(url.from, url.to), alt, selected: whole(node.from, node.to) })
-        else out.push({ kind: 'mark', from: node.from, to: node.to, cls: 'cm-md-mark' })
+        if (url) {
+          out.push({ kind: 'image', from: node.from, to: node.to, src: doc.sliceString(url.from, url.to), alt, selected: whole(node.from, node.to) })
+          if (aloneOnLine(state, node)) lines(node.from, node.from, 'cm-md-imageline')
+        } else out.push({ kind: 'mark', from: node.from, to: node.to, cls: 'cm-md-mark' })
         return false
       }
       if (name === 'Link') {
@@ -180,6 +185,52 @@ export function previewRanges(state: EditorState, focused: boolean, from = 0, to
     },
   })
   return out
+}
+
+/** Where an image's Markdown is in the text. */
+export type ImageRange = { from: number; to: number }
+
+/** The images drawn as pictures that touch the text from `from` to `to`, in order. */
+export function imagesIn(state: EditorState, from: number, to: number): ImageRange[] {
+  const out: ImageRange[] = []
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter: node => {
+      if (node.name !== 'Image') return
+      if (node.node.getChild('URL')) out.push({ from: node.from, to: node.to })
+      return false
+    },
+  })
+  return out
+}
+
+/** The marks that may open an image's line and leave it the image's own: a quote's, an item's, a task's. */
+const LINE_MARKS = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?$/
+
+/** Whether an image has its line to itself, a list's or a quote's mark aside: it is that line, then. */
+export function aloneOnLine(state: EditorState, image: ImageRange): boolean {
+  const line = state.doc.lineAt(image.from)
+  return LINE_MARKS.test(state.doc.sliceString(line.from, image.from)) && !state.doc.sliceString(image.to, line.to).trim()
+}
+
+/**
+ * The image a move of the cursor from `start` to `target` stops on: the first one it would step
+ * over, or come up against with nothing in between to stop at. None, and the move is as it was.
+ * `forward` is the way it goes, which a move with nowhere to go doesn't show.
+ */
+export function imageMet(state: EditorState, start: number, target: number, forward: boolean): ImageRange | undefined {
+  const { doc } = state
+  if (forward) {
+    return imagesIn(state, start, target).find(i => {
+      if (i.from < start) return false
+      return i.to <= target || LINE_MARKS.test(doc.sliceString(Math.max(start, doc.lineAt(i.from).from), i.from))
+    })
+  }
+  return imagesIn(state, target, start).reverse().find(i => {
+    if (i.to > start) return false
+    return i.from >= target || !doc.sliceString(i.to, Math.min(start, doc.lineAt(i.to).to)).trim()
+  })
 }
 
 /** The text of a task's marker once its box is clicked: ticked, or unticked. */

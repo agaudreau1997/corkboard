@@ -3107,6 +3107,14 @@ select.quiet {
   display: block;
 }
 
+/* An image alone on its line is that line, with no empty row above and under it (a block in a line
+   leaves one on either side), so images on lines back to back stand back to back. */
+.body-input .cm-md-imageline .cm-md-imagebox {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
 .body-input .cm-md-imagebox.selected .cm-md-image,
 .body-input .cm-md-imagebox.selected .image-missing {
   outline: 2px solid var(--accent);
